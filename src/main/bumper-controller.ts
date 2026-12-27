@@ -5,7 +5,7 @@ export type BumperSnapshot = { status: 'stopped' | 'starting' | 'playing'; track
 /** The adapter must resolve stop only after the audio element has stopped producing sound. */
 export interface BumperOutput {
   start(track: BumperTrack, generation: string): Promise<void>;
-  stop(): Promise<void>;
+  stop(options?: { immediate?: boolean }): Promise<void>;
 }
 
 /** Owns bumper playback. The karaoke authority MUST await karaokeStarting before starting audio. */
@@ -48,7 +48,8 @@ export class BumperController {
     this.outputAvailable = available;
     if (available) return Promise.resolve();
     this.wanted = false;
-    return this.enqueue(() => this.stopNow());
+    // Output loss must silence at once, so skip any fade-out.
+    return this.enqueue(() => this.stopNow(true));
   }
   /** Call before starting or resuming karaoke; no bumper may start until karaokeEnded. */
   karaokeStarting(): Promise<void> {
@@ -73,12 +74,12 @@ export class BumperController {
       return remove();
     });
   }
-  close(): Promise<void> { this.disposed = true; this.wanted = false; return this.enqueue(() => this.stopNow()); }
+  close(): Promise<void> { this.disposed = true; this.wanted = false; return this.enqueue(() => this.stopNow(true)); }
 
-  private async stopNow(): Promise<void> {
+  private async stopNow(immediate = false): Promise<void> {
     if (this.snapshot.status !== 'stopped') {
       // Do not claim silence if the adapter failed to stop.
-      await this.output.stop();
+      await this.output.stop(immediate ? { immediate: true } : undefined);
       this.update({ status: 'stopped', trackId: null, generation: null });
     }
   }

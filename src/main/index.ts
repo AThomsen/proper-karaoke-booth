@@ -3918,7 +3918,7 @@ else {
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
-    }, () => effectiveBumperVolume(settings), () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
+    }, () => effectiveBumperVolume(settings), () => settings.audioOutputId, 5000, () => settings.bumperFadeMs, () => settings.bumperFadeOutMs);
     bumper = new BumperController(bumperOutput, playableBumpers, publishBumper);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   const profile = app.getPath('userData');
