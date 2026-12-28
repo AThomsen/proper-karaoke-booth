@@ -58,6 +58,7 @@ import type { ImmediateControlOperation, ShowEndStatus } from '../control/operat
 import { endShowState } from '../domain/end-show';
 import { ControlError } from '../control/protocol';
 import { readControlHomeAssistant } from '../control/home-assistant';
+import { HomeAssistantEntities } from './home-assistant-entities';
 import { HomeAssistantMqtt } from './home-assistant-mqtt';
 import { HomeAssistantMqttSettingsStore } from './home-assistant-settings';
 import type { HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
@@ -1254,10 +1255,14 @@ function blockRecording(version: Version, reason: InvalidTrack['reason'], messag
   if (reason !== 'manual') saveIncident(reason, reason === 'preparation' ? 'Three failed preparations' :
     reason === 'decoder' ? 'Playback decoder stopped' : 'Playback stopped advancing', message, previous.playback && generation ? previous.playback.requestId : request?.id, version);
   notifyRemovedSingers(previous, next);
-  const text = version.title + ' · ' + streamingSourceLabel(version.source) + ' was marked invalid. ' + message;
+  const text = version.title.slice(0,100) + ' (' + streamingSourceLabel(version.source) + ') was marked invalid. ' +
+    (reason === 'preparation' ? 'Three preparations failed. ' : '') + message;
   eventLog?.record(reason === 'manual' ? 'info' : 'error', 'Playback', text, undefined, streamingSourceLabel(version.source));
   broadcast();
-  if (host && !host.isDestroyed()) host.webContents.send('host:show-notice', text, reason === 'manual' ? 'info' : 'error');
+  if (host && !host.isDestroyed()) {
+    if (reason === 'manual') host.webContents.send('host:show-notice', text, 'info');
+    else host.webContents.send('host:incident-notice', text);
+  }
   return true;
 }
 
@@ -1998,6 +2003,12 @@ async function showAboutDialog(publisher: boolean): Promise<void> {
 let hostFullscreen: DisplayFullscreen | null = null;
 function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
   if (shuttingDown) return;
+  if (action === 'editHomeAssistant' || action === 'reloadHomeAssistant') {
+    void (action === 'editHomeAssistant' ? editHomeAssistantEntities() : reloadHomeAssistantEntities()).then(() => {
+      if (action === 'reloadHomeAssistant' && host && !host.isDestroyed()) host.webContents.send('host:show-notice','Home Assistant options reloaded.','info');
+    }).catch(() => dialog.showErrorBox('Home Assistant options', 'Check home-assistant.yaml and your default editor. No invalid changes were applied.'));
+    return;
+  }
   if (action === 'endShow') { void confirmEndShow(); return; }
   if (action === 'importConfiguration' || action === 'exportConfiguration') {
     void transferConfiguration(action === 'importConfiguration' ? 'import' : 'export');
@@ -2582,7 +2593,50 @@ function controlRoomAction(command: ControlRoomAction, signal: AbortSignal) {
 const homeAssistantUpdates = new SettingsUpdateQueue();
 let homeAssistantSettings: HomeAssistantMqttSettingsStore;
 let homeAssistantSettingsError: HomeAssistantMqttStatus['connection'] | undefined;
+let haEntities: HomeAssistantEntities;
+async function editHomeAssistantEntities() {
+  return homeAssistantUpdates.run(async () => {
+    await haEntities.load(true);
+    if (shuttingDown || await shell.openPath(haEntities.file))
+      throw new ControlError('adapter-failed','Choose a default editor for YAML files.');
+  });
+}
+async function reloadHomeAssistantEntities() {
+  return homeAssistantUpdates.run(async () => {
+    await haEntities.load();
+    if (homeAssistantSettingsError) await reconcileHomeAssistant();
+    homeAssistantMqtt.refresh();
+  });
+}
+
 const homeAssistantMqtt = new HomeAssistantMqtt({
+  enabled: id => haEntities.enabled(id),
+  entities: (device, allowed) => {
+    const clock = playbackTimeline.snapshot();
+    const mix = trackAdjustments.snapshot();
+    return haEntities.project({settings, device, position:Math.floor(clock.position), duration:Math.floor(clock.duration),
+      key:mix.key.state === 'unavailable' ? null : mix.key.value, tempo:mix.tempo.state === 'unavailable' ? null : mix.tempo.value,
+      recovery:internetQueue?.status().recoveryAvailable === true,
+      invalid:state.invalidTracks?.length ?? 0, incidents:incidents?.count() ?? 0}, allowed);
+  },
+  hostAction: async (id, value, signal, allowRoom) => {
+    signal.throwIfAborted();
+    if (shuttingDown || restorePending || restoreRequest || endShowActive() || workspaceMenuContext.modal)
+      throw new ControlError('busy','Complete the pending desktop action first.');
+    const target = haEntities.command(id, value);
+    if ('setting' in target) {
+      await applyControlSettingsChange({action:'set',key:target.setting,value:target.value},signal);
+    } else if ('menu' in target) {
+      dispatchApplicationMenuAction(target.menu);
+    } else if ('resume' in target) {
+      if (!allowRoom || !haEntities.enabled('start_live_queue')) throw new ControlError('unsupported','Enable Live Queue control.');
+      controlRoomAction({action:'resume'},signal);
+    } else {
+      const result = await executeDesktopOperation(target.operation,signal);
+      if (result && typeof result === 'object' && 'ok' in result && !result.ok)
+        throw new ControlError('adapter-failed','Unable to complete playback action.');
+    }
+  },
   snapshot: () => {
     const view = projectControlQueue(state, settings.rotationMode, Date.now());
     const queued = view.requests.filter(request => request.status === 'queued').length;
@@ -2610,6 +2664,11 @@ async function reconcileHomeAssistant(): Promise<void> {
   homeAssistantSettingsError = undefined;
   try {
     await homeAssistantMqtt.stop();
+    try { await haEntities.load(); }
+    catch {
+      homeAssistantSettingsError = {state:'error',message:'Check home-assistant.yaml. Fix the file and reload Home Assistant options in Edit.'};
+      return;
+    }
     const connection = await homeAssistantSettings.getConnection();
     if (!shuttingDown) await homeAssistantMqtt.configure(connection);
   } catch {
@@ -2642,7 +2701,17 @@ function saveHostShortcuts(value: unknown): Shortcuts {
 async function localControlOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
+  return executeDesktopOperation(command, signal);
+}
+
+// The authenticated loopback server and the separate opt-in MQTT catalog both
+// call this dispatcher. MQTT can only construct its fixed set of playback actions.
+async function executeDesktopOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
+  signal.throwIfAborted();
   switch (command.operation) {
+    case 'home-assistant.edit': await editHomeAssistantEntities(); return { opened:true };
+    case 'home-assistant.entities': return { entities:haEntities.list() };
+    case 'home-assistant.reload': await reloadHomeAssistantEntities(); return { reloaded:true };
     case 'invalid.add': case 'invalid.restore':
       if (!settings.localQueueControlEnabled) throw new ControlError('unsupported', 'Enable local queue control first.');
       return incidentOperation(command);
@@ -4064,6 +4133,7 @@ else {
   app.setName('The Proper Volume Karaoke');
   tpvKitCache = new TpvKitMediaCache(join(app.getPath('userData'), 'tpvkit-playback-cache'));
   settingsPath = join(app.getPath('userData'), 'settings.json');
+  haEntities = new HomeAssistantEntities(join(app.getPath('userData'), 'home-assistant.yaml'));
   homeAssistantSettings = new HomeAssistantMqttSettingsStore(join(app.getPath('userData'), 'home-assistant-mqtt.json'));
   remoteController = new RemoteHostController({
     file: join(app.getPath('userData'), 'remote-host-verifier.json'),
@@ -5221,6 +5291,11 @@ else {
     if (!showReports || shuttingDown) throw new Error('Show reports are unavailable.');
     if (state.playback) throw new Error('Stop the current track before ending the show report.');
     showReports.finish(Date.now());
+  });
+  ipcMain.handle('host:edit-home-assistant-entities', event => {
+    guardHost(event.sender.id);
+    if (event.senderFrame !== event.sender.mainFrame || shuttingDown) throw new Error('Operation unavailable');
+    return editHomeAssistantEntities();
   });
   ipcMain.handle('host:home-assistant-mqtt-status', event => {
     guardHost(event.sender.id);

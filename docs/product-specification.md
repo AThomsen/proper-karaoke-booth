@@ -1471,3 +1471,7 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
 ## Show reliability
 
 Invalid Tracks identifies a provider recording by service and source identity or a local library recording by saved version. Exclude it from catalog results and requests, keep other versions and preserve completed history. Count real preparation failures in memory for this show, never status reads. On three failures or detected playback failure, remove affected turns, log an incident, alert the host and notify applicable singers privately. Monitor active playback only. Unclean quits are detected at next launch. Local incident details, optional feedback and issue references stay in a separate SQLite database. The optional developer counter receives only category, app version and platform with no automatic retries.
+
+## Home Assistant controls and sensors
+
+Under **Preferences → Integrations → Home Assistant**, enable additional controls only for a trusted paired installation. Use **Advanced Options** to open home-assistant.yaml and customize names and visibility. Choose **Edit → Reload Home Assistant Options** after saving. Private choices and confirmations stay on the host. See the [YAML example and permissions](local-control-api.md#choose-home-assistant-controls).

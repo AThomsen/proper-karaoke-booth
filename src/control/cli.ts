@@ -157,7 +157,8 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       return client.library(arg, flags['--cursor'] ?? second, flags['--limit']);
     case 'queue': return queueRequest(client, action, parsed.operands, flags, io.input);
     case 'room': return client.room(action === 'status' ? undefined : parseControlRoomAction({ action, ...(arg ? { slug: arg } : {}) }));
-    case 'home-assistant': return client.homeAssistant(Boolean(flags['--include-token']));
+    case 'home-assistant': return action === 'status' ? client.homeAssistant(Boolean(flags['--include-token']))
+      : client.operation({ operation: 'home-assistant.' + action });
     case 'settings': return settingsRequest(client, action, arg, second, Boolean(flags['--include-private-paths']));
     case 'open': return client.open(action as 'settings' | 'keybindings');
     case 'shortcuts': {

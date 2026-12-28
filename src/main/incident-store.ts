@@ -46,6 +46,9 @@ export class IncidentStore {
     }).catch(() => { /* A lost response is never replayed. */ });
     return id;
   }
+  count(): number {
+    return this.closed ? 0 : Number(this.db.prepare('SELECT COUNT(*) AS total FROM incidents').get()?.total ?? 0);
+  }
   list(page: number): Incident[] {
     return this.db.prepare('SELECT * FROM incidents ORDER BY id DESC LIMIT 10 OFFSET ?').all(10 * page)
       .map(row => ({ ...row, track_details: row.track_details ? JSON.parse(String(row.track_details)) : null }) as Incident);

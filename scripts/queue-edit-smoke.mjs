@@ -60,7 +60,15 @@ try {
     saveMedia.run('missing-media', join(temp, 'never-created.mp4'), 'unused');
     state.singers = [{ id: 'a', name: 'Alex' }, { id: 'b', name: 'Ben' }, { id: 'c', name: 'Casey' }];
     state.requests = state.singers.map((singer, index) => ({ id: singer.id + '1', singerId: singer.id, versionId: 'v1', status: 'accepted', round: 1, order: index + 1 }));
-    state.nextOrder = 4;
+    if (['stall','preparation'].includes(process.env.KARABOOTH_SUPPORT_QA)) {
+      state.requests.push({id:'next',singerId:null,versionId:'v2',status:'accepted',round:2,order:4});
+      if (process.env.KARABOOTH_SUPPORT_QA === 'preparation') {
+        const invalid=Buffer.from('this is not a complete video');
+        await writeFile(join(temp,'v1.mp4'),invalid);
+        db.prepare('UPDATE media SET fingerprint=? WHERE id=?').run(createHash('sha256').update(invalid).digest('hex'),'v1');
+      }
+    }
+    state.nextOrder = state.requests.length+1;
     db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(state));
   } finally { db.close(); }
   app = await electron.launch({ executablePath, args, cwd: repo, env, timeout: 30000 });
@@ -69,7 +77,41 @@ try {
   let queue = host.locator('[data-queue-list]');
   await waitForHostCondition(host, async () => (await window.tpv.getState()).stagedRequestId === 'a1');
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Preparing the queue at launch must never start a performance.');
-  if (process.env.KARABOOTH_SUPPORT_QA) {
+  const failure = process.env.KARABOOTH_SUPPORT_QA;
+  if (failure === 'stall' || failure === 'preparation') {
+    const result = await host.evaluate(() => window.tpv.playPause());
+    if (failure === 'stall') {
+      assert.equal(result.ok,true);
+      await waitForHostCondition(host,async () => (await window.tpv.getTimeline()).position > 0.4);
+      const display = app.windows().find(window => window.url().includes('/display/index.html'));
+      await display.locator('#video').evaluate(video => {
+        // Freeze the decoder clock only. The host still expects a playing generation.
+        const position = video.currentTime;
+        Object.defineProperty(video,'currentTime',{configurable:true,get:()=>position,set:()=>{}});
+        video.addEventListener('emptied',()=>delete video.currentTime,{once:true});
+      });
+    }
+    await waitForHostCondition(host,async () => (await window.tpv.getState()).playback?.requestId === 'next',undefined,
+      {timeout:failure === 'stall' ? 46000 : 8000, polling:250}).catch(async error=>{
+      const state = await host.evaluate(()=>window.tpv.getState());
+      console.error(result, state.requests.map(x=>[x.id,x.status,!!x.playbackDeferredAt]),state.invalidTracks?.length);
+      throw error;
+    });
+    const after = await host.evaluate(() => window.tpv.getState());
+    assert.ok(after.requests.slice(0,3).every(r => r.status === 'removed'));
+    assert.equal(after.invalidTracks.length,1);
+    assert.equal(after.invalidTracks[0].reason,failure);
+    const rows=await host.evaluate(()=>window.tpv.incidentAction({operation:'incidents.list',page:0}));
+    assert.equal(rows.filter(r => r.category===failure && r.track_details?.version_id==='v1').length,1);
+    assert.equal((await host.evaluate(()=>window.tpv.playPause())).ok,true);
+    const alert = host.getByRole('button',{ name:'View Incident Logs',exact:true });
+    await alert.click({trial:true});
+    await host.screenshot({ path:join(repo,'release/party','incident-'+failure+'-notice.png') });
+    await alert.click();
+    await host.getByRole('dialog',{name:'Incident Logs'}).waitFor();
+    await host.getByRole('button',{name:'Close',exact:true}).click();
+    console.log('PASS',failure,'removed failed turns, isolated one recording, persisted one incident and continued to the next song.');
+  } else if (failure) {
     const output = join(repo, 'release/party');
     await mkdir(output, { recursive: true });
     const menu = async label => app.evaluate(({ Menu }, label) => {

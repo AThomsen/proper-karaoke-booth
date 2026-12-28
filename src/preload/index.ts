@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('tpv', {
   updateMenuContext: (value: WorkspaceMenuContext) => ipcRenderer.invoke('host:menu-context', value),
   toggleHostFullscreen: () => ipcRenderer.invoke('host:toggle-host-fullscreen'),
   getLocalControlStatus: () => ipcRenderer.invoke('host:control-status'),
+  editHomeAssistantEntities: (): Promise<void> => ipcRenderer.invoke('host:edit-home-assistant-entities'),
   getHomeAssistantMqttStatus: (): Promise<HomeAssistantMqttStatus> => ipcRenderer.invoke('host:home-assistant-mqtt-status'),
   saveHomeAssistantMqttSettings: (input: HomeAssistantMqttSettingsInput): Promise<HomeAssistantMqttStatus> =>
     ipcRenderer.invoke('host:home-assistant-mqtt-save', input),
@@ -256,6 +257,11 @@ contextBridge.exposeInMainWorld('tpv', {
   saveShortcuts: (value: unknown) => ipcRenderer.invoke('host:save-shortcuts', value),
   editShortcutsFile: () => ipcRenderer.invoke('host:edit-shortcuts-file'),
   playPause: () => ipcRenderer.invoke('host:play-pause'),
+  onIncidentNotice: (callback: (message: string) => void) => {
+    const listener = (_event: unknown, message: string) => callback(message);
+    ipcRenderer.on('host:incident-notice', listener);
+    return () => ipcRenderer.removeListener('host:incident-notice', listener);
+  },
   onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: import('../main/host-transport').MediaRecovery) => void) => {
     const listener = (_event: unknown, message: string, tone: 'info' | 'error', recovery?: import('../main/host-transport').MediaRecovery) =>
       callback(message, tone, recovery);

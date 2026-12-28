@@ -6,7 +6,7 @@ import { ControlError } from './protocol';
 export const CONTROL_READ_OPERATIONS = [
   'playback.status', 'bumper.status', 'tempo.status', 'key.status', 'singers.list', 'cache.status', 'providers.status', 'reports.list', 'reports.tracks', 'update.status',
 ] as const;
-export const CONTROL_DESKTOP_OPERATIONS = [...incidentActions, 'shortcuts.set', 'shortcuts.reset', 'update.check', 'update.download'] as const;
+export const CONTROL_DESKTOP_OPERATIONS = [...incidentActions, 'home-assistant.edit', 'home-assistant.entities', 'home-assistant.reload', 'shortcuts.set', 'shortcuts.reset', 'update.check', 'update.download'] as const;
 export const CONTROL_PLAYBACK_OPERATIONS = ['playback.play', 'playback.pause', 'playback.stop', 'playback.skip', 'playback.restart', 'playback.seek',
   'playback.rewind', 'playback.forward', 'playback.mute', 'playback.volume-up', 'playback.volume-down',
   'bumper.on', 'bumper.off', 'bumper.toggle', 'key.set', 'key.reset', 'key.save', 'key.check', 'tempo.set', 'tempo.reset', 'tempo.save', 'tempo.check'] as const;
@@ -93,7 +93,7 @@ export function parseControlOperation(value: unknown): ControlOperation {
       const { min, max, step } = TRACK_ADJUSTMENT_LIMITS[operation === 'key.set' ? 'key' : 'tempo'];
       if (typeof value.value === 'number' && Number.isInteger(value.value) && value.value >= min && value.value <= max && (value.value - min) % step === 0)
         return { operation, value: value.value, ...selection };
-      throw new ControlError('invalid-request', 'Choose a whole percentage from 75 to 125.');
+      throw new ControlError('invalid-request', operation === 'key.set' ? 'Choose a whole semitone from -6 to 6.' : 'Choose a whole percentage from 75 to 125.');
     }
     throw reject();
   }

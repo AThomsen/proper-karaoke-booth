@@ -18,6 +18,36 @@ To start and stop Live Queue from Home Assistant, enable **Allow Home Assistant 
 
 The built-in MQTT connection publishes while KaraBooth is open. Use the separate companion for direct HTTPS pairing or Singer Screen snapshots. The CLI's **home-assistant status** command reports the companion's registered endpoint and device ID.
 
+### Choose Home Assistant controls
+
+Use **Preferences → Integrations → Home Assistant → Advanced Options** or **Edit → Home Assistant Options**. The first use creates `home-assistant.yaml` in this profile. It lists the control and sensor IDs for this build, each enabled by default. Change the name or set `enabled` to `false`. Leave IDs in place. Names are visible to the MQTT broker. Keep names short and free of personal data.
+
+```yaml
+entities:
+  controls:
+    live_queue:
+      - name: "Live Queue"
+        enabled: true
+    playback_play:
+      - name: "Start song"
+        enabled: true
+    playback_skip:
+      - name: "Skip song"
+        enabled: false
+  sensors:
+    device_name:
+      - name: "Booth name"
+        enabled: true
+```
+
+Choose **Edit → Reload Home Assistant Options**, save the connection settings or restart the host. Missing IDs use their defaults. Unknown keys, duplicate keys, aliases and invalid types are rejected. A failed manual reload keeps the previous valid choices. If the configuration is invalid at startup, MQTT stays offline until corrected. You can also use `karabooth-cli home-assistant edit`, `home-assistant reload` and `home-assistant entities`.
+
+Install the matching [Home Assistant integration](https://github.com/thepropervolume/ha-karabooth). Device playback, configuration entities and diagnostic sensors share the installation's existing device ID. Make sure the device account can subscribe to `host/command` and publish `host/reply` under the same device topic prefix. The Home Assistant account needs the opposite permissions. Keep the broker and ACLs private.
+
+Visibility alone grants no access. Save **Allow Home Assistant to use additional host controls** and pair the existing private key before using playback, key, tempo, display, queue selection or settings controls. Room and bumper controls keep their own permissions. Live Queue recovery requires room control too. A disabled action is rejected at the desktop. Disabling a specific start or stop direction also blocks that direction on the combined room switch. Current-song controls act on the track playing at command time. Use a separate automation for each direction.
+
+Ordinary scalar preferences are switches, numbers or selects. Volume uses 0–100 percent. Complex edits, credentials, consent and file pickers are completed on the host. End Show opens the desktop confirmation. Broker messages never contain an arbitrary CLI command, path, private incident, password or singer roster.
+
 ## CLI usage
 
 ```text

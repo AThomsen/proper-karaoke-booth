@@ -158,6 +158,7 @@ declare global {
       showAnalyticsDocumentation(): Promise<void>;
       remoteHostController: import('../domain/remote-host-controller').RemoteHostSettingsBridge;
       openEventLogs: (context: string) => Promise<void>;
+      editHomeAssistantEntities: () => Promise<void>;
       getHomeAssistantMqttStatus: () => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       copyHomeAssistantMqttControlKey: () => Promise<void>;
@@ -236,6 +237,7 @@ declare global {
       playPause: () => Promise<Result>;
       seekRelative: (generation: string, offset: PlaybackSeekOffset) => Promise<PlaybackSeekResult>;
       changePlaybackVolume: (action: PlaybackVolumeAction) => Promise<Result>;
+      onIncidentNotice?: (callback: (message: string) => void) => () => void;
       onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: MediaRecovery) => void) => () => void;
       onAudioRouteNotice?: (callback: (notice: import('../shared/audio-route-notice').AudioRouteNotice) => void) => () => void;
       playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
@@ -448,6 +450,10 @@ function App() {
     noticeTimer.current = null; setNoticeState(''); setNoticeRecovery(undefined);
   };
   useEffect(() => window.tpv.onShowNotice(setNotice), [setNotice]);
+  const [incidentNotice, setIncidentNotice] = useState('');
+  useEffect(() => window.tpv.onIncidentNotice?.(message => {
+    setNoticeState(''); setNoticeRecovery(undefined); setIncidentNotice(message);
+  }), []);
   useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current); }, []);
   const [busy, setBusy] = useState(false);
   const [importActive, setImportActive] = useState(false);
@@ -1275,6 +1281,7 @@ function App() {
       void window.tpv.checkDesktopUpdate().catch(() => setNotice('Could not start the update check. Try Check Now in Preferences.', 'error'));
       return;
     }
+    if (action.startsWith('settings:')) { openPreferences(action.slice(9) as SettingsSection); return; }
     if (action === 'preferences' || action === 'keybindings' || action === 'appearance' || action === 'accentColor') {
       openPreferences(action === 'keybindings' ? 'keyboard-shortcuts' : action === 'appearance' || action === 'accentColor' ? 'appearance' : 'general'); return;
     }
@@ -1358,6 +1365,9 @@ function App() {
 
   const compactSources = viewport.width <= 850;
   const sourceAccountNotices = settingsPath && <div className="source-account-notices">
+    {incidentNotice && <HostNotice title="Recording skipped" tone="error" message={incidentNotice}
+      action={{label:'View Incident Logs',run:() => { setSupport('incidents'); setIncidentNotice(''); }}}
+      onDismiss={() => setIncidentNotice('')} />}
     <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
       karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />
     <ProviderSubscriptionNotice openPlans={window.tpv.openProviderPlans}

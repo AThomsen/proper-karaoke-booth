@@ -117,7 +117,10 @@ test('Live Queue actions follow the current room and QR visibility', () => {
   const menu = applicationMenu(DEFAULT_SETTINGS, dispatch, 'win32', undefined, false, context);
   assert.ok(!children(named(menu, 'View')).some(item => item.label === 'Live Queue'));
   const submenu = children(named(children(named(menu, 'Show')), 'Live Queue'));
-  assert.deepEqual(submenu.filter(item => item.label).map(item => item.enabled), [true, false, false, false, false]);
+  assert.deepEqual(submenu.filter(item => item.label).map(item => item.enabled), [true, false, false, false, true]);
+  // Startup and recovery preferences must be accessible before a room opens.
+  assert.equal(named(submenu, 'Advanced').enabled, true);
+  assert.ok(children(named(submenu,'Advanced')).every(item => item.enabled && !item.checked));
   assert.equal(named(submenu, 'Enable Live Queue Mode').checked, false);
 
   const active = { ...context, active: true, shareable: true };

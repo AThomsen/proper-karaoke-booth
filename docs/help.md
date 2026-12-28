@@ -46,3 +46,7 @@ KaraBooth tracks failed preparations during the show. Three failed loads for the
 Open **Window → Show Incident Logs** to inspect the recording, room and affected performers when known. Use **Add Incident** to describe a problem, or expand an existing item to add private feedback and link a GitHub issue number. **Draft GitHub Issue** opens a public draft with the app version and platform. Review it before submitting. Private feedback stays on this computer.
 
 In **Preferences → Updates & Support → Analytics**, you can share a count for new incidents. Windows Setup initially enables this for new profiles that choose **Share local show activity**. Each attempt includes only category, version and platform. The receiving service can see the network address. Unavailable means delivery could not be confirmed. KaraBooth never retries an old report. The incident database stays in the desktop profile, outside portable show files.
+
+## Home Assistant controls and sensors
+
+Under **Preferences → Integrations → Home Assistant**, enable additional controls only for a trusted paired installation. Use **Advanced Options** to open home-assistant.yaml and customize names and visibility. Choose **Edit → Reload Home Assistant Options** after saving. Private choices and confirmations stay on the host. See the [YAML example and permissions](local-control-api.md#choose-home-assistant-controls).

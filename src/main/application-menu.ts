@@ -37,7 +37,7 @@ export const SHOW_MENU_SETTING_KEYS = [...liveQueueSettings, ...betweenSongsSett
 export type ShowMenuSettingKey = typeof SHOW_MENU_SETTING_KEYS[number];
 export type ShowMenuSettings = Partial<Record<ShowMenuSettingKey, boolean>>;
 
-export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
+export type ApplicationMenuAction = AppAction | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
   'viewEventLogs' | 'toggleEventLogs' | 'endShow' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' |
   { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction } |
   { type: 'toggleShowSetting'; key: ShowMenuSettingKey };
@@ -153,6 +153,8 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   result.push({ label: 'Edit', submenu: [
     { role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
     { type: 'separator' }, shortcutItem('Find Song', 'search', fileEnabled), preferences,
+    { label: 'Home Assistant Options…', enabled: fileEnabled, click: () => dispatch('editHomeAssistant') },
+    { label: 'Reload Home Assistant Options', enabled: fileEnabled, click: () => dispatch('reloadHomeAssistant') },
   ] });
   result.push({ label: 'Show', submenu: [
     { label: 'Live Queue', enabled: !context.modal, submenu: [

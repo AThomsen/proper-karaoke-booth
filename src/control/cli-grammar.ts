@@ -67,6 +67,9 @@ export const grammar: Command = {
     'home-assistant': { summary: 'Inspect the registered Home Assistant bridge.', defaultAction: 'status', commands: {
       status: leaf('Show the bridge URL and device ID. Request the token only for trusted local pairing.',
         '[--include-token]', [0, 0], [flag(['--include-token'])], 'home-assistant status --json'),
+      entities: leaf('List control and sensor names and visibility.'),
+      edit: leaf('Open home-assistant.yaml in the desktop editor.'),
+      reload: leaf('Validate saved Home Assistant options and refresh entities.'),
     } },
     settings: { summary: 'Read and configure desktop preferences.', defaultAction: 'list', commands: {
       list: leaf('List the saved preferences.', '[--include-private-paths]', [0, 0], [flag(['--include-private-paths'])]),

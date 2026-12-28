@@ -43,6 +43,8 @@ Under **Queue Display**, choose Upcoming queue or All Singers, points and comple
 
 Under **Home Assistant**, connect KaraBooth to the same MQTT broker as Home Assistant. Enter the broker hostname, port and credentials, then give the discovered device a useful name. Enable TLS if the broker supports it. Choose **Save Home Assistant Settings** and check the connection status. In Home Assistant, look for the KaraBooth device under the MQTT integration.
 
+Select **Advanced Options** to edit the names and visibility of individual controls and sensors in home-assistant.yaml. Select **Edit → Reload Home Assistant Options** after saving. Additional host controls require a separate opt-in. The desktop still confirms End Show. See [Home Assistant settings](local-control-api.md#choose-home-assistant-controls).
+
 You can independently allow Home Assistant to open or close Live Queue and start or stop bumper music. Save with the desired controls enabled and copy the private control key to the KaraBooth integration options in Home Assistant. If discovery fails, check that both apps use the same broker and that their accounts can use the discovery and device topics. Changing the broker or username may require entering the password again.
 
 ## Keyboard Shortcuts
