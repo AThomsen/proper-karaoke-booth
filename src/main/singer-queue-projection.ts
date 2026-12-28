@@ -4,7 +4,7 @@ import type { Settings } from '../domain/settings';
 import type { SingerQueueDisplayState, SingerQueuePerson, SingerQueueTurn, SingerQueueUpcoming } from '../shared/singer-queue-display';
 
 type ProjectionOptions = Pick<SingerQueueDisplayState, 'content' | 'showPoints' | 'showSongsSung'>;
-type QueueData = Pick<SingerQueueDisplayState, 'now' | 'next' | 'upcoming' | 'upcomingCount' | 'roster'>;
+type QueueData = Pick<SingerQueueDisplayState, 'now' | 'next' | 'upcoming' | 'upcomingCount' | 'roster' | 'nextStartsAtMs' | 'nextGapMs'>;
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 export function showFullQueueBetweenSongs(enabled: boolean, state: Pick<ShowState, 'playback' | 'nextStartAtMs'>, transitioning: boolean): boolean {
@@ -55,9 +55,17 @@ export function projectSingerQueue(state: ShowState, settings: Settings, now: nu
       upcoming.push({ ...row, position: index + 1, status: wait ? 'waiting' : ready ? 'queued' : 'preparing' });
     }
   }
+  // The countdown is opt-in; with it off the display never sees the timing data.
+  // A scheduled gap only exists between songs; a normal start leaves the old
+  // deadline in place until playNow clears it, so gate on active playback.
+  const countdown = settings.showQueueCountdown;
+  const deadline = countdown && !playback && Number.isFinite(state.nextStartAtMs) ? state.nextStartAtMs! : 0;
+  const gap = countdown && !playback && Number.isFinite(state.nextGapMs) ? state.nextGapMs! : 0;
   return {
     now: playback && current ? { ...turn(current), status: playback.status } : null,
     next, upcoming, upcomingCount: future.length,
     roster: options.content === 'all-singers' ? [...singers.keys()].map(person).sort((a, b) => byName.compare(a.name, b.name)) : [],
+    ...(deadline > 0 ? { nextStartsAtMs: deadline } : {}),
+    ...(gap > 0 ? { nextGapMs: gap } : {}),
   };
 }

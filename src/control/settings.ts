@@ -65,6 +65,7 @@ const descriptions = {
   showQueueDisplaySongsSung: { description: 'Show completed song counts on the separate queue display.' },
   queueDisplayLargeText: { description: 'Use larger text on the queue display.' },
   queueDisplayAutoCycle: { description: 'Automatically cycle pages on the queue display.' },
+  showQueueCountdown: { description: 'Count down to the next singer, on the queue display and the intermission view, during an interval.' },
   libraryResultFields: { description: 'Visible song-library column IDs. Include title once. Custom metadata IDs use custom:FIELD.', choices: Object.keys(LIBRARY_RESULT_FIELDS) },
   libraryDefaultSort: { description: 'Default song-library sort. Use import-oldest, import-newest or a column ID followed by -asc or -desc.' },
   librarySourceOrder: { description: 'Library source priority for results with equal sort values.', choices: SOURCE_IDS },

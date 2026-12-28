@@ -38,6 +38,8 @@ In **Preferences → Displays → Queue Display**, choose **Upcoming queue** or 
 
 For the primary **Singer Display**, enable **Show the full queue between songs** under **Displays → Singer Display → Between songs**. After a song completes or is skipped, the full queue can fill the waiting screen until performance playback takes over. The compact **Show the next singers** footer remains a separate setting. Intermission totals require their own opt-in. Anyone watching the existing LAN or internet singer-screen mirror can see the intermission view and any totals enabled there.
 
+Enable **Count down to the next singer** under **Displays → Queue Display** to show the time remaining before the next song. During a pause interval, the **Next up** card counts down on both the Queue Display and the singer display's intermission view — a **Starts in M:SS** label plus a progress bar when the gap length is known. A show saved by an older version of KaraBooth does not record how long its pause interval is, so reopening it shows only the ticking **Starts in M:SS** text without the progress bar. The bar returns once the next pause interval is scheduled. The countdown disappears as soon as playback starts.
+
 ## Key & Tempo
 
 Open **Key & Tempo** in the bottom transport during a loaded performance, including while paused. Imported and converted videos, CD+G/LRC conversions, and prepared YouTube and Karaoke Nerds videos support key changes from −6 to +6 semitones and tempo from 75% to 125% in 1% steps. Key leaves playback speed alone, and tempo preserves the selected pitch. The singer player confirms each adjustment independently. KaraFun and Party Tyme use separate playback paths and still show their adjustment availability in the panel.

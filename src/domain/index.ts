@@ -84,6 +84,8 @@ export type ShowState = {
   manualQueueOrder?: string[];
   /** Absolute deadline, persisted across host restart. */
   nextStartAtMs?: number;
+  /** Length of the gap that produced nextStartAtMs; missing in older shows. */
+  nextGapMs?: number;
   /** Missing in older shows; each show starts its own scores and credits. */
   points?: PointsLedger;
   songOffers?: SongOffer[];
@@ -656,6 +658,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         }
         state.playback = null;
         state.nextStartAtMs = 0;
+        state.nextGapMs = 0;
       }
       if (state.playback) reject('INVALID_STATE', 'A track is already active');
       else if (!staged) reject('INVALID_STATE', 'No queued next song');
@@ -719,6 +722,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
         if (state.promotedRequestId === active.id) state.promotedRequestId = null;
         state.playback = null;
         state.nextStartAtMs = nowMs + (settings.pauseIntervalSeconds ?? 0) * 1000;
+        state.nextGapMs = (settings.pauseIntervalSeconds ?? 0) * 1000;
       }
       break;
     }
