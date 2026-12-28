@@ -218,6 +218,16 @@ require(process.env.TPV_END_QA_ENTRY);`);
   const top = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(item => item.label));
   assert.ok(top.indexOf('Show') > top.indexOf('Edit') && top.indexOf('Show') + 1 === top.indexOf('View'));
   assert.equal((await runtimeMenu(['Show', 'Manage Show', 'End Show…'])).enabled, true);
+  assert.equal((await runtimeMenu(['Show', 'Private-Network Controller', 'Copy Controller URL'])).enabled, false);
+  assert.equal((await runtimeMenu(['Show', 'Private-Network Controller', 'View Live Controller'])).enabled, false);
+  const controllerStatus = await cli('controller', 'status');
+  assert.equal(controllerStatus.code, 0, controllerStatus.stderr);
+  assert.deepEqual(JSON.parse(controllerStatus.stdout).result, { available: false });
+  for (const action of ['open', 'copy-url']) {
+    const blocked = await cli('controller', action);
+    assert.notEqual(blocked.code, 0);
+    assert.match(blocked.stdout + blocked.stderr, /unavailable|start the host controller/i);
+  }
   if (process.platform === 'win32' || process.platform === 'linux') {
     const find = await runtimeMenu(['Edit', 'Find Song']);
     assert.match(find.accelerator, /^(?:Control|Ctrl)\+F$/);
@@ -235,6 +245,7 @@ require(process.env.TPV_END_QA_ENTRY);`);
     if (!playbackOnly) {
       await captureMenu(['Show'], 'show-menu-windows.png', 68);
       await captureMenu(['Edit'], 'show-menu-shortcut-hints-windows.png', 35);
+      await captureMenu(['Show', 'Private-Network Controller'], 'show-menu-controller-windows.png', 68);
       await captureMenu(['Show', 'Manage Show'], 'show-menu-manage-show-windows.png', 68);
     }
     await captureMenu(['Playback'], 'show-menu-playback-shortcuts-windows.png', 143);

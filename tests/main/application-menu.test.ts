@@ -12,6 +12,20 @@ const named = (menu: MenuItemConstructorOptions[], label: string) => {
   return item;
 };
 
+test('Show offers private-controller preferences and gates both URL actions on the active controller', () => {
+  const actions: ApplicationMenuAction[] = [];
+  for (const controllerAvailable of [false, true]) {
+    const menu = applicationMenu(DEFAULT_SETTINGS, action => actions.push(action), 'win32', undefined, false,
+      undefined, undefined, false, {controllerAvailable});
+    const controller = children(named(children(named(menu,'Show')),'Private-Network Controller'));
+    for (const item of controller) {
+      if (item.label !== 'Controller Preferences…') assert.equal(item.enabled,controllerAvailable);
+      if (item.enabled !== false) item.click?.(undefined as never, undefined, undefined as never);
+    }
+  }
+  assert.deepEqual(actions,['settings:remote-host','settings:remote-host','copyControllerUrl','viewLiveController']);
+});
+
 test('native menus route desktop actions and mark saved View selections', () => {
   const actions: ApplicationMenuAction[] = [];
   const menu = applicationMenu({ ...DEFAULT_SETTINGS, appearance: 'day', accentColor: 'purple', fontFamily: 'serif', layout: 'library' },

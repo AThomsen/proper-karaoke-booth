@@ -102,7 +102,14 @@ are both off by default. Set or explain them with the settings commands.
 is an alias for
 .BR room .
 .TP
-.B home-assistant entities|edit|reload\nlists available names and visibility, opens home-assistant.yaml, or validates and applies saved options.\n.TP\n.BI "home-assistant status " "[\-\-include-token]"
+.B controller status|settings|open|copy-url
+Check availability, open Remote Host Controller preferences, open the running controller in the host browser or copy its URL on the host.
+The command never prints a password or accepts a URL.
+.TP
+.B home-assistant entities|edit|reload
+List available names and visibility, open home-assistant.yaml, or validate and apply saved options.
+.TP
+.BI "home-assistant status " "[\-\-include-token]"
 Read the registered bridge endpoint and device ID. Request the token only for trusted local pairing.
 .TP
 .BR "settings list" ", " "settings get" ", " "settings explain"

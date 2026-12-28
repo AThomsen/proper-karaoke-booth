@@ -79,6 +79,8 @@ button('resume_live_queue','Resume Live Queue',{resume:true});
 button('open_queue_link','Open Live Queue URL on host',{share:'openLink'});
 button('copy_queue_link','Copy Live Queue URL on host',{share:'copyLink'});
 button('copy_queue_qr','Copy Live Queue QR image on host',{share:'copyQr'});
+button('copy_controller_url','Copy controller URL on host',{operation:{operation:'controller.copy-url'}});
+button('view_live_controller','Open controller on host',{operation:{operation:'controller.open'}});
 register('playback_seek', {
   group: 'controls', name: 'Seek to second', choice: {type:'number',min:0,max:86400,step:1},
   read: s => s.duration > 0 && s.position <= 86400 ? Math.floor(s.position) : null,

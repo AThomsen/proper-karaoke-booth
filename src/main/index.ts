@@ -2002,8 +2002,26 @@ async function showAboutDialog(publisher: boolean): Promise<void> {
   }
 }
 let hostFullscreen: DisplayFullscreen | null = null;
+// Accept no URL from the caller. The verified controller owns this address.
+// Neither the local API nor MQTT needs credentials or clipboard contents.
+async function useControllerUrl(action: 'open' | 'copy-url') {
+  const url = remoteController?.liveUrl;
+  if (!url || shuttingDown || endShowActive()) throw new ControlError('unavailable','Start the host controller first.');
+  if (action === 'open') await shell.openExternal(url);
+  else await clipboard.writeText(url);
+}
 function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
   if (shuttingDown) return;
+  if (action === 'viewLiveController' || action === 'copyControllerUrl') {
+    void useControllerUrl(action === 'viewLiveController' ? 'open' : 'copy-url').then(() => {
+      if (action === 'copyControllerUrl' && host && !host.isDestroyed())
+        host.webContents.send('host:show-notice','Controller URL copied.','success');
+    }).catch(() => {
+      if (host && !host.isDestroyed()) host.webContents.send('host:show-notice',
+        'Check the private controller in Queue & Rooms and try again.', 'error');
+    });
+    return;
+  }
   if (action === 'editHomeAssistant' || action === 'reloadHomeAssistant') {
     void (action === 'editHomeAssistant' ? editHomeAssistantEntities() : reloadHomeAssistantEntities()).then(() => {
       if (action === 'reloadHomeAssistant' && host && !host.isDestroyed()) host.webContents.send('host:show-notice','Home Assistant options reloaded.','info');
@@ -2134,15 +2152,16 @@ function refreshApplicationMenu(): void {
   const queueDisplayContext = queueDisplayStatus();
   const singerDisplayVisible = queueDisplayContext.singerVisible;
   const liveQueue = currentLiveQueueMenu();
+  const controllerAvailable = !!remoteController?.liveUrl;
   const showSettings: ShowMenuSettings = settings;
   const endShowBusy = endShowActive();
   const context = endShowBusy ? { ...workspaceMenuContext, busy: true } : workspaceMenuContext;
   const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels,
     context, singerDisplayVisible, liveQueue, queueDisplayContext, settings.autoApprove, eventLogWindow.visible(),
-    SHOW_MENU_SETTING_KEYS.map(key => showSettings[key]), shortcuts, endShowBusy, incidentLogsVisible]);
+    SHOW_MENU_SETTING_KEYS.map(key => showSettings[key]), shortcuts, endShowBusy, incidentLogsVisible, controllerAvailable]);
   if (signature === lastMenuSignature) return;
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform,
-    context, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible(), { shortcuts, macMenuSublabels, endShowBusy, incidentLogsVisible, invalidTracksAvailable: true })));
+    context, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible(), { shortcuts, macMenuSublabels, endShowBusy, incidentLogsVisible, controllerAvailable, invalidTracksAvailable: true })));
   lastMenuSignature = signature;
   if (host && !host.isDestroyed()) host.webContents.send('host:queue-display-status', queueDisplayContext);
 }
@@ -2713,6 +2732,13 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
 async function executeDesktopOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   switch (command.operation) {
+    case 'controller.status': return { available: !!remoteController?.liveUrl && !endShowActive() };
+    case 'controller.settings':
+      if (workspaceMenuContext.modal) throw new ControlError('busy','Complete the pending desktop action first.');
+      dispatchHostAction('settings:remote-host');
+      return { opened:true };
+    case 'controller.open': await useControllerUrl('open'); return { opened:true };
+    case 'controller.copy-url': await useControllerUrl('copy-url'); return { copied:true };
     case 'home-assistant.edit': await editHomeAssistantEntities(); return { opened:true };
     case 'home-assistant.entities': return { entities:haEntities.list() };
     case 'home-assistant.reload': await reloadHomeAssistantEntities(); return { reloaded:true };
@@ -4140,6 +4166,7 @@ else {
   haEntities = new HomeAssistantEntities(join(app.getPath('userData'), 'home-assistant.yaml'));
   homeAssistantSettings = new HomeAssistantMqttSettingsStore(join(app.getPath('userData'), 'home-assistant-mqtt.json'));
   remoteController = new RemoteHostController({
+    availabilityChanged: () => { if (!shuttingDown) refreshApplicationMenu(); },
     file: join(app.getPath('userData'), 'remote-host-verifier.json'),
     staticHandler: () => createRemoteHostStaticHandler(join(__dirname, '../ui')),
     pickFile: async kind => {
@@ -5352,15 +5379,11 @@ else {
   ipcMain.handle('host:remote-controller-stop', event => { guardHost(event.sender.id); return remoteController.stop(); });
   ipcMain.handle('host:remote-controller-open', event => {
     guardHost(event.sender.id);
-    const { url } = remoteController.status();
-    if (!url) throw new Error('Start the host controller first.');
-    return shell.openExternal(url);
+    return useControllerUrl('open');
   });
   ipcMain.handle('host:remote-controller-copy-url', event => {
     guardHost(event.sender.id);
-    const { url } = remoteController.status();
-    if (!url) throw new Error('Start the host controller first.');
-    clipboard.writeText(url);
+    return useControllerUrl('copy-url');
   });
   ipcMain.handle('host:remote-status', event => { guardHost(event.sender.id); return remoteHost.status(); });
   ipcMain.handle('host:internet-status', event => {guardHost(event.sender.id);return internetQueue?.status() ?? {available:false,state:'failed',suggestedSlug:'proper-volume',slug:null,joinUrl:null,guests:[],message:'Internet sessions are unavailable. Reopen the app after checking its installation.'};});

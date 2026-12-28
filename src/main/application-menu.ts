@@ -37,13 +37,14 @@ export const SHOW_MENU_SETTING_KEYS = [...liveQueueSettings, ...betweenSongsSett
 export type ShowMenuSettingKey = typeof SHOW_MENU_SETTING_KEYS[number];
 export type ShowMenuSettings = Partial<Record<ShowMenuSettingKey, boolean>>;
 
-export type ApplicationMenuAction = AppAction | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
+export type ApplicationMenuAction = AppAction | 'viewLiveController' | 'copyControllerUrl' | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
   'viewEventLogs' | 'toggleEventLogs' | 'endShow' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' |
   { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction } |
   { type: 'toggleShowSetting'; key: ShowMenuSettingKey };
 
 export type ApplicationMenuOptions = {
   endShowBusy?: boolean;
+  controllerAvailable?: boolean;
   shortcuts?: Shortcuts;
   macMenuSublabels?: boolean;
   invalidTracksAvailable?: boolean;
@@ -161,6 +162,11 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       ...liveQueueMenu(liveQueue, dispatch, labelShortcut),
       { type: 'separator' },
       { label: 'Advanced', enabled: advancedQueue.some(item => item.enabled), submenu: advancedQueue },
+    ] },
+    { label: 'Private-Network Controller', enabled: fileEnabled, submenu: [
+      { label: 'Controller Preferences…', click: () => dispatch('settings:remote-host') },
+      { label: 'Copy Controller URL', enabled: options.controllerAvailable === true, click: () => dispatch('copyControllerUrl') },
+      { label: 'View Live Controller', enabled: options.controllerAvailable === true, click: () => dispatch('viewLiveController') },
     ] },
     { label: 'Manage Show', enabled: endShowEnabled, submenu: [
       { label: 'End Show…', enabled: endShowEnabled, click: () => dispatch('endShow') },

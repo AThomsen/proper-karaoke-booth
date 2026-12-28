@@ -64,6 +64,12 @@ export const grammar: Command = {
       toggle: leaf('Toggle Live Queue. Run room status to confirm the transition.'),
       resume: leaf('Resume the same recoverable Live Queue and admitted singers. Run room status to check availability.'),
     } },
+    controller: { summary: 'Use the private-network controller on the desktop.', defaultAction: 'status', commands: {
+      status: leaf('Check whether the private controller URL is available.'),
+      settings: leaf('Open Remote Host Controller in desktop Preferences.'),
+      open: leaf('View the live controller in the desktop browser.'),
+      'copy-url': leaf('Copy the running controller URL to the desktop clipboard.'),
+    } },
     'home-assistant': { summary: 'Inspect the registered Home Assistant bridge.', defaultAction: 'status', commands: {
       status: leaf('Show the bridge URL and device ID. Request the token only for trusted local pairing.',
         '[--include-token]', [0, 0], [flag(['--include-token'])], 'home-assistant status --json'),

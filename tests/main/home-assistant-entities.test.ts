@@ -52,6 +52,12 @@ test('room links are fixed host actions fenced by both permissions and YAML', as
 
 test('seek and host preference shortcuts use existing desktop actions', () => {
   const opts = new HomeAssistantEntities('unused');
+  assert.deepEqual(opts.command('copy_controller_url','press'),{operation:{operation:'controller.copy-url'}});
+  assert.throws(() => opts.command('view_live_controller','https://example.invalid/'));
+  for (const action of ['status','settings','open','copy-url']) {
+    assert.throws(() => parseControlOperation({operation:'controller.' + action, url:'https://example.invalid/'}));
+  }
+  assert.throws(() => parseControlOperation({operation:'controller.reveal-password'}));
   assert.deepEqual(opts.command('playback_seek','42'), {operation:{operation:'playback.seek',position:42}});
   for (const value of ['-1','86401','x','+5']) assert.throws(() => opts.command('playback_seek',value));
   for (const [id,section] of [
