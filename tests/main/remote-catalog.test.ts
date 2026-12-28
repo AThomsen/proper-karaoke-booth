@@ -29,7 +29,7 @@ const partyTyme: RemoteCatalogTrack = { title: 'Wonderwall', artist: 'Oasis', ra
   source: { provider: 'partytyme', catalog: 'consumer', videoId: '123' } };
 
 function fixture(lookup?: RemoteCatalogProviders['search'], withYouTube = false, pageKaraokeNerds?: RemoteCatalogProviders['pageKaraokeNerds'],
-  stageTelemetry?: RemoteStageTelemetry) {
+  stageTelemetry?: RemoteStageTelemetry, requestAdjustmentsAllSources?: true) {
   const store = new Store<ShowState>(':memory:'), settings = structuredClone(DEFAULT_SETTINGS);
   const initial = createInitialState('show-room', 'host-epoch');
   initial.versions.push({ id: 'local-song', title: 'Wonderwall', artist: 'Oasis', rating: 'clean' });
@@ -45,7 +45,8 @@ function fixture(lookup?: RemoteCatalogProviders['search'], withYouTube = false,
     search: lookup ?? (async source => source === 'karaokenerds' ? [karaokeNerds] : source === 'karafun' ? [karaFun] : [partyTyme]),
     pageKaraokeNerds,
   }, () => now);
-  const queue = store.openRemoteQueue(() => settings, () => {}, () => now, undefined, undefined, undefined, remote, stageTelemetry);
+  const queue = store.openRemoteQueue(() => ({ ...settings, requestAdjustmentsAllSources }), () => {}, () => now,
+    undefined, undefined, undefined, remote, stageTelemetry);
   const join = (name: string) => queue.join(queue.createInvitation(30000), randomUUID(), resumeSecret(), name, store.load()!.revision);
   const request = (session: string, versionId: string) => {
     const { showId, hostEpoch, revision } = queue.snapshot(session);
@@ -275,6 +276,29 @@ test('losing the paid entitlement hides catalog rows and rejects new requests wi
       assert.equal(f.queue.submit(guest.session, f.request(guest.session, versionId)).ok, false);
     }
     assert.equal(f.store.load()!.requests.length, 1);
+  } finally { f.store.close(); }
+});
+
+test('a capable host keeps the negotiated Key and Tempo on queued KaraFun and Party Tyme recordings', async () => {
+  const f = fixture(undefined, false, undefined, undefined, true);
+  try {
+    const singer = f.join('Singer');
+    const snapshot = parseGuestSnapshot(projectGuestResponse('snapshot', 200, f.queue.snapshot(singer.session))?.body);
+    assert.equal(snapshot.requestAdjustmentsAllSources, true);
+    const search = await f.queue.searchCatalog(singer.session, 0, 50, 'Wonderwall');
+    const expected = [
+      { source: 'karafun', adjustments: { key: 2, tempo: 95 } },
+      { source: 'partytyme', adjustments: { key: -2, tempo: 105 } },
+    ];
+    for (const { source, adjustments } of expected) {
+      const song = search.items.find(item => item.source === source)!;
+      assert.equal(f.queue.submit(singer.session, { ...f.request(singer.session, song.id), adjustments }).ok, true);
+    }
+    const stored = f.store.load()!;
+    assert.deepEqual(stored.requests.map(request => ({
+      source: stored.versions.find(version => version.id === request.versionId)?.source?.provider,
+      adjustments: request.adjustments,
+    })), expected);
   } finally { f.store.close(); }
 });
 

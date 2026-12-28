@@ -4412,7 +4412,7 @@ else {
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
-    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames,
+    remoteAuthority = new RemoteAuthorityCoordinator(store, () => ({ ...settings, recordingFilenames, requestAdjustmentsAllSources: true,
       versionAvailable: connectedRecordingAvailable, photoReviewRequired: photoReview.requiresReview() }), installCommitted,
       (singerId, commandId, showId, hostEpoch, revision, authorized) => requestApplause({ role: 'singer', id: singerId }, commandId, showId, hostEpoch, revision, authorized),
       requestPhoto, new RemoteCatalog(guestProviderCatalog, Date.now), () => {
