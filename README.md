@@ -36,15 +36,15 @@ KaraBooth 1.3.0 on Windows and mobile web with fictional show data. The native m
 
 ### Host workspace · Dark mode
 
-![KaraBooth 1.3.0 host workspace with a fictional song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-9b641a4c9a87.png)
+![KaraBooth 1.3.0 host workspace with a fictional song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-e0d92eb2b41e.png)
 
 ### Singer Display
 
-![KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-0e63507abeea.png)
+![KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-46c012f70ac9.png)
 
 ### Live Queue preferences · Light mode
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.](docs/screenshots/screenshot-booth-desktop-preferences-a3e22713c98f.png)
+![KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.](docs/screenshots/screenshot-booth-desktop-preferences-e8502de8000b.png)
 
 ### Add to Queue
 
@@ -56,21 +56,21 @@ KaraBooth 1.3.0 on Windows and mobile web with fictional show data. The native m
 
 ### Incident Logs
 
-![An expanded example incident with private host feedback and an option to draft a GitHub issue.](docs/screenshots/screenshot-booth-desktop-incidents-4a471379cff3.png)
+![An expanded example incident with private host feedback and an option to draft a GitHub issue.](docs/screenshots/screenshot-booth-desktop-incidents-d831dc0a278b.png)
 
 ### Invalid Tracks
 
-![A local recording marked invalid, with the option to restore it to search.](docs/screenshots/screenshot-booth-desktop-invalid-tracks-0a0e7b42f904.png)
+![A local recording marked invalid, with the option to restore it to search.](docs/screenshots/screenshot-booth-desktop-invalid-tracks-cbea7a95a7bd.png)
 
 ### Singer companion on mobile web
 
 | Key and tempo | Live Queue |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-key-tempo-65299c34d3a1.png" width="240" alt="A sample KaraFun recording set one semitone higher at 95% tempo on a phone."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-37f6e11bbfe5.png" width="240" alt="A singer sees the upcoming turn, estimated wait and their queued request."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-key-tempo-be58be22232e.png" width="240" alt="A sample KaraFun recording set one semitone higher at 95% tempo on a phone."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-89a6f14ebcfd.png" width="240" alt="A singer sees the upcoming turn, estimated wait and their queued request."> |
 
 | Notifications | Room and account |
 | --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-notifications-dec86117aa91.png" width="240" alt="One unread song request in the singer notification drawer."> | <img src="docs/screenshots/screenshot-booth-mobile-web-room-menu-b82be83613db.png" width="240" alt="The light room and account drawer with invitation, playlist and notification actions."> |
+| <img src="docs/screenshots/screenshot-booth-mobile-web-notifications-88d8557d9db6.png" width="240" alt="One unread song request in the singer notification drawer."> | <img src="docs/screenshots/screenshot-booth-mobile-web-room-menu-ea0c01017e1b.png" width="240" alt="The light room and account drawer with invitation, playlist and notification actions."> |
 
 ### Mobile companion on Android
 
