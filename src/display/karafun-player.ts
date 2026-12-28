@@ -81,6 +81,7 @@ export class KaraFunPlayer {
   private context: KaraFunAudioContext | null = null;
   private master: Gain | null = null;
   private rate = 1;
+  private clockSample?: { audio: number; lastTick: number; since: number };
   private pitch: AudioWorkletNode | null = null;
   private pitchLoading: Promise<void> | undefined;
   private adjustmentId = 0;
@@ -287,6 +288,7 @@ export class KaraFunPlayer {
     // Schedule every source at the same future instant on ONE AudioContext.
     // Starting independent HTML audio elements would let duet voices drift.
     const when = context.currentTime + .025;
+    this.clockSample = undefined;
     current.anchor = when; current.status = 'playing';
     this.muted = false; this.applyVolume();
     try {
@@ -398,9 +400,21 @@ export class KaraFunPlayer {
     return current ? { generation: current.generation, status: current.status, position: this.position(current), duration: current.duration,
       ready: current.ready, outputBlocked: current.outputBlocked, outputRevision: current.outputRevision } : null;
   }
-  tick(): void {
+  tick(now = performance.now()): void {
     const current = this.current;
     if (!current) return;
+    // The decoded stems all use one device clock. A frozen output can still
+    // report "running". Pause before the host blames the file for a stall.
+    // A suspended renderer or a wake from sleep starts a new observation.
+    if (current.status === 'playing' && this.context && !current.outputBlocked) {
+      const previous = this.clockSample, audio = this.context.currentTime;
+      const since = previous && now - previous.lastTick < 2000 && previous.audio === audio ? previous.since : now;
+      this.clockSample = { audio, lastTick: now, since };
+      if (now - since >= 5000) {
+        this.invalidateOutput('The audio output clock stopped. Check the output and press Play to resume.');
+        return;
+      }
+    }
     if (current.status === 'playing' && this.position(current) >= current.duration) {
       current.savedPosition = current.duration; current.status = 'ended'; ++this.action;
       this.muted = true; this.applyVolume(); this.stopNodes(); this.report();

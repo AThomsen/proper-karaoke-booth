@@ -4,7 +4,7 @@ import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
 
 /** Exercise the actual display subscription and audio-output router without a real device. */
 test('queue updates do not interrupt the currently playing output', async () => {
-  const descriptors = new Map(['window', 'document', 'navigator', 'Audio'].map(name =>
+  const descriptors = new Map(['window', 'document', 'navigator', 'Audio', 'AudioContext', 'AudioWorkletNode'].map(name =>
     [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   let video: FakeMedia;
   let enumerateCount = 0;
@@ -37,6 +37,7 @@ test('queue updates do not interrupt the currently playing output', async () => 
   const byId: Record<string, unknown> = { '#waiting': waiting, '#caption': caption, '#next': next };
   const fontWrites: string[] = [];
   const fakeDocument = {
+    baseURI: 'file:///fixture/display/index.html',
     body: { classList: { toggle() {} } },
     documentElement: { style: { setProperty(name: string, value: string) { if (name === '--booth-font-family') fontWrites.push(value); } } },
     querySelector(selector: string) { return selector === '#video' ? video : byId[selector]; },
@@ -146,6 +147,37 @@ test('queue updates do not interrupt the currently playing output', async () => 
       playback: { ...view.playback, generation: 'g2', status: 'paused' } });
     assert.equal(video.playCalls, 0, 'a new paused generation stays idle at the default tempo');
     assert.equal(video.playbackRate, 1);
+
+    // Preselected transposition hands audio to Web Audio before play().
+    // Chromium can abort a subsequent setSinkId on the disconnected element.
+    const routes: string[] = [];
+    class Context {
+      destination = {};
+      audioWorklet = { addModule: async () => {} };
+      async setSinkId(id: string) { routes.push(id); }
+      async resume() {}
+      async close() {}
+      createGain() { return { gain: { value: 0 }, connect() {} }; }
+      createMediaElementSource() { return { connect() {} }; }
+    }
+    class Worklet {
+      port = { postMessage() {} };
+      parameters = new Map([['semitones', { value: 0 }]]);
+      connect<T>(node: T) { return node; }
+    }
+    Object.assign(globalThis, { AudioContext: Context, AudioWorkletNode: Worklet });
+    const pitched = { ...view, playback: { ...view.playback, outputId: '', generation: 'g3' },
+      adjustment: { generation: 'g3', revision: 1, tempo: 110, key: { revision: 2, value: -6 } } };
+    await publish(pitched);
+    assert.equal(video.sinkCalls, 0);
+    assert.equal(video.paused, false);
+    assert.equal(video.rateOnPlay, 1.1);
+    assert.ok(routes.length > 0);
+    await publish({ ...pitched, playback: { ...pitched.playback, status: 'paused' } });
+    await publish({ ...pitched, adjustment: { ...pitched.adjustment, key: { revision: 3, value: 0 } } });
+    assert.equal(video.sinkCalls, 0, 'reset keeps the context as the audio destination');
+    assert.equal(video.paused, false);
+    assert.ok(!events.some(e => e.type === 'output-error'));
   } finally {
     finishEnumeration?.();
     await pending?.catch(() => {});

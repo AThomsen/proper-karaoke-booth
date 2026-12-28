@@ -1,3 +1,4 @@
+import { scheduleShowTimer, type ShowTimer } from './show-timer';
 import { IncidentStore, PlaybackWatchdog, PreparationFailures } from './incident-store';
 import { recordIncident } from './show-incidents';
 import { parseIncidentAction, type IncidentCategory, type IncidentAction } from '../shared/incidents';
@@ -803,9 +804,9 @@ function seekDisplay(generation: string, position: number): Promise<number> {
   if (!display || display.isDestroyed() || !displayReady || state.playback?.generationId !== generation) return Promise.reject(new Error('Player unavailable.'));
   const id = randomUUID();
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pendingSeeks.delete(id); reject(new Error('Seek timed out.')); }, 5000);
-    pendingSeeks.set(id, { generation, resolve: actual => { clearTimeout(timer); pendingSeeks.delete(id); resolve(actual); },
-      reject: () => { clearTimeout(timer); pendingSeeks.delete(id); reject(new Error('Seek failed.')); } });
+    const timer = scheduleShowTimer(() => { pendingSeeks.delete(id); reject(new Error('Seek timed out.')); }, 5000);
+    pendingSeeks.set(id, { generation, resolve: actual => { timer.cancel(); pendingSeeks.delete(id); resolve(actual); },
+      reject: () => { timer.cancel(); pendingSeeks.delete(id); reject(new Error('Seek failed.')); } });
     display!.webContents.send('display:seek', { id, generation, position });
   });
 }
@@ -1610,13 +1611,13 @@ function publishBumper(): void {
   if (host && !host.isDestroyed()) host.webContents.send('host:bumper-state', bumperInfo());
   if (homeAssistantMqtt.running()) homeAssistantMqtt.bumperChanged(liveBumperStatus());
 }
-let availabilityTimer: NodeJS.Timeout | undefined;
+let availabilityTimer: ShowTimer | undefined;
 function refreshAvailabilityDeadline(): void {
-  if (availabilityTimer) clearTimeout(availabilityTimer);
+  availabilityTimer?.cancel();
   availabilityTimer = undefined;
   const now = Date.now();
   const next = nextSingerReturnAt(state.singers, now);
-  if (next !== null) { availabilityTimer = setTimeout(() => { if (!shuttingDown) broadcast(); }, Math.min(2147483647, Math.max(1, next - now))); availabilityTimer.unref(); }
+  if (next !== null) { availabilityTimer = scheduleShowTimer(() => { if (!shuttingDown) broadcast(); }, Math.min(2147483647, Math.max(1, next - now))); availabilityTimer.unref(); }
 }
 // Publishing may prepare the next approved turn, but it never arms a new show.
 // Only an existing show's completion/Skip can arm automatic playback.
@@ -5747,6 +5748,8 @@ else {
       singerCapture.invalidate();
       const paused = pauseForOutputLoss();
       if (failed && (paused || !pending?.reported)) {
+        if (paused && !pending?.reported) saveIncident('stall', 'Audio output interrupted',
+          'The player paused. Check the audio device and press Play to resume. The recording is still available.');
         eventLog?.record('warning', 'Playback', 'Audio output is unavailable.');
         publishAudioRoute(paused ? 'paused' : 'unavailable');
       }

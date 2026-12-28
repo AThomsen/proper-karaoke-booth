@@ -1,3 +1,4 @@
+import { scheduleShowTimer, type ShowTimer } from './show-timer';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
@@ -39,7 +40,7 @@ export async function withMediaProgress<T>(
   signal: AbortSignal, timeout = 30_000,
 ): Promise<T> {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
+  let timer: ShowTimer;
   let reject!: (reason: Error) => void;
   const stopped = new Promise<never>((_, fail) => { reject = fail; });
   const stop = (error: Error) => { reject(error); controller.abort(); };
@@ -51,13 +52,13 @@ export async function withMediaProgress<T>(
     if (now - last > timeout + 5000) changed = now;
     last = now;
     if (now - changed >= timeout) stop(new MediaStalled());
-    else timer = setTimeout(check, Math.min(2000, timeout - (now - changed)));
+    else timer = scheduleShowTimer(check, Math.min(2000, timeout - (now - changed)));
   };
   cancelled(signal);
   signal.addEventListener('abort', abort, { once: true });
-  timer = setTimeout(check, Math.min(timeout, 2000));
+  timer = scheduleShowTimer(check, Math.min(timeout, 2000));
   try { return await Promise.race([work(controller.signal, progress), stopped]); }
-  finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
+  finally { timer.cancel(); signal.removeEventListener('abort', abort); }
 }
 
 /** A cloud placeholder, media metadata change, or temporarily busy file may

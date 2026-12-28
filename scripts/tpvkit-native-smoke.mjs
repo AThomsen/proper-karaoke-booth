@@ -187,7 +187,24 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   });
   await singer.screenshot({ path: join(output, 'tpvkit-singer-duet.png') });
   const playing = await host.evaluate(() => window.tpv.getState()); assert.equal(playing.playback?.requestId, queued.id);
-  assert.equal((await host.evaluate(() => window.tpv.command({ type: 'pause' }))).ok, true);
+  // Simulate an output whose audio clock stops reporting progress. The actual
+  // player must pause before the recording watchdog can invalidate this kit.
+  await singer.evaluate(() => {
+    const getTime = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+    const times = new WeakMap();
+    Object.defineProperty(BaseAudioContext.prototype, 'currentTime', { configurable: true, get() {
+      if (!times.has(this)) times.set(this, getTime.call(this));
+      return times.get(this);
+    } });
+  });
+  await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.status === 'paused', undefined, { timeout: 12000 });
+  const held = await host.evaluate(() => window.tpv.getState());
+  assert.equal(held.playback?.requestId, queued.id);
+  assert.equal(held.invalidTracks?.length ?? 0, 0);
+  const audit = new DatabaseSync(join(profile, 'incidents.sqlite'), { readOnly: true });
+  try {
+    assert.equal(audit.prepare('SELECT count(*) AS n FROM incidents WHERE name=?').get('Audio output interrupted').n, 1);
+  } finally { audit.close(); }
 
   // Verify the real native compact viewport with five stems and long labels.
   // Pause on the second cue so the show state remains stable during layout checks.
@@ -261,7 +278,7 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   assert.equal(restored.versions.length, 3); assert.equal(restored.playback?.status, 'paused');
   assert.equal(restored.versions.find(version => version.id === kit.id).localDurationSeconds, duration);
   assert.equal(sha(await readFile(original)), fingerprint);
-  console.log('PASS: legacy profile, actual file and recursive kit import, visible duration, duplicate detection, original identity, native stems/mixer/lyrics, 780×600/140% mixer, seek and restart. Synthetic muted fixture; no real library read.');
+  console.log('PASS: legacy profile, actual file and recursive kit import, visible duration, duplicate detection, original identity, native stems/mixer/lyrics, 780×600/140% mixer, seek, frozen output recovery and restart. Synthetic muted fixture; no real library read.');
   console.log('Screenshot directory: ' + output);
 } finally {
   if (app) await app.close().catch(() => {});

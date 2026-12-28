@@ -250,9 +250,18 @@ function videoOutput(player: HTMLVideoElement) {
     set muted(value: boolean) { player.muted = value; graph?.mute(value); },
     pause() { player.pause(); graph?.clear(); },
     async setSinkId(id: string) {
-      if (player.setSinkId) await player.setSinkId(id);
-      else if (id) throw new Error('This platform cannot select an audio output.');
-      await graph?.setSinkId(id);
+      // Selecting the element after a queued pitch change has transferred
+      // its audio to Web Audio can abort playback before the first frame.
+      if (!graph?.ownsOutput) {
+        try {
+          if (player.setSinkId) await player.setSinkId(id);
+          else if (id) throw new Error('This platform cannot select an audio output.');
+        } catch (error) {
+          if (!graph?.ownsOutput) throw error;
+        }
+      }
+      // A live key change may also complete during element routing.
+      if (graph?.ownsOutput) await graph.setSinkId(id);
     },
   };
 }

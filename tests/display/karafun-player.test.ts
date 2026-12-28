@@ -72,6 +72,33 @@ test('loading stays silent; every stem shares one start clock and preserves paus
   await player.dispose(); assert.equal(context.closed, true);
 });
 
+test('a stalled device clock pauses all stems without ending or blaming the recording', async () => {
+  const { player, context, events } = setup();
+  await player.load(input());
+  await player.play('show:1');
+  context.currentTime = 1.025;
+  player.tick(0);
+  player.tick(60_000); // system sleep alone is not a fault
+  for (let t = 61_000; t <= 64_000; t += 1000) player.tick(t);
+  context.currentTime += 1;
+  for (let t = 65_000; t < 70_000; t += 1000) player.tick(t);
+  assert.equal(player.snapshot()?.status, 'playing');
+  player.tick(70_000);
+  player.tick(71_000);
+  assert.equal(player.snapshot()?.status, 'paused');
+  assert.equal(player.snapshot()?.position, 2);
+  assert.ok(context.sources.every(source => source.stopped));
+  assert.equal(events.filter(event => event.type === 'output-error').length, 1);
+  assert.ok(!events.some(event => event.type === 'ended' || event.type === 'error'));
+  assert.equal(await player.play('show:1'), false);
+  assert.ok(await player.recoverOutput('show:1', player.snapshot()!.outputRevision, ''));
+  assert.equal(player.snapshot()?.status, 'paused');
+  assert.ok(await player.play('show:1'));
+  player.tick(72_000);
+  assert.equal(player.snapshot()?.status, 'playing');
+  await player.dispose();
+});
+
 test('output loss while paused requires matching explicit recovery and never resumes itself', async () => {
   const { player, context, events } = setup();
   await player.load(input()); await player.play('show:1'); context.currentTime = 5.025;

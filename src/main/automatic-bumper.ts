@@ -1,7 +1,8 @@
+import { scheduleShowTimer, type ShowTimer } from './show-timer';
 /** Starts opt-in intermission only after the current display confirms karaoke silence. */
 export class AutomaticBumper {
   private generation = 0;
-  private pending: { playback: string; timer: ReturnType<typeof setTimeout>; serial: number } | null = null;
+  private pending: { playback: string; timer: ShowTimer; serial: number } | null = null;
   private closed = false;
   constructor(private readonly eligible: () => boolean,
     private readonly start: (stillEligible: () => boolean) => Promise<boolean>,
@@ -12,7 +13,7 @@ export class AutomaticBumper {
     this.cancel();
     if (this.closed || !playback || !this.eligible()) return false;
     const serial = this.generation;
-    const timer = setTimeout(() => {
+    const timer = scheduleShowTimer(() => {
       if (!this.pending || this.pending.serial !== serial) return;
       this.pending = null;
       this.report('Automatic bumper did not start because the singer display did not confirm silence.');
@@ -25,7 +26,7 @@ export class AutomaticBumper {
   async acknowledge(playback: string): Promise<boolean> {
     const pending = this.pending;
     if (!pending || pending.playback !== playback) return false;
-    clearTimeout(pending.timer); this.pending = null;
+    pending.timer.cancel(); this.pending = null;
     const valid = () => !this.closed && pending.serial === this.generation && this.eligible();
     if (!valid()) return false;
     try { return await this.start(valid); }
@@ -46,7 +47,7 @@ export class AutomaticBumper {
   /** Invalidate pending/in-flight automation before output loss, a new song or manual stop. */
   cancel(): void {
     this.generation++;
-    if (this.pending) clearTimeout(this.pending.timer);
+    if (this.pending) this.pending.timer.cancel();
     this.pending = null;
   }
   close(): void { this.closed = true; this.cancel(); }

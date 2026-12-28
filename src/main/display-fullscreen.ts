@@ -1,10 +1,11 @@
+import { scheduleShowTimer, type ShowTimer } from './show-timer';
 /** Serialize native fullscreen transitions, and recover when the window manager omits an event. */
 export class DisplayFullscreen {
   private actual = false;
   private desired = false;
   private transitioning = false;
   private closed = false;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private timer: ShowTimer | null = null;
   constructor(
     private readonly setFullscreen: (value: boolean) => void,
     private readonly getFullscreen: () => boolean,
@@ -29,7 +30,7 @@ export class DisplayFullscreen {
     this.apply();
   }
   close(): void { this.closed = true; this.clearTimer(); }
-  private clearTimer(): void { if (this.timer) clearTimeout(this.timer); this.timer = null; }
+  private clearTimer(): void { if (this.timer) this.timer.cancel(); this.timer = null; }
   private fail(): void {
     this.clearTimer(); this.transitioning = false; this.desired = this.actual;
     try { this.onFailure(); } catch { /* A warning cannot disrupt playback. */ }
@@ -40,7 +41,7 @@ export class DisplayFullscreen {
     this.transitioning = true;
     // Some window managers never deliver the completion event. Reconcile once,
     // without endlessly repeating a request the OS declined.
-    this.timer = setTimeout(() => {
+    this.timer = scheduleShowTimer(() => {
       this.timer = null;
       if (this.closed || !this.transitioning) return;
       try { this.actual = this.getFullscreen(); } catch { this.fail(); return; }

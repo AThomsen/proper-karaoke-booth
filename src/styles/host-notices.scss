@@ -17,6 +17,7 @@
   overscroll-behavior: contain;
 }
 .photo-review-notices > .host-notice { flex: none; }
+.source-account-notices .host-notice__primary,
 .photo-review-notices .host-notice__primary {
   grid-template-columns: minmax(0, 1fr);
   justify-content: stretch;

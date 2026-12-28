@@ -1,3 +1,4 @@
+import { scheduleShowTimer } from './show-timer';
 import { createHash } from 'node:crypto';
 import { SingerScreenFrameHub } from './singer-screen-server';
 
@@ -15,10 +16,7 @@ export type SingerScreenCaptureOptions = {
 };
 
 const scheduler: SingerScreenCaptureScheduler = {
-  schedule(callback, delayMs) {
-    const timer = setTimeout(callback, delayMs);
-    return { cancel: () => clearTimeout(timer), unref: () => timer.unref() };
-  },
+  schedule: scheduleShowTimer,
 };
 
 /** Visual capture only. Epochs fence old windows/output states and late promises. */

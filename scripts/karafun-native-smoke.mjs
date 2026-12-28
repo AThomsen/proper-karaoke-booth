@@ -34,7 +34,7 @@ try {
   const audio = await readFile(ogg);
   const media = kit([[1, xml], ...[7, 8, 9, 10, 11].map(id => [id, audio])]), mediaPath = join(dir, 'synthetic.kit'); await writeFile(mediaPath, media);
   const md5 = createHash('md5').update(media).digest('hex');
-  await build({ entryPoints: [join(repo, 'src/main/index.ts')], outfile: join(stage, 'main/index.cjs'), bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'],
+  await build({ entryPoints: [join(repo, 'src/main/index.ts')], outfile: join(stage, 'main/index.cjs'), bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron', 'cpu-features', '*.node'],
     plugins: [{ name: 'synthetic-account-only', setup(builder) {
       builder.onResolve({ filter: /karafun-account-auth$/ }, () => ({ path: 'synthetic-auth', namespace: 'tpv-qa' }));
       builder.onLoad({ filter: /.*/, namespace: 'tpv-qa' }, () => ({ contents: 'exports.authenticateKaraFunAccount=async()=>({sessionKey:"synthetic-test-session"});', loader: 'js' }));
