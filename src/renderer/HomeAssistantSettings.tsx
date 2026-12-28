@@ -1,12 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import type { HomeAssistantMqttSettings, HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import { SettingsHelp } from './SettingsHelp';
+import { Tooltip } from './Tooltip';
 
-type MqttDraft = Omit<HomeAssistantMqttSettings, 'brokerPort'> & { brokerPort: string; password: string; removePassword: boolean };
+type MqttPermissions = Pick<HomeAssistantMqttSettings, 'enabled' | 'allowControl' | 'allowBumperControl'> & { allowHostControls?: boolean };
+type MqttStatus = HomeAssistantMqttStatus & { settings: MqttPermissions };
+type MqttDraft = Omit<HomeAssistantMqttSettings, 'brokerPort'> & {
+  brokerPort: string;
+  password: string;
+  removePassword: boolean;
+  allowHostControls: boolean;
+};
 
-function draftFromSettings({ enabled, brokerHost, brokerPort, useTls, username, displayName, allowControl, allowBumperControl }: HomeAssistantMqttSettings): MqttDraft {
-  return { enabled, brokerHost, brokerPort: String(brokerPort), useTls, username, displayName, allowControl, allowBumperControl, password: '', removePassword: false };
+function draftFromSettings({
+  enabled, brokerHost, brokerPort, useTls, username, displayName, allowControl, allowBumperControl, allowHostControls = false,
+}: HomeAssistantMqttSettings & MqttPermissions): MqttDraft {
+  return { enabled, brokerHost, brokerPort: String(brokerPort), useTls, username, displayName, allowControl, allowBumperControl,
+    allowHostControls, password: '', removePassword: false };
 }
+
+function usesControlKey(settings: MqttPermissions): boolean {
+  return settings.enabled && (settings.allowControl || settings.allowBumperControl || settings.allowHostControls === true);
+}
+
+const advancedOptionsHelp = 'Opens home-assistant.yaml in your default editor. Use it to rename entities and choose which controls and sensors Home Assistant sees.';
 
 function connectionUsesSavedPassword(draft: MqttDraft, saved: HomeAssistantMqttStatus['settings']): boolean {
   return saved.hasPassword && draft.brokerHost.trim().toLowerCase() === saved.brokerHost && Number(draft.brokerPort) === saved.brokerPort &&
@@ -25,9 +42,10 @@ const connectionLabels: Record<HomeAssistantMqttStatus['connection']['state'], s
 };
 
 export function HomeAssistantSettings({ active }: { active: boolean }) {
-  const [status, setStatus] = useState<HomeAssistantMqttStatus | null>(null);
+  const [status, setStatus] = useState<MqttStatus | null>(null);
   const [draft, setDraft] = useState<MqttDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [openingEntities, setOpeningEntities] = useState(false);
   const [statusUnavailable, setStatusUnavailable] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -112,6 +130,26 @@ export function HomeAssistantSettings({ active }: { active: boolean }) {
     }
   };
 
+  const editEntities = async () => {
+    if (openingEntities) return;
+    const tpv: typeof window.tpv & { editHomeAssistantEntities?(): Promise<void> } = window.tpv;
+    setMessage('');
+    setError('');
+    if (!tpv.editHomeAssistantEntities) {
+      setError('The Home Assistant entity editor is unavailable.');
+      return;
+    }
+    setOpeningEntities(true);
+    try {
+      await tpv.editHomeAssistantEntities();
+      setMessage('Opened home-assistant.yaml in your editor.');
+    } catch (reason) {
+      setError(displayError(reason, 'Could not open home-assistant.yaml.'));
+    } finally {
+      setOpeningEntities(false);
+    }
+  };
+
   return <div className="home-assistant-settings" onKeyDown={event => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || !(event.target instanceof HTMLInputElement) || event.target.type === 'checkbox') return;
     event.preventDefault();
@@ -152,11 +190,20 @@ export function HomeAssistantSettings({ active }: { active: boolean }) {
         onChange={event => change({ allowBumperControl: event.currentTarget.checked })} /> Allow Home Assistant to control Bumper Music</label>
       <SettingsHelp label="Home Assistant controls help" text="Save with control enabled, then copy the control key to the KaraBooth integration options in Home Assistant. Bumper Music controls actual playback." />
     </div>
+    <div className="settings-control-help">
+      <label className="settings-check"><input type="checkbox" checked={draft.allowHostControls} disabled={busy || !draft.enabled}
+        onChange={event => change({ allowHostControls: event.currentTarget.checked })} /> Allow Home Assistant to use additional host controls</label>
+      <SettingsHelp label="Additional host controls help" text="Allows playback, queue, show, display and navigation commands and changes to ordinary preferences." />
+    </div>
     <div className="settings-inline-help">
       <button type="button" disabled={busy || !pending} onClick={() => void save()}>{busy ? 'Saving…' : 'Save Home Assistant Settings'}</button>
       <SettingsHelp label="Saving Home Assistant help" text="This button saves the Home Assistant settings and applies them immediately." />
-      {saved.enabled && (saved.allowControl || saved.allowBumperControl) && draft.enabled && (draft.allowControl || draft.allowBumperControl) &&
+      {usesControlKey(saved) && usesControlKey(draft) &&
         <button type="button" disabled={busy} onClick={() => void copyControlKey()}>Copy Control Key</button>}
+      <Tooltip text={advancedOptionsHelp} placement="above">
+        <button type="button" aria-description={advancedOptionsHelp} disabled={busy || openingEntities}
+          onClick={() => void editEntities()}>{openingEntities ? 'Opening…' : 'Advanced Options…'}</button>
+      </Tooltip>
     </div>
     <p role="status" className="home-assistant-settings__status" data-state={statusUnavailable ? 'error' : status.connection.state}>
       {statusUnavailable ? 'Could not read broker connection status.' : status.connection.message || connectionLabels[status.connection.state]}
