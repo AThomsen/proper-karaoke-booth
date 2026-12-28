@@ -4,7 +4,7 @@ import type { Settings } from '../domain/settings';
 import type { SingerQueueDisplayState, SingerQueuePerson, SingerQueueTurn, SingerQueueUpcoming } from '../shared/singer-queue-display';
 
 type ProjectionOptions = Pick<SingerQueueDisplayState, 'content' | 'showPoints' | 'showSongsSung'>;
-type QueueData = Pick<SingerQueueDisplayState, 'now' | 'next' | 'upcoming' | 'upcomingCount' | 'roster'>;
+type QueueData = Pick<SingerQueueDisplayState, 'now' | 'next' | 'upcoming' | 'upcomingCount' | 'roster' | 'nextStartsAtMs' | 'nextGapMs'>;
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 export function showFullQueueBetweenSongs(enabled: boolean, state: Pick<ShowState, 'playback' | 'nextStartAtMs'>, transitioning: boolean): boolean {
@@ -12,7 +12,7 @@ export function showFullQueueBetweenSongs(enabled: boolean, state: Pick<ShowStat
 }
 
 export function projectSingerQueue(state: ShowState, settings: Settings, now: number, options: ProjectionOptions,
-  mediaReady: (versionId: string, provider: NonNullable<Version['source']>['provider'] | undefined) => boolean): QueueData {
+  mediaReady: (versionId: string, provider: NonNullable<Version['source']>['provider'] | undefined) => boolean, armed = settings.autoAdvance): QueueData {
   const versions = new Map(visibleVersions(state, settings).map(version => [version.id, version]));
   const singers = new Map(state.singers.filter(singer => !singer.archived).map(singer => [singer.id, singer]));
   const points = options.showPoints ? new Map(state.points?.accounts.map(account => [account.singerId, account.points])) : undefined;
@@ -55,9 +55,15 @@ export function projectSingerQueue(state: ShowState, settings: Settings, now: nu
       upcoming.push({ ...row, position: index + 1, status: wait ? 'waiting' : ready ? 'queued' : 'preparing' });
     }
   }
+  // A persisted gap alone cannot promise an automatic start after Stop or restart.
+  const deadline = settings.showQueueCountdown && armed && !playback && next?.status === 'ready' &&
+    Number.isFinite(state.nextStartAtMs) && state.nextStartAtMs! > now ? state.nextStartAtMs! : 0;
+  const gap = deadline && Number.isFinite(state.nextGapMs) ? state.nextGapMs! : 0;
   return {
     now: playback && current ? { ...turn(current), status: playback.status } : null,
     next, upcoming, upcomingCount: future.length,
     roster: options.content === 'all-singers' ? [...singers.keys()].map(person).sort((a, b) => byName.compare(a.name, b.name)) : [],
+    ...(deadline > 0 ? { nextStartsAtMs: deadline } : {}),
+    ...(gap > 0 ? { nextGapMs: gap } : {}),
   };
 }

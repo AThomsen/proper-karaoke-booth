@@ -1349,7 +1349,7 @@ function queueDisplaySnapshot(surface: 'venue' | 'intermission'): SingerQueueDis
       if (account?.state !== 'connected' || !account.premium) return false;
     }
     return queueMediaReady(id);
-  });
+  }, showAdvance.isArmed());
   return { ...queue, content, showPoints, showSongsSung, largeText: venue && settings.queueDisplayLargeText,
     autoCycle: settings.queueDisplayAutoCycle, resetKey: queueDisplayResetKey,
     boothName: settings.boothName, logo: settings.showDisplayLogo ? logoData : null,
@@ -1969,8 +1969,7 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
   const disablingAutomaticBumper = settings.autoBumper && !proposed.autoBumper;
   const excludingBuiltIns = settings.includeBuiltInBumpers && !proposed.includeBuiltInBumpers;
   if (changingOutput || excludingBuiltIns || proposed.autoBumper !== settings.autoBumper || proposed.autoBumperTrackId !== settings.autoBumperTrackId) automaticBumper.cancel();
-  // An explicit track choice outranks a stale interrupted position.
-  if (proposed.autoBumperTrackId !== settings.autoBumperTrackId) bumper?.clearResumePoint();
+  const bumperChoiceChanged = proposed.autoBumperTrackId !== settings.autoBumperTrackId;
   if (changingOutput || !proposed.autoAdvance && showAdvance.isArmed('advance') ||
       !proposed.autoStartQueued && showAdvance.isArmed('queued')) showAdvance.cancel();
   if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
@@ -2002,6 +2001,7 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
     const activeBumper = bumper?.getState();
     if (activeBumper && activeBumper.status !== 'stopped' &&
         (disablingAutomaticBumper || excludingBuiltIns && builtInBumpers.some(track => track.id === activeBumper.trackId))) await bumper?.stop();
+    if (bumperChoiceChanged) bumper?.clearResumePoint();
     if (excludingBuiltIns) publishBumper();
     settingsCreated = false;
     publishSettings();
@@ -3923,7 +3923,7 @@ else {
     bumperOutput = new BumperDisplayOutput(request => {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
-    }, () => effectiveBumperVolume(settings), () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
+    }, () => effectiveBumperVolume(settings), () => settings.audioOutputId, 5000, () => settings.bumperFadeMs, () => settings.bumperFadeOutMs);
     bumper = new BumperController(bumperOutput, playableBumpers, publishBumper, () => settings.bumperResumeEnabled);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   const profile = app.getPath('userData');

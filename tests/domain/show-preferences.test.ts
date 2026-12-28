@@ -12,8 +12,9 @@ test('show defaults migrate once and preserve a deliberate versioned bumper opt-
   assert.throws(() => parseSettings({ settingsVersion: 999 }), /version/i);
 });
 test('branding and automation reject malformed values without rejecting a valid expiry or punctuation', () => {
-  const branding = { boothName: "Ben’s Booth!", displayLogoSize: 85, bannerText: '<script>plain text</script>', bannerEnabled: true, bannerPosition: 'top', bannerExpiresAt: '2026-11-30T20:30:00-05:00', bumperFadeMs: 1700 };
+  const branding = { boothName: "Ben’s Booth!", displayLogoSize: 85, bannerText: '<script>plain text</script>', bannerEnabled: true, bannerPosition: 'top', bannerExpiresAt: '2026-11-30T20:30:00-05:00', bumperFadeMs: 1700, bumperFadeOutMs: 0 };
   const settings = parseSettings(branding);
   for (const [key, value] of Object.entries(branding)) assert.equal(settings[key as keyof typeof settings], value);
-  for (const patch of [{ boothName: '' }, { boothName: 'x\ny' }, { displayLogoSize: 9 }, { displayLogoSize: 86 }, { displayLogoSize: 30.5 }, { bannerPosition: 'middle' }, { bannerText: 'x'.repeat(1001) }, { bannerExpiresAt: 'tomorrow' }, { bannerExpiresAt: '2026-11-30T20:30' }, { bumperFadeMs: 499 }, { bumperFadeMs: 1701 }, { autoAdvance: 'true' }, { bumperResumeEnabled: 'yes' }]) assert.throws(() => parseSettings(patch));
+  assert.equal(parseSettings({}).bumperFadeOutMs, 1000);
+  for (const patch of [{ boothName: '' }, { boothName: 'x\ny' }, { displayLogoSize: 9 }, { displayLogoSize: 86 }, { displayLogoSize: 30.5 }, { bannerPosition: 'middle' }, { bannerText: 'x'.repeat(1001) }, { bannerExpiresAt: 'tomorrow' }, { bannerExpiresAt: '2026-11-30T20:30' }, { bumperFadeMs: 499 }, { bumperFadeMs: 1701 }, { bumperFadeOutMs: -1 }, { bumperFadeOutMs: 1701 }, { bumperFadeOutMs: 500.5 }, { autoAdvance: 'true' }, { bumperResumeEnabled: 'yes' }]) assert.throws(() => parseSettings(patch));
 });

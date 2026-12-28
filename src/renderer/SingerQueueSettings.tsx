@@ -67,6 +67,13 @@ export function SingerQueueDisplaySettings({ value, onChange }: QueueSettingsPro
       </label>
       <SettingsHelp label="Queue Display paging help" text="Cycles both queue views every 15 seconds and respects reduced motion. Use Window → Queue Display to browse pages manually." />
     </div>
+    <div className="settings-inline-help">
+      <label className="settings-check">
+        <input type="checkbox" checked={value.showQueueCountdown}
+          onChange={event => onChange({ showQueueCountdown: event.currentTarget.checked })} /> Count down to the next singer
+      </label>
+      <SettingsHelp label="Queue countdown help" text="During an interval, the Next Up card shows a 'Starts in' countdown on the Queue Display and the singer display's between-songs view." />
+    </div>
   </>;
 }
 

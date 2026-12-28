@@ -22,6 +22,10 @@ export type SingerQueueDisplayState = {
   upcoming: SingerQueueUpcoming[];
   upcomingCount: number;
   roster: SingerQueuePerson[];
+  /** Absolute deadline for the next turn while a pause interval is scheduled. */
+  nextStartsAtMs?: number;
+  /** Length of the scheduled gap, when known, for progress rendering. */
+  nextGapMs?: number;
   showPoints: boolean;
   showSongsSung: boolean;
   largeText: boolean;

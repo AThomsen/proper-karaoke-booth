@@ -199,14 +199,17 @@ test('legacy files keep queue presentation and both sets of public totals off by
   assert.equal(saved.showQueueDisplaySongsSung, false);
   assert.equal(saved.queueDisplayLargeText, false);
   assert.equal(saved.queueDisplayAutoCycle, false);
+  assert.equal(saved.showQueueCountdown, true);
+  assert.equal(parseSettings({ ...saved, showQueueCountdown: false }).showQueueCountdown, false);
 
   const venue = parseSettings({ ...saved, queueDisplayContent: 'all-singers', showQueueDisplayPoints: true,
-    showQueueDisplaySongsSung: true, queueDisplayLargeText: true, queueDisplayAutoCycle: true });
+    showQueueDisplaySongsSung: true, queueDisplayLargeText: true, queueDisplayAutoCycle: true, showQueueCountdown: true });
   assert.equal(venue.queueDisplayContent, 'all-singers');
   assert.equal(venue.showQueueDisplayPoints, true);
   assert.equal(venue.showQueueDisplaySongsSung, true);
   assert.equal(venue.queueDisplayLargeText, true);
   assert.equal(venue.queueDisplayAutoCycle, true);
+  assert.equal(venue.showQueueCountdown, true);
   assert.equal(venue.showIntermissionPoints, false);
   assert.equal(venue.showIntermissionSongsSung, false);
   assert.deepEqual(parseSettings(JSON.parse(JSON.stringify(venue))), venue);
@@ -215,4 +218,5 @@ test('legacy files keep queue presentation and both sets of public totals off by
   assert.throws(() => parseSettings({ showQueueBetweenSongs: 'true' }), /showQueueBetweenSongs/);
   assert.throws(() => parseSettings({ showIntermissionPoints: 1 }), /showIntermissionPoints/);
   assert.throws(() => parseSettings({ queueDisplayAutoCycle: null }), /queueDisplayAutoCycle/);
+  assert.throws(() => parseSettings({ showQueueCountdown: null }), /showQueueCountdown/);
 });

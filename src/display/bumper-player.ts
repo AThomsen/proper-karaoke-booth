@@ -2,7 +2,7 @@ import { AudioOutputRouter, type AudioRoute } from './audio-output';
 
 type AudioWithSink = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 type Start = { id: string; action: 'start'; generation: string; src: string; volume: number; deviceId: string; fadeMs?: number; position?: number };
-export type BumperRequest = Start | { id: string; action: 'stop' };
+export type BumperRequest = Start | { id: string; action: 'stop'; immediate?: boolean; fadeOutMs?: number };
 export type BumperFadeClock = { now(): number; every(callback: () => void): () => void };
 const fadeClock: BumperFadeClock = { now: () => performance.now(), every(callback) { const timer = setInterval(callback, 16); return () => clearInterval(timer); } };
 
@@ -13,10 +13,13 @@ export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error
   const output = new AudioOutputRouter(async () => navigator.mediaDevices.enumerateDevices());
   let active: { audio: AudioWithSink; generation: string | null; targetVolume: number; fraction: number; deviceId: string } | null = null;
   let cancelFade: (() => void) | null = null;
+  let finishFadeOut: (() => void) | null = null;
   let cancellation = 0;
   let tail: Promise<unknown> = Promise.resolve();
+  const cancelFadeOut = () => { const done = finishFadeOut; finishFadeOut = null; done?.(); };
   const silence = () => {
     cancelFade?.(); cancelFade = null;
+    cancelFadeOut();
     const previous = active;
     active = null;
     if (previous) {
@@ -27,22 +30,52 @@ export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error
     }
   };
   const handle = (request: BumperRequest) => {
-    // Silence immediately on stop even when an asynchronous start is in flight.
+    // Retire playback callbacks immediately, even during an asynchronous start.
     if (request.action === 'stop') {
       cancellation++;
+      // Cancel the fade-in before installing a fade-out. A stale interval
+      // must never cancel its successor and strand the stop acknowledgement.
       cancelFade?.(); cancelFade = null;
+      cancelFadeOut();
       if (active) {
-        // Remember where an interrupted track stopped before the element is torn down.
-        // A naturally finished track has nothing to resume, so it is not reported.
-        if (active.generation && !active.audio.ended && Number.isFinite(active.audio.currentTime))
-          event({ type: 'position', generation: active.generation, position: active.audio.currentTime });
-        active.audio.muted = true; active.generation = null;
+        const generation = active.generation;
+        active.generation = null;
+        if (generation && !active.audio.ended && Number.isFinite(active.audio.currentTime))
+          event({ type: 'position', generation, position: active.audio.currentTime });
+        if (request.immediate || !request.fadeOutMs || !generation) active.audio.muted = true;
       }
+    } else {
+      cancelFadeOut();
     }
     const startToken = cancellation;
     const next = tail.then(async () => {
       try {
-        if (request.action === 'stop') { silence(); }
+        if (request.action === 'stop') {
+          const player = active;
+          const fadeOut = Number.isFinite(request.fadeOutMs) ? Math.max(0, Math.min(1700, request.fadeOutMs!)) : 0;
+          if (player && !player.audio.muted && !request.immediate && fadeOut > 0 && startToken === cancellation) {
+            await new Promise<void>(resolve => {
+              const from = player.fraction;
+              if (from <= 0) { resolve(); return; }
+              const started = clock.now();
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true; finishFadeOut = null;
+                cancelFade?.(); cancelFade = null;
+                resolve();
+              };
+              finishFadeOut = finish;
+              cancelFade = clock.every(() => {
+                if (active !== player || startToken !== cancellation) { finish(); return; }
+                player.fraction = Math.max(0, from * (1 - (clock.now() - started) / fadeOut));
+                player.audio.volume = player.targetVolume * player.fraction;
+                if (player.fraction === 0) finish();
+              });
+            });
+          }
+          silence();
+        }
         else {
           silence();
           const audio = new Audio() as AudioWithSink;

@@ -29,13 +29,13 @@ Set the host handle, Live Queue QR display, optional custom QR link and nearby r
 
 Use **System Default** to follow the operating system's selected output, or select a particular device. KaraBooth can temporarily use System Default when the saved output disappears. **Playback Volume** controls the show, and **Applause Volume** sets the applause level within that output.
 
-Set the gap before the next automatic start. **Bumper Music** has its own level, track selection, fade, mute, resume for interrupted tracks and automatic options for startup and gaps. The bumper button in the host toolbar can also control its level. See [Playback Controls](playback-controls.md).
+Set the gap before the next automatic start. **Bumper Music** has its own level, track selection, fade-in (500–1,700 ms), fade-out (0–1,700 ms, default 1,000), mute, resume for interrupted tracks and automatic options for startup and gaps. The bumper button in the host toolbar can also control its level. See [Playback Controls](playback-controls.md).
 
 ## Displays
 
 Under **Singer Display**, choose branding, lyric backdrop, next-singer captions, fullscreen and the between-song queue. The lyric backdrop is applied when you import or reimport timed lyrics. **LAN Singer Screens** shares the visual display over the local network. See [LAN Singer Screens](singer-screen-sharing.md).
 
-Under **Queue Display**, choose Upcoming queue or All Singers, points and completed-song counts, larger text and automatic paging. Use the actions in Preferences or **Window → Queue Display** to open it, move it to a screen, toggle fullscreen or change pages. See [Queue Display](playback-controls.md#queue-display).
+Under **Queue Display**, choose Upcoming queue or All Singers, points and completed-song counts, larger text and automatic paging. **Count down to the next singer** is checked by default. It shows the remaining interval on a ready, scheduled turn. An explicit off survives restart. Use the actions in Preferences or **Window → Queue Display** to open it, move it to a screen, toggle fullscreen or change pages. See [Queue Display](playback-controls.md#queue-display).
 
 ## Integrations
 
