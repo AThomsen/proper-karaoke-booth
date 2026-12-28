@@ -20,7 +20,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
   for (const [top, labels] of [
     ['File', ['Import Video…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
     ['Edit', ['Find Song', 'Preferences…']],
-    ['View', ['Zoom In', 'Zoom Out', 'Reset Zoom']],
+    ['View', ['My Sources', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
       'Rewind 10 Seconds', 'Forward 10 Seconds', 'Rewind 60 Seconds', 'Forward 60 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
@@ -34,7 +34,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
     }
   }
   assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
-    'zoomIn', 'zoomOut', 'resetZoom',
+    'showSources', 'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
     'showHostWindow', 'toggleHostFullscreen',
     'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'getMobileApp', 'about', 'aboutPublisher']);

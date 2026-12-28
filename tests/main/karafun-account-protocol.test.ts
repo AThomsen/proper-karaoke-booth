@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { karaFunElements, karaFunEnvelopeOk, karaFunSessionHasSubscription, karaFunSessionKey, karaFunSignedRequest, karaFunValue, parseKaraFunXml } from '../../src/main/karafun-account-protocol';
+import { karaFunElements, karaFunEnvelopeOk, karaFunSessionSubscription, karaFunSessionKey, karaFunSignedRequest, karaFunValue, parseKaraFunXml } from '../../src/main/karafun-account-protocol';
 
 test('account XML preserves bounded plain text, UTF-8, namespaced element names and CDATA', () => {
   const parsed = parseKaraFunXml('<?xml version="1.0"?><x:response status="ok"><x:session key="fixture-only-key"/><title><![CDATA[A < B]]> &#x2665; &amp;</title></x:response>');
@@ -15,11 +15,13 @@ test('account XML rejects DTDs, external/custom entities, malformed text, proces
   assert.throws(() => karaFunEnvelopeOk(parseKaraFunXml('<r><status>ok</status><status>ok</status></r>')));
   assert.equal(karaFunSessionKey(parseKaraFunXml('<r><session key="invalid key"/></r>')), null);
 });
-test('guest subscription requires the official subscribed plan and an identified session', () => {
+test('KaraFun subscription distinguishes explicit plan codes and requires an identified session', () => {
   const paid = '<session><user_id>123</user_id><plan caption="Premium">S</plan></session>';
-  assert.equal(karaFunSessionHasSubscription(parseKaraFunXml(`<response status="ok">${paid}</response>`)), true);
+  const free = '<session><user_id>123</user_id><plan>F</plan></session>';
+  assert.equal(karaFunSessionSubscription(parseKaraFunXml(`<response status="ok">${paid}</response>`)), 'active');
+  assert.equal(karaFunSessionSubscription(parseKaraFunXml(`<response status="ok">${free}</response>`)), 'inactive');
   for (const payload of [
-    '<session><user_id>123</user_id><plan>F</plan></session>',
+    '<session><user_id>0</user_id><plan>F</plan></session>',
     '<session><user_id>123</user_id><plan>Premium</plan></session>',
     '<session><user_id>0</user_id><plan>S</plan></session>',
     '<session><user_id>NaN</user_id><plan>S</plan></session>',
@@ -33,8 +35,8 @@ test('guest subscription requires the official subscribed plan and an identified
     '<session plan="F"><user_id>123</user_id><plan>S</plan></session>',
     '<plan>S</plan><session><user_id>123</user_id></session>',
     paid + paid,
-  ]) assert.equal(karaFunSessionHasSubscription(parseKaraFunXml(`<response status="ok">${payload}</response>`)), false, payload);
-  assert.equal(karaFunSessionHasSubscription(parseKaraFunXml(`<response status="error">${paid}</response>`)), false);
+  ]) assert.equal(karaFunSessionSubscription(parseKaraFunXml(`<response status="ok">${payload}</response>`)), 'unknown', payload);
+  assert.equal(karaFunSessionSubscription(parseKaraFunXml(`<response status="error">${paid}</response>`)), 'unknown');
 });
 test('account XML limits byte size rather than only characters and bounds depth, nodes, attributes and values', () => {
   for (const input of ['<a>'.repeat(65) + '</a>'.repeat(65), '<r>' + '<v/>'.repeat(25_000) + '</r>', '<r ' + Array.from({ length: 65 }, (_, i) => `a${i}="v"`).join(' ') + '/>', '<r a="' + 'v'.repeat(8193) + '"/>', '<r>' + '♥'.repeat(720_000) + '</r>']) assert.throws(() => parseKaraFunXml(input), /Invalid KaraFun response/);

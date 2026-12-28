@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SaxesParser } from 'saxes';
+import type { ProviderSubscriptionState } from '../domain/karafun';
 
 /** This parser never resolves a DTD/entity or executes provider content. */
 export type KaraFunXml = { name: string; attributes: Record<string, string>; children: KaraFunXml[]; text: string };
@@ -40,19 +41,22 @@ export function karaFunEnvelopeOk(node: KaraFunXml): boolean { return karaFunVal
 /** The official web player reads //session/plan and //session/user_id from
  * session/info. S is its subscribed plan, while F is the free default. Keep
  * the private session fields here and decline ambiguous or unknown shapes. */
-export function karaFunSessionHasSubscription(node: KaraFunXml): boolean {
+export function karaFunSessionSubscription(node: KaraFunXml): ProviderSubscriptionState {
   try {
-    if (!karaFunEnvelopeOk(node)) return false;
+    if (!karaFunEnvelopeOk(node)) return 'unknown';
     const sessions = karaFunElements(node, 'session');
-    if (sessions.length !== 1) return false;
+    if (sessions.length !== 1) return 'unknown';
     const [session] = sessions;
     const plan = session.children.filter(child => child.name === 'plan');
     const user = session.children.filter(child => child.name === 'user_id');
-    if (plan.length !== 1 || user.length !== 1 || plan[0].children.length || user[0].children.length) return false;
+    if (plan.length !== 1 || user.length !== 1 || plan[0].children.length || user[0].children.length) return 'unknown';
     const userId = karaFunValue(session, 'user_id');
-    return karaFunValue(session, 'plan') === 'S' && userId !== null && /^[1-9]\d*$/.test(userId) &&
-      Number.isSafeInteger(Number(userId));
-  } catch { return false; }
+    if (userId === null || !/^[1-9]\d*$/.test(userId) || !Number.isSafeInteger(Number(userId))) return 'unknown';
+    const planCode = karaFunValue(session, 'plan');
+    if (planCode === 'S') return 'active';
+    if (planCode === 'F') return 'inactive';
+    return 'unknown';
+  } catch { return 'unknown'; }
 }
 export function karaFunSessionKey(node: KaraFunXml): string | null {
   const sessions = karaFunElements(node, 'session'); if (sessions.length > 1) throw invalid();

@@ -111,6 +111,7 @@ import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
 import { SingaTurnControls } from './SingaPanel';
 import type { SingaBridge } from '../domain/singa-browser';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
+import { ProviderSubscriptionNotice, type SubscriptionProvider } from './ProviderSubscription';
 import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
 import type { DropboxCloudBridge } from '../domain/dropbox-cloud';
 import { ManagedLibrarySettings, useManagedLibraryStatus } from './ManagedLibrarySettings';
@@ -214,6 +215,7 @@ declare global {
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
       getCatalogDiscover: () => Promise<DiscoverResult>;
       openKaraokeOnDemandCatalog: () => Promise<void>;
+      openProviderPlans: (provider: SubscriptionProvider) => Promise<void>;
 
       singerScreens: SingerScreenBridge;
       youtubeSearch: YouTubeSearchBridge;
@@ -326,6 +328,7 @@ function App() {
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
+  const sourcesNavigation = useRef<HTMLButtonElement>(null);
   const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports' | 'photos'>('room');
   const showId = state?.showId;
   const photoReview = useHostPhotoReview(showId, window.tpv.photoReview);
@@ -1290,6 +1293,7 @@ function App() {
     }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
+      case 'showSources': navigateWorkspace('sources', true); break;
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
       case 'queueMoveUp': moveSelectedQueueItem(-1); break;
       case 'queueMoveDown': moveSelectedQueueItem(1); break;
@@ -1352,6 +1356,20 @@ function App() {
   const preview = hostVisiblePanels.preview ? <SingerPreview bridge={window.tpv.singerScreens} onOpen={() => void run(() => window.tpv.openDisplay())} /> : null;
   const previewSeparator = preview && hostVisiblePanels.queue ? <PanelSeparator className="preview-separator" label="Resize Singer Preview" orientation="horizontal" value={previewSize} minimum={90} maximum={previewMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.preview} reverse={settings.hostPreviewPosition === 'below'} onChange={value => changePanelSize('preview', value)} onCommit={value => commitPanelSize('preview', value)} /> : null;
 
+  const compactSources = viewport.width <= 850;
+  const sourceAccountNotices = settingsPath && <div className="source-account-notices">
+    <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
+      karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />
+    <ProviderSubscriptionNotice openPlans={window.tpv.openProviderPlans}
+      restoreFocus={() => (sourcesNavigation.current ?? mainWorkspace.current)?.focus({ preventScroll: true })}
+      providers={{
+        karafun: settings.sourceVisibility.karafun
+          ? { name: 'KaraFun', status: karaFunAccount, disconnect: window.tpv.karaFun.signOut } : undefined,
+        partytyme: settings.sourceVisibility.partytyme && window.tpv.partyTyme
+          ? { name: 'Party Tyme', status: partyTymeAccount, disconnect: window.tpv.partyTyme.signOut } : undefined,
+      }} />
+  </div>;
+
   return <div className="app" data-layout={settings.layout} style={panelStyle}
     data-discover={screen === 'playlists' && collectionView === 'discover' || undefined}
     data-sidebar-hidden={!hostVisiblePanels.navigation || undefined} data-library-hidden={!hostVisiblePanels.library || undefined}
@@ -1391,7 +1409,7 @@ function App() {
       <div className="sidebar__workspace">
         <div className="eyebrow">Workspace</div>
         {([['library', 'Library', 'library'], ['playlists', 'Collections', 'playlist'], ['sources', 'Sources', 'globe']] as const).map(([id, label, icon]) =>
-          <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
+          <button key={id} ref={id === 'sources' ? sourcesNavigation : undefined} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
       </div>
       <RoomShareCard bridge={window.tpv.internetSessions} override={settings.roomQrUrl} enabled={settings.showRoomQr} theme={theme} onError={setNotice} />
       <div className="sidebar__host">
@@ -1408,7 +1426,7 @@ function App() {
     </nav>}
     <span id="photo-review-announcement" className="room-photo-review__announcement">{photoReviewMessage}</span>
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
-    <main ref={mainWorkspace} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
+    <main ref={mainWorkspace} tabIndex={-1} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
       onScroll={event => {
         if (screen === 'playlists' && collectionView === 'discover' && event.currentTarget.querySelector('.discover-panel'))
           discoverScrollTop.current = event.currentTarget.scrollTop;
@@ -1513,7 +1531,10 @@ function App() {
         </>}
         {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
             <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
-          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} />
+          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions}
+            openPlans={() => window.tpv.openProviderPlans('karafun')} />
+          <PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions}
+            openPlans={() => window.tpv.openProviderPlans('partytyme')} />
           <CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
@@ -1592,6 +1613,7 @@ function App() {
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
+    {compactSources && sourceAccountNotices}
     {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
       onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
@@ -1643,8 +1665,7 @@ function App() {
     </aside>}
     <div className="host-playback-rail">
     <AudioOutputNotice subscribe={window.tpv.onAudioRouteNotice} onOpenPreferences={() => openPreferences('audio')} />
-    {settingsPath && <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
-      karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />}
+    {!compactSources && sourceAccountNotices}
     {activeSinga && window.tpv.singa && <SingaTurnControls title={current.title} singer={current.singer}
       disabled={busy || transportBusy}
       onFinish={outcome => {

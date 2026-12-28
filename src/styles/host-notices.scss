@@ -24,14 +24,6 @@
 }
 .app[data-library-hidden] > .photo-review-notices { grid-column: 3 / -1; }
 @media (max-width: 850px) {
-  // Reserve a dedicated compact row beneath the main panel. This prevents
-  // persistent notices from hiding the heading, filters or any transport control.
-  .app:has(> .photo-review-notices) {
-    grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) max-content var(--stacked-right-row) max-content;
-  }
-  .app:has(> .photo-review-notices) > .host-queue-panel,
-  .app[data-library-hidden]:has(> .photo-review-notices) > .host-queue-panel { grid-row: 5; }
-  .app:has(> .photo-review-notices) > .host-playback-rail { grid-row: 6; }
   .app > .photo-review-notices,
   .app[data-library-hidden] > .photo-review-notices {
     grid-column: 1;
@@ -40,6 +32,11 @@
     justify-self: stretch;
     width: auto;
     max-height: none;
+  }
+  .app > .source-account-notices {
+    grid-column: 1;
+    grid-row: 5;
+    margin: 8px 12px 12px;
   }
   .photo-review-notices .host-notice__primary {
     display: flex;
@@ -117,7 +114,7 @@
 .cache-notice-actions { gap: 6px 8px; }
 .cache-notice-actions button { min-height: 30px; }
 
-:is(.provider-reauthentication-notice, .audio-output-notice) {
+:is(.provider-reauthentication-notice, .provider-subscription-notice, .audio-output-notice) {
   position: relative;
   z-index: 1;
 
@@ -142,3 +139,9 @@
   .host-notice__actions button { min-height: 30px; padding-inline: 8px; }
   .host-notice__dismiss { justify-self: end; }
 }
+.source-account-notices { display: grid; min-width: 0; gap: 8px; }
+.source-account-notices:empty { display: none; }
+.host-playback-rail > .source-account-notices:not(:empty) { margin-bottom: 8px; }
+.audio-output-notice + .source-account-notices:not(:empty) { margin-top: 8px; }
+.provider-subscription-notice .provider-subscription-notice__actions { gap: 5px 12px; }
+.provider-subscription-notice__pair { display: flex; flex-wrap: wrap; gap: 5px; }

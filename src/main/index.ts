@@ -65,6 +65,7 @@ import { projectControlRoom, type ControlRoomAction } from '../control/room';
 import { controlSettingsPatch, controlSettingsResult, type ControlSettingsAction } from '../control/settings';
 import { projectControlQueue, type ControlQueueEnvelope } from '../control/queue';
 import { projectControlLibrary } from '../control/library';
+import { projectProviderSubscriptionStatus } from '../control/provider-status';
 import { guestSourceForVersion, sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { isSubscribedCatalogSource } from '../domain/guest-sources';
 import type { LocalControlUiStatus } from '../renderer/LocalControlSettings';
@@ -2698,13 +2699,11 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
       return cacheUsage({ videos: videoCacheDirectory(), karaFun: retainedProviderCacheDirectory('karafun'),
         partyTyme: retainedProviderCacheDirectory('partytyme') });
     case 'providers.status': {
-      const partyTyme = partyTymeAccount?.status();
       const sources = managedLibrary?.status([]).sources;
       const cloudSource = (source: ManagedLibrarySourceState | undefined) =>
         ({ supported: source?.supported ?? false, connected: source?.connected ?? false, indexedTracks: source?.count ?? 0 });
       return {
-        karaFun: { state: karaFunAccount?.status().state ?? 'unavailable' },
-        partyTyme: { state: partyTyme?.state ?? 'unavailable', premium: partyTyme?.premium === true },
+        ...projectProviderSubscriptionStatus(karaFunAccount?.status(), partyTymeAccount?.status()),
         singa: { mode: 'retired', savedTracks: state.versions.filter(version => !version.removedFromLibrary && isSingaSource(version.source)).length },
         dropbox: dropboxCloud?.connectionStatus() ?? { state: 'unavailable', folderSelected: false },
         googleDrive: cloudSource(sources?.['google-drive']),
@@ -4219,10 +4218,20 @@ else {
     commit:(next,media=[])=>{if(shuttingDown)throw new Error('The application is closing.');store.save(next,media);installShowState(next);try{broadcast();}catch{}},
     failed: failedPreparation, changed:()=>showAdvance.changed(),
   });
-  partyTymeAccount.subscribe(value=>{
-    if(activePartyTyme){pauseForOutputLoss();activePartyTyme=null;publishDisplay();}
-    partyTymeHost.accountChanged();
-    if(host&&!host.isDestroyed()&&!shuttingDown)host.webContents.send('host:partytyme-account',value);
+  let partyTymeStatus = partyTymeAccount.status();
+  partyTymeAccount.subscribe(value => {
+    const previous = partyTymeStatus;
+    partyTymeStatus = value;
+    if (value.revision !== previous.revision) {
+      if (activePartyTyme) { pauseForOutputLoss(); activePartyTyme = null; publishDisplay(); }
+      partyTymeHost.accountChanged();
+    } else if (value.premium !== previous.premium) {
+      partyTymeHost.invalidateSearch();
+      partyTymeHost.sync();
+      showAdvance.changed();
+      publishDisplay();
+    }
+    if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:partytyme-account', value);
   });
   const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
     releaseDate?: string, kit?: TpvKitMetadata) => {
@@ -4601,6 +4610,20 @@ else {
   });
   ipcMain.handle('host:karafun-status', event => { guardHost(event.sender.id); return karaFunAccount.status(); });
   ipcMain.handle('host:partytyme-status',event=>{guardHost(event.sender.id);return partyTymeAccount.status();});
+  ipcMain.handle('host:karafun-refresh-subscription', event => {
+    guardHost(event.sender.id);
+    return karaFunAccount.refreshSubscription();
+  });
+  ipcMain.handle('host:partytyme-refresh-subscription', event => {
+    guardHost(event.sender.id);
+    return partyTymeAccount.refreshSubscription();
+  });
+  ipcMain.handle('host:provider-plans', async (event, provider: unknown) => {
+    guardHost(event.sender.id);
+    if (provider === 'karafun') await shell.openExternal('https://www.karafun.com/subscribe.html');
+    else if (provider === 'partytyme') await shell.openExternal('https://www.partytymestreaming.com/upgrade');
+    else throw new Error('Choose a supported karaoke provider.');
+  });
   async function chooseProviderCredentials(provider: 'Party Tyme' | 'KaraFun') {
     if (shuttingDown || providerFilePickers.has(provider)) throw new Error('Another connection is already being opened.');
     providerFilePickers.add(provider);

@@ -168,6 +168,8 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { label: 'Invalid Tracks', enabled: fileEnabled && options.invalidTracksAvailable === true, click: () => dispatch('showInvalidTracks') },
   ] });
   result.push({ label: 'View', submenu: [
+    { label: 'My Sources', enabled: fileEnabled, click: () => dispatch('showSources') },
+    { type: 'separator' },
     { label: 'Appearance', enabled: !context.busy, submenu: [
       shortcutItem('Appearance Settings…', 'appearance'),
       { type: 'separator' },

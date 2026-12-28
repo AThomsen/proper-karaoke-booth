@@ -3,6 +3,7 @@ import { karaFunAccountReady, type KaraFunAccountStatus, type KaraFunBridge, typ
 import type { Version } from '../domain';
 import { Icon } from './Icon';
 import { Tooltip } from './Tooltip';
+import { ProviderSubscriptionStatus, providerSubscription } from './ProviderSubscription';
 export function useKaraFunAccount(bridge: KaraFunBridge) {
   const [status, setStatus] = useState<KaraFunAccountStatus>({ state: 'disconnected', revision: 0, persistence: 'memory-only' });
   useEffect(() => {
@@ -16,9 +17,11 @@ export function useKaraFunAccount(bridge: KaraFunBridge) {
   }, [bridge]);
   return status;
 }
-export function KaraFunPanel({ bridge, status, versions }: { bridge: KaraFunBridge; status: KaraFunAccountStatus; versions: readonly Version[] }) {
+export function KaraFunPanel({ bridge, status, versions, openPlans }: { bridge: KaraFunBridge; status: KaraFunAccountStatus; versions: readonly Version[]; openPlans?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const connected = karaFunAccountReady(status);
+  const subscription = providerSubscription(status);
+  const subscribed = subscription === 'active';
   const playbackSignInRequired = status.state === 'connected' && status.reauthenticationRequired;
   const [preparations, setPreparations] = useState<KaraFunPreparation[]>([]);
   useEffect(() => { let alive = true; const refresh = () => { void bridge.preparations().then(value => { if (alive) setPreparations(value); }).catch(() => {}); }; refresh(); const timer = window.setInterval(refresh, 1000); return () => { alive = false; clearInterval(timer); }; }, [bridge]);
@@ -39,14 +42,15 @@ export function KaraFunPanel({ bridge, status, versions }: { bridge: KaraFunBrid
     catch { setError('Could not finish signing out.'); }
     finally { setBusy(false); }
   };
-  return <section className="provider-catalog" aria-label="KaraFun account" data-connected={connected || undefined}>
+  return <section className="provider-catalog" aria-label="KaraFun account" data-connected={subscribed || undefined} data-subscription={subscription}>
     <header className="provider-catalog__header"><h2>KaraFun</h2>
-      {connected && <span className="provider-catalog__check"><Icon name="check" /></span>}
+      {subscribed && <span className="provider-catalog__check"><Icon name="check" /></span>}
     </header>
-    <p>Search and queue with your existing subscription.</p>
+    <p>Search the KaraFun catalog and queue eligible songs.</p>
     <p role="status"><strong>{connected ? 'Signed In' : playbackSignInRequired ? 'Playback Sign-In Required' : status.state === 'connecting' ? 'Signing In…' : status.state === 'expired' ? 'Sign-In Expired' : 'Not Signed In'}</strong>{status.message ? ` · ${status.message}` : ''}</p>
     {status.state === 'connected' && <p className="muted">{status.persistence === 'os-protected' ? 'Sign-in is remembered securely on this computer.' : 'Secure session storage is unavailable; sign-in lasts until the app closes.'}</p>}
     {status.state === 'expired' && <p className="muted">Sign in again to renew your KaraFun session. KaraBooth can submit the official form once with your securely saved credentials.</p>}
+    <ProviderSubscriptionStatus status={status} busy={busy} refresh={bridge.refreshSubscription} openPlans={openPlans} />
     <div className="provider-catalog__actions">
       <button type="button" disabled={connected || busy || status.state === 'connecting'} onClick={() => void connect('manual')}>{playbackSignInRequired ? 'Re-authenticate KaraFun' : 'Sign In to KaraFun'}</button>
       {connected && status.playbackReconnectAvailable && <button type="button" disabled={busy} onClick={() => void connect('manual')}>Re-authenticate KaraFun</button>}

@@ -24,7 +24,7 @@ try {
     import { createRoot } from 'react-dom/client';
     import { KaraFunPanel, useKaraFunAccount } from './src/renderer/KaraFunPanel';
     import { ProviderReauthenticationNotice } from './src/renderer/ProviderReauthenticationNotice';
-    let status = { state: 'connected', revision: 1, persistence: 'os-protected' };
+    let status = { state: 'connected', revision: 1, persistence: 'os-protected', subscription: 'active' };
     const listeners = new Set();
     window.signIns = 0;
     window.emitAccount = value => {
@@ -38,7 +38,7 @@ try {
       signIn: async () => {
         window.signIns++;
         window.emitAccount({ state: 'connecting', revision: status.revision + 1, persistence: 'memory-only', reauthenticationRequired: true });
-        window.emitAccount({ state: 'connected', revision: status.revision + 1, persistence: 'os-protected' });
+        window.emitAccount({ state: 'connected', revision: status.revision + 1, persistence: 'os-protected', subscription: 'active' });
         return status;
       },
       retrySavedSignIn: async () => status,
@@ -72,7 +72,7 @@ try {
   await writeFile(join(directory, 'index.html'), '<!doctype html><html data-accent="purple"><head><meta charset="utf-8"><link rel="stylesheet" href="styles.css"></head><body><div id="root"></div><script src="app.js"></script></body></html>');
   await mkdir(screenshots, { recursive: true });
   browser = await chromium.launch({ executablePath, headless: true });
-  const connected = revision => ({ state: 'connected', revision, persistence: 'os-protected' });
+  const connected = revision => ({ state: 'connected', revision, persistence: 'os-protected', subscription: 'active' });
   const attention = revision => ({ ...connected(revision), reauthenticationRequired: true,
     message: 'KaraFun rejected playback authorization. Re-authenticate KaraFun in Sources and retry the recording.' });
   const reconnectAvailable = revision => ({ ...connected(revision), playbackReconnectAvailable: true,

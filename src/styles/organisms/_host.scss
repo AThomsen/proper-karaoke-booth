@@ -78,6 +78,17 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
   background: linear-gradient(var(--success-soft), var(--success-soft)), var(--panel);
   box-shadow: 0 0 0 1px var(--success-soft), 0 0 13px var(--success-soft);
 }
+.sources-panel > .provider-catalog[data-subscription="inactive"] {
+  border-color: color-mix(in srgb, var(--danger) 65%, var(--line));
+}
+.provider-subscription-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  margin-block: 0.75rem;
+}
+.provider-subscription-status p { margin: 0; }
+.provider-subscription-status p > svg {
+  width: 1em; height: 1em; margin-inline-end: 0.35em; color: var(--danger); vertical-align: -0.12em;
+}
 .provider-catalog__header { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .provider-catalog__check {
   display: inline-grid; place-items: center; flex: 0 0 30px; height: 30px;

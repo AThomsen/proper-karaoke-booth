@@ -4,6 +4,7 @@ import type { Version } from '../domain';
 import type { KaraFunPreparation } from '../domain/karafun';
 import { Icon } from './Icon';
 import { Tooltip } from './Tooltip';
+import { ProviderSubscriptionStatus, providerSubscription } from './ProviderSubscription';
 export function usePartyTymeAccount(bridge?: PartyTymeBridge) {
     const [status, setStatus] = useState<PartyTymeStatus>({ state: 'disconnected', revision: 0, premium: false, persistence: 'memory-only' });
     useEffect(() => {
@@ -25,10 +26,11 @@ export function usePartyTymeAccount(bridge?: PartyTymeBridge) {
     }, [bridge]);
     return status;
 }
-export function PartyTymePanel({ bridge, status, versions }: {
+export function PartyTymePanel({ bridge, status, versions, openPlans }: {
     bridge?: PartyTymeBridge;
     status: PartyTymeStatus;
     versions: readonly Version[];
+    openPlans?: () => Promise<void>;
 }) {
     const [busy, setBusy] = useState(false), [error, setError] = useState(''), [preparations, setPreparations] = useState<KaraFunPreparation[]>([]);
     useEffect(() => {
@@ -65,20 +67,22 @@ export function PartyTymePanel({ bridge, status, versions }: {
         }
     };
     const connected = status.state === 'connected';
-    const ready = connected && status.premium;
+    const subscription = providerSubscription(status);
+    const ready = subscription === 'active';
     const signOut = async () => {
         setBusy(true); setError('');
         try { await bridge.signOut(); }
         catch { setError('Could not finish signing out.'); }
         finally { setBusy(false); }
     };
-    return <section className="provider-catalog" aria-label="Party Tyme account" data-connected={ready || undefined}>
+    return <section className="provider-catalog" aria-label="Party Tyme account" data-connected={ready || undefined} data-subscription={subscription}>
     <header className="provider-catalog__header"><h2>Party Tyme</h2>
       {ready && <span className="provider-catalog__check"><Icon name="check" /></span>}
     </header>
-    <p>{ready ? 'Search and queue songs with your Karaoke Premium account.' : 'Connect your consumer Karaoke Premium account to search and queue songs.'}</p>
-    <p role="status"><strong>{status.state === 'connected' ? status.premium ? 'Signed In · Premium' : 'Signed In · Premium Required' : status.state === 'connecting' ? 'Connecting…' : status.state === 'expired' ? 'Sign-In Expired' : 'Not Signed In'}</strong>{status.message ? ` · ${status.message}` : ''}</p>
+    <p>Use Karaoke Premium to search and queue Party Tyme songs.</p>
+    <p role="status"><strong>{connected ? 'Signed In' : status.state === 'connecting' ? 'Connecting…' : status.state === 'expired' ? 'Sign-In Expired' : 'Not Signed In'}</strong>{status.message ? ` · ${status.message}` : ''}</p>
     {connected && <p className="muted">{status.persistence === 'os-protected' ? 'Sign-in is remembered securely on this computer.' : 'Sign-in lasts until the app closes; secure storage is unavailable.'}</p>}
+    <ProviderSubscriptionStatus status={status} busy={busy} refresh={bridge.refreshSubscription} openPlans={openPlans} />
     <div className="provider-catalog__actions">
       {connected ? <button type="button" disabled>Sign In to Party Tyme…</button>
         : <Tooltip text="Choose a private text file with one username:password line for your Party Tyme consumer Premium account. A JSON file with username or email and password also works. KaraBooth remembers the verified credentials only when your operating system can encrypt them.">

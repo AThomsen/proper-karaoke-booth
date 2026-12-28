@@ -19,6 +19,7 @@ export type PartyTymeSearchReply = {
 };
 export type PartyTymeBridge = {
     status(): Promise<PartyTymeStatus>;
+    refreshSubscription?(): Promise<PartyTymeStatus>;
     signIn(): Promise<PartyTymeStatus>;
     retrySavedSignIn(): Promise<PartyTymeStatus>;
     signOut(): Promise<PartyTymeStatus>;

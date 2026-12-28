@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { ProviderSubscriptionState } from '../domain/karafun';
 import type { PartyTymeSong, PartyTymeStatus } from '../domain/partytyme';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
 import { parseProviderCredentials, validProviderCredentials, type ProviderCredentials, type ProviderCredentialStore, type ProviderReauthenticationStore } from './provider-credentials';
@@ -127,6 +128,7 @@ export class PartyTymeAccount {
     private guestPremiumUntil = 0;
     private guestPremiumCheckAt = 0;
     private guestPremiumRefresh: Promise<void> | null = null;
+    private subscription: ProviderSubscriptionState = 'unknown';
     constructor(private readonly deps: {
         fetch?: typeof fetch;
         vault?: KaraFunSessionStore;
@@ -137,7 +139,7 @@ export class PartyTymeAccount {
     } = {}) {
     }
     status(): PartyTymeStatus {
-        return { ...this.current };
+        return { ...this.current, ...(this.current.state === 'connected' ? { subscription: this.subscription } : {}) };
     }
     revision(): number {
         return this.current.revision;
@@ -149,20 +151,29 @@ export class PartyTymeAccount {
     guestPremiumAvailable(): boolean {
         if (!this.accountScope()) return false;
         const now = this.now();
-        if (now >= this.guestPremiumCheckAt && !this.guestPremiumRefresh) {
-            const revision = this.revision();
-            const refresh = this.guarded((record, signal) => this.validate(record, signal), AbortSignal.timeout(6000)).then(premium => {
-                if (revision !== this.revision()) return;
-                this.recordGuestPremium(premium);
-                if (premium !== this.current.premium) this.publish({ premium });
-            }, () => {
-                if (revision === this.revision()) this.guestPremiumCheckAt = this.now() + GUEST_PREMIUM_RETRY_MS;
-            }).finally(() => {
-                if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
-            });
-            this.guestPremiumRefresh = refresh;
-        }
+        if (now >= this.guestPremiumCheckAt) void this.checkSubscription();
         return this.current.premium && now < this.guestPremiumUntil;
+    }
+    async refreshSubscription(): Promise<PartyTymeStatus> {
+        await this.checkSubscription();
+        return this.status();
+    }
+    private checkSubscription(): Promise<void> | undefined {
+        if (!this.accountScope()) return;
+        if (this.guestPremiumRefresh) return this.guestPremiumRefresh;
+        const revision = this.revision();
+        const refresh = this.guarded((record, signal) => this.validate(record, signal), AbortSignal.timeout(6000)).then(subscription => {
+            if (revision === this.revision()) this.recordSubscription(subscription);
+        }, () => {
+            if (revision === this.revision()) {
+                this.guestPremiumCheckAt = this.now() + GUEST_PREMIUM_RETRY_MS;
+                this.setSubscription('unknown');
+            }
+        }).finally(() => {
+            if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
+        });
+        this.guestPremiumRefresh = refresh;
+        return refresh;
     }
     private now(): number {
         return this.deps.clock?.() ?? performance.now();
@@ -173,12 +184,29 @@ export class PartyTymeAccount {
         // Refresh before the current proof expires so an ordinary renewal does not flicker in guest search.
         this.guestPremiumCheckAt = premium ? proofEnd - GUEST_PREMIUM_RETRY_MS : proofEnd;
     }
+    private setSubscription(subscription: ProviderSubscriptionState): void {
+        if (this.subscription === subscription) return;
+        this.subscription = subscription;
+        if (this.current.state === 'connected') this.notify();
+    }
+    private recordSubscription(subscription: ProviderSubscriptionState): void {
+        const premium = subscription === 'active';
+        this.recordGuestPremium(premium);
+        if (subscription !== 'unknown' && premium !== this.current.premium) {
+            // A plan check changes eligibility while the same session remains signed in.
+            this.current = { ...this.current, premium };
+        }
+        this.setSubscription(subscription);
+    }
     subscribe(callback: (status: PartyTymeStatus) => void): () => void {
         this.listeners.add(callback);
         return () => this.listeners.delete(callback);
     }
     private publish(value: Partial<PartyTymeStatus>): void {
         this.current = { ...this.current, message: undefined, ...value, revision: this.current.revision + 1 };
+        this.notify();
+    }
+    private notify(): void {
         for (const fn of this.listeners)
             try {
                 fn(this.status());
@@ -235,17 +263,26 @@ export class PartyTymeAccount {
         if (!object(value))
             throw new PartyTymeError('invalid-response');
         if (value.error)
-            throw new PartyTymeError(action === 'authenticate' ? 'credentials' : 'expired');
+            throw new PartyTymeError(action === 'authenticate' ? 'credentials' : action === 'getconfiguration' ? 'unavailable' : 'expired');
         return value;
     }
-    private async validate(record: PartyTymeMaterial, signal: AbortSignal): Promise<boolean> {
+    private async validate(record: PartyTymeMaterial, signal: AbortSignal): Promise<ProviderSubscriptionState> {
         const data = await this.api('getconfiguration', {}, record, signal);
-        const user = Array.isArray(data.objects) ? data.objects.find(value => object(value) && value.type === 'user') : null;
-        if (!object(user) || !text(user.user_permission, 1000))
-            throw new PartyTymeError('expired');
-        return user.user_permission.split(',').map(value => value.trim()).includes('PR');
+        if (!Array.isArray(data.objects)) throw new PartyTymeError('invalid-response');
+        if (!data.objects.length) throw new PartyTymeError('expired');
+        const users = data.objects.filter((value): value is ObjectValue => object(value) && value.type === 'user');
+        if (!users.length) throw new PartyTymeError('invalid-response');
+        const permission = users[0].user_permission;
+        if (users.length !== 1 || !text(permission, 1000)) return 'unknown';
+        const permissions = permission.split(',').map(value => value.trim());
+        if (permissions.some(value => !/^[A-Z]+$/.test(value)) || new Set(permissions).size !== permissions.length)
+            return 'unknown';
+        if (permissions.includes('PR')) return 'active';
+        // UR is the known signed-in, non-Premium permission set. Other
+        // combinations are insufficient evidence for a paid-plan prompt.
+        return permissions.length === 1 && permissions[0] === 'UR' ? 'inactive' : 'unknown';
     }
-    private async authenticate(credentials: ProviderCredentials, signal: AbortSignal): Promise<{ record: PartyTymeMaterial; premium: boolean }> {
+    private async authenticate(credentials: ProviderCredentials, signal: AbortSignal): Promise<{ record: PartyTymeMaterial; subscription: ProviderSubscriptionState }> {
         if (!validProviderCredentials(credentials)) throw new PartyTymeError('credentials');
         const html = await this.get(PARTY_TYME_SITE + '/', signal, 1024 * 1024);
         const block = /<script[^>]*data-drupal-selector=['"]drupal-settings-json['"][^>]*>([\s\S]*?)<\/script>/i.exec(html);
@@ -259,17 +296,19 @@ export class PartyTymeAccount {
         signal.throwIfAborted();
         const reply = await this.api('authenticate', { username: encode(credentials.username), password: encode(credentials.password) }, configRecord, signal);
         const record = material({ ...configRecord, authToken: reply.auth_token });
-        return { record, premium: await this.validate(record, signal) };
+        return { record, subscription: await this.validate(record, signal) };
     }
     private async saveSession(record: PartyTymeMaterial, accountScope: string, signal: AbortSignal): Promise<boolean> {
         try {
             return await this.deps.vault?.save({ sessionKey: Buffer.from(JSON.stringify(record)).toString('base64url'), accountScope }, signal) ?? false;
         } catch { return false; }
     }
-    private useSession(record: PartyTymeMaterial, scope: string, premium: boolean, remembered: boolean, retrySavedSignIn = remembered): void {
+    private useSession(record: PartyTymeMaterial, scope: string, subscription: ProviderSubscriptionState, remembered: boolean, retrySavedSignIn = remembered): void {
         this.live = record;
         this.scope = scope;
         this.guestPremiumRefresh = null;
+        const premium = subscription === 'active';
+        this.subscription = subscription;
         this.recordGuestPremium(premium);
         this.publish({ state: 'connected', premium, persistence: remembered ? 'os-protected' : 'memory-only', retrySavedSignIn, reauthenticationRequired: false });
     }
@@ -308,7 +347,7 @@ export class PartyTymeAccount {
     /** A selected file is read by main; the verified password is remembered only with OS encryption. */
     connect(credentials: ProviderCredentials): Promise<PartyTymeStatus> {
         return this.start(async (signal, current) => {
-            const { record, premium } = await this.authenticate(credentials, this.signal(signal));
+            const { record, subscription } = await this.authenticate(credentials, this.signal(signal));
             if (!current()) return;
             const scope = randomBytes(32).toString('hex');
             // Replace the old account only after the new credentials have been accepted.
@@ -326,7 +365,7 @@ export class PartyTymeAccount {
             if (!rememberedCredentials) await this.deps.credentials?.clear().catch(() => {});
             if (!current()) return;
             await this.deps.reauthentication?.clear().catch(() => {});
-            if (current()) this.useSession(record, scope, premium, rememberedSession || rememberedCredentials);
+            if (current()) this.useSession(record, scope, subscription, rememberedSession || rememberedCredentials);
         }, true);
     }
     restore(): Promise<PartyTymeStatus> {
@@ -342,10 +381,10 @@ export class PartyTymeAccount {
             if (saved) {
                 try {
                     const record = material(JSON.parse(Buffer.from(saved.sessionKey, 'base64url').toString('utf8')));
-                    const premium = await this.validate(record, this.signal(signal));
+                    const subscription = await this.validate(record, this.signal(signal));
                     if (!current()) return;
                     await this.deps.reauthentication?.clear().catch(() => {});
-                    if (current()) this.useSession(record, saved.accountScope, premium, true);
+                    if (current()) this.useSession(record, saved.accountScope, subscription, true);
                     return;
                 } catch (error) {
                     if (!(error instanceof PartyTymeError) || error.code !== 'expired') throw error;
@@ -379,14 +418,14 @@ export class PartyTymeAccount {
                 throw error;
             }
             if (!current()) return;
-            const { record, premium } = renewed;
+            const { record, subscription } = renewed;
             const remembered = await this.saveSession(record, credentials.accountScope, signal);
             if (!current()) {
                 if (remembered) void this.deps.vault?.clear(credentials.accountScope).catch(() => {});
                 return;
             }
             await this.deps.reauthentication?.clear().catch(() => {});
-            if (current()) this.useSession(record, credentials.accountScope, premium, true);
+            if (current()) this.useSession(record, credentials.accountScope, subscription, true);
         }, false);
     }
     async disconnect(): Promise<PartyTymeStatus> {
@@ -461,16 +500,21 @@ export class PartyTymeAccount {
             throw new PartyTymeError('invalid-response');
         const revision = this.revision();
         return this.guarded(async (record, combined) => {
-            const premium = await this.validate(record, combined);
+            let subscription: ProviderSubscriptionState;
+            try {
+                subscription = await this.validate(record, combined);
+            } catch (error) {
+                if (revision === this.revision() && record === this.live && !signal?.aborted &&
+                    !(error instanceof PartyTymeError && error.code === 'expired')) this.setSubscription('unknown');
+                throw error;
+            }
             if (revision !== this.revision() || record !== this.live)
                 throw new PartyTymeError('expired');
-            if (!premium) {
-                this.recordGuestPremium(false);
-                if (this.current.premium)
-                    this.publish({ premium: false });
-                throw new PartyTymeError('not-entitled');
+            if (subscription !== 'active') {
+                this.recordSubscription(subscription);
+                throw new PartyTymeError(subscription === 'inactive' ? 'not-entitled' : 'invalid-response');
             }
-            if (this.current.premium) this.recordGuestPremium(true);
+            this.recordSubscription('active');
             const result = await this.api('search', { id: videoId, object_type: 'video' }, record, combined);
             const song = Array.isArray(result.objects) && result.objects.find(item => object(item) && item.id === videoId && item.type === 'video');
             if (!object(song) || song.drm !== 'false' && song.drm !== false)

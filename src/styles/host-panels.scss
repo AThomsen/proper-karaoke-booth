@@ -85,7 +85,8 @@
     --stacked-library-row: minmax(160px, 1fr);
     --stacked-right-row: minmax(80px, 23vh);
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) var(--stacked-right-row) max-content;
+    // Optional in-flow source and photo notices have zero-height tracks when absent.
+    grid-template-rows: max-content var(--stacked-sidebar-row) var(--stacked-library-row) max-content max-content var(--stacked-right-row) max-content;
     overflow-y: auto;
   }
   .app:not([data-queue-hidden]) { --stacked-right-row: minmax(310px, 44vh); }
@@ -97,9 +98,9 @@
   .app[data-right-hidden] { --stacked-right-row: 0px; }
   .app > .sidebar { grid-column: 1; grid-row: 2; }
   .app > .main-panel { grid-column: 1; grid-row: 3; }
-  .app > .host-queue-panel, .app[data-library-hidden] > .host-queue-panel { grid-column: 1; grid-row: 4; }
+  .app > .host-queue-panel, .app[data-library-hidden] > .host-queue-panel { grid-column: 1; grid-row: 6; }
   // Keep controls reachable when the stacked workspace exceeds the viewport.
-  .app > .host-playback-rail { grid-column: 1; grid-row: 5; position: sticky; bottom: 0; z-index: 4; }
+  .app > .host-playback-rail { grid-column: 1; grid-row: 7; position: sticky; bottom: 0; z-index: 4; }
   .app > .sidebar-separator, .app > .queue-separator { display: none; }
   .sidebar:has(.room-share-card) {
     display: grid;

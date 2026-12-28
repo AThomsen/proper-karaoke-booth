@@ -136,7 +136,7 @@ export const grammar: Command = {
       list: leaf('List active singers in the current show, 100 per page.', '[--page N]', [0, 0], [readPage]),
     } },
     cache: { summary: 'Inspect cached media.', defaultAction: 'status', commands: { status: leaf('Show cached video and lyric kit counts and total bytes.') } },
-    providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Check karaoke subscriptions and Dropbox, Google Drive and FTP/SFTP source status.') } },
+    providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Read karaoke sign-in and subscription status, and check Dropbox, Google Drive and FTP/SFTP source status.') } },
     reports: { summary: 'Read local show reports.', defaultAction: 'list', commands: {
       list: leaf('List local show metrics for a period.', '[--period all|30|90] [--page N]', [0, 0], [choice('--period', ['all', '30', '90']), readPage]),
       tracks: leaf('List played tracks in a show report.', 'SHOW_ID [--page N]', [1, 1], [readPage], 'reports tracks 96efad3d-b5e8-4d2e-9e71-a34abf89cb00'),

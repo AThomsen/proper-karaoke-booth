@@ -54,7 +54,7 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | `bumper [status]`, `bumper (on \| off \| toggle)` | Read the current bumper status, play the configured bumper track, or stop bumper music. Uses the independent bumper music volume. |
 | `quit` | Request a clean desktop shutdown. Finish active songs, rooms, or imports first. |
 | `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
-| `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. Provider status covers KaraFun, Party Tyme, retired Singa saved song count, Dropbox, Google Drive and FTP/SFTP. These results omit filesystem paths and credentials. |
+| `cache [status]`, `providers [status]` | Read cache counts and bytes or the desktop's provider status. KaraFun and Party Tyme report sign-in and subscription separately. The response also covers retired Singa's saved tracks, Dropbox, Google Drive and FTP/SFTP. These results omit filesystem paths and credentials. |
 | `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
 | `update [status]`, `update (check \| download)`, `update install`, `upgrade` | Inspect, check, download, or install a signed desktop update. `upgrade` is an alias for `update install` and updates the CLI bundled with the desktop. |
 | `open (settings \| keybindings)` | Open the requested desktop view. The legacy `--settings` and `--keybindings` shortcuts remain available. |
@@ -93,7 +93,9 @@ Use IDs from `library search`, `singers list`, `queue list`, and `reports list` 
 
 Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
 
-Use `settings explain` for the running desktop's full list of preference keys and write restrictions. `providers status` reports connection state, whether a Dropbox folder is selected, and the indexed track counts for Google Drive and FTP/SFTP. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop. Singa reports retired mode and its legacy saved song count. Only recovery of an interrupted active turn remains available in the local desktop host controls.
+Use `settings explain` for the running desktop's full list of preference keys and write restrictions. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop.
+
+`providers status` reads the running desktop's latest status without requesting a fresh provider check. For KaraFun and Party Tyme, `state` reports sign-in and `subscription` reports `active`, `inactive`, or `unknown`. An inactive result requires an explicit account response. Missing evidence and unavailable checks report `unknown`. The legacy Party Tyme `premium` flag remains available for existing callers. Use `subscription` to distinguish confirmed inactive from unknown. Dropbox reports connection and folder selection. Google Drive and FTP/SFTP report connection and indexed track counts. Singa reports retired mode and its legacy saved song count. Recovery of an interrupted active Singa turn remains available in the desktop host controls.
 
 The desktop prepares queued cloud tracks from its workspace, the CLI, and Live Queue. `queue list --json` includes `playbackDeferred: true` on requests held after a playback failure. The desktop's Event Logs show the reason. After fixing the issue, run `queue promote REQUEST_ID` to return the request to the front. Use `queue edit REQUEST_ID VERSION_ID` with the appropriate singer flags to replace the recording.
 
@@ -224,7 +226,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `singers.list` | Zero-based `page`. Returns the current show’s unarchived singers as `{singers,total,nextPage}`, 100 per page. |
 | `shortcuts.set`, `shortcuts.reset` | `action` naming a registered shortcut. Set also accepts a `bindings` array of up to 16 canonical accelerators. An empty array disables it. |
 | `cache.status` | No arguments. Returns `bytes`, `videos`, `lyricKits`, and a `partial` Boolean that indicates incomplete measurement. |
-| `providers.status` | No arguments. Returns provider status, including retired Singa saved song count, and enabled library sources. |
+| `providers.status` | No arguments. Returns the sign-in and subscription status reported for KaraFun and Party Tyme, storage source status, retired Singa's saved track count, and enabled library sources. |
 | `reports.list` | `period` of `all`, `30` or `90`, and zero-based `page`. Returns totals and up to 25 summaries per page with duration, track count, singers, photos, applause, and active state. |
 | `reports.tracks` | `reportId` and zero-based `page`. Returns up to 50 tracks per page. Both report operations accept page numbers through 1,000,000. |
 | `update.status`, `update.check`, `update.download` | No arguments. Check/download schedule the operation and immediately return current status with `phase` and optional `version`, `message`, and `installable`. Poll `update.status` to confirm the outcome. |

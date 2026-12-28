@@ -12,8 +12,10 @@ import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/
 // reach unrelated main-process capabilities; main still validates every call.
 contextBridge.exposeInMainWorld('tpv', {
   applause: { trigger: () => ipcRenderer.invoke('host:applause-trigger') },
+  openProviderPlans: (provider: 'karafun' | 'partytyme') => ipcRenderer.invoke('host:provider-plans', provider),
   partyTyme: {
     status: () => ipcRenderer.invoke('host:partytyme-status'),
+    refreshSubscription: () => ipcRenderer.invoke('host:partytyme-refresh-subscription'),
     signIn: () => ipcRenderer.invoke('host:partytyme-connect'),
     retrySavedSignIn: () => ipcRenderer.invoke('host:partytyme-retry-sign-in'),
     signOut: () => ipcRenderer.invoke('host:partytyme-disconnect'),
@@ -55,6 +57,7 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   karaFun: {
     status: () => ipcRenderer.invoke('host:karafun-status'),
+    refreshSubscription: () => ipcRenderer.invoke('host:karafun-refresh-subscription'),
     signIn: () => ipcRenderer.invoke('host:karafun-connect'),
     signInWithCredentials: () => ipcRenderer.invoke('host:karafun-connect-file'),
     retrySavedSignIn: () => ipcRenderer.invoke('host:karafun-retry-sign-in'),
