@@ -48,6 +48,7 @@ const descriptions = {
   bumperOnLaunch: { description: 'Allow the selected bumper when the desktop starts.' },
   bumperResumeEnabled: { description: 'Resume a bumper track from its last played position instead of restarting it.' },
   bumperFadeMs: { description: 'Automatic bumper fade duration in milliseconds.', minimum: 500, maximum: 1700 },
+  bumperFadeOutMs: { description: 'Bumper fade-out duration in milliseconds. Zero stops instantly.', minimum: 0, maximum: 1700 },
   boothName: { description: 'Public show or host name displayed on the singer screen.' },
   displayLogoSize: { description: 'Singer-screen logo size percentage.', minimum: 10, maximum: 85 },
   displayLogoPosition: { description: 'Singer-screen logo location.', choices: LOGO_POSITIONS.map(position => position.id) },

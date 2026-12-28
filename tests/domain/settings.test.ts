@@ -199,7 +199,8 @@ test('legacy files keep queue presentation and both sets of public totals off by
   assert.equal(saved.showQueueDisplaySongsSung, false);
   assert.equal(saved.queueDisplayLargeText, false);
   assert.equal(saved.queueDisplayAutoCycle, false);
-  assert.equal(saved.showQueueCountdown, false);
+  assert.equal(saved.showQueueCountdown, true);
+  assert.equal(parseSettings({ ...saved, showQueueCountdown: false }).showQueueCountdown, false);
 
   const venue = parseSettings({ ...saved, queueDisplayContent: 'all-singers', showQueueDisplayPoints: true,
     showQueueDisplaySongsSung: true, queueDisplayLargeText: true, queueDisplayAutoCycle: true, showQueueCountdown: true });

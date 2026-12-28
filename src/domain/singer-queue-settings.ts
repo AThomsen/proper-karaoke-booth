@@ -21,7 +21,7 @@ export const DEFAULT_SINGER_QUEUE_SETTINGS: SingerQueueSettings = {
   showQueueDisplaySongsSung: false,
   queueDisplayLargeText: false,
   queueDisplayAutoCycle: false,
-  showQueueCountdown: false,
+  showQueueCountdown: true,
 };
 
 export function isQueueDisplayContent(value: unknown): value is QueueDisplayContent {

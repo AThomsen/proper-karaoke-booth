@@ -67,7 +67,7 @@ test('All Singers adds active nonqueued singers and counts completed duets per s
   assert.doesNotMatch(JSON.stringify(result), /private-|credits|Archived Singer/);
 });
 
-test('next-turn countdown timing passes through only while a gap is scheduled and the opt-in is enabled', () => {
+test('next-turn countdown timing passes through only for an armed ready turn with the countdown enabled', () => {
   const show = fixture();
   const base = projectSingerQueue(show, DEFAULT_SETTINGS, 1000, off, () => true);
   assert.equal(base.nextStartsAtMs, undefined);
@@ -75,11 +75,14 @@ test('next-turn countdown timing passes through only while a gap is scheduled an
   show.playback = null;
   show.nextStartAtMs = 5_000;
   show.nextGapMs = 4_000;
-  // The option defaults off: no display surface receives the timing data.
-  const optedOut = projectSingerQueue(show, DEFAULT_SETTINGS, 1000, off, () => true);
+  // An explicit opt-out always wins.
+  const optedOut = projectSingerQueue(show, { ...DEFAULT_SETTINGS, showQueueCountdown: false }, 1000, off, () => true);
   assert.equal(optedOut.nextStartsAtMs, undefined);
   assert.equal(optedOut.nextGapMs, undefined);
-  const enabled = { ...DEFAULT_SETTINGS, showQueueCountdown: true };
+  const enabled = DEFAULT_SETTINGS;
+  assert.equal(projectSingerQueue(show, enabled, 1000, off, () => true, false).nextStartsAtMs, undefined);
+  assert.equal(projectSingerQueue(show, enabled, 1000, off, () => false).nextStartsAtMs, undefined);
+  assert.equal(projectSingerQueue(show, enabled, 5000, off, () => true).nextStartsAtMs, undefined);
   const waiting = projectSingerQueue(show, enabled, 1000, off, () => true);
   assert.equal(waiting.nextStartsAtMs, 5_000);
   assert.equal(waiting.nextGapMs, 4_000);
