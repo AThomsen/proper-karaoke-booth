@@ -76,6 +76,7 @@ const descriptions = {
   mobileRoomDiscovery: { description: 'Allow phones to discover the host’s active Live Queue room.' },
   shareIncidents: { description: 'Offer anonymous incident counts to the developer. Never includes song, room, identity or feedback.' },
   photoReviewRequired: { description: 'Require review before guest photos appear on the singer display. False allows compatible guests to choose live display.' },
+  allowEveryoneQueueManagement: { description: 'Allow admitted singers to manage waiting queue requests without receiving co-host control.' },
   applauseEnabled: { description: 'Enable applause effects in the show.' },
   applauseVolume: { description: 'Applause volume as a fraction from 0 to 1.', minimum: 0, maximum: 1 },
   pointsEnabled: { description: 'Track show points and credits for singers.' },
