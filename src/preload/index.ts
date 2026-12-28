@@ -169,6 +169,8 @@ contextBridge.exposeInMainWorld('tpv', {
     check: input => ipcRenderer.invoke('host:check-track-adjustment', input),
   } satisfies TrackAdjustmentsBridge,
   getTimeline: () => ipcRenderer.invoke('host:get-timeline'),
+  seekRelative: (generation: string, offset: number) => ipcRenderer.invoke('host:seek-relative', generation, offset),
+  changePlaybackVolume: (action: string) => ipcRenderer.invoke('host:playback-volume', action),
   seek: (input: unknown) => ipcRenderer.invoke('host:seek', input),
   onTimeline: (callback: (value: unknown) => void) => {
     const listener = (_event: unknown, value: unknown) => callback(value);
@@ -397,7 +399,8 @@ contextBridge.exposeInMainWorld('tpvDisplay', {
     ipcRenderer.on('display:seek', listener);
     return () => ipcRenderer.removeListener('display:seek', listener);
   },
-  shortcut: (action: string) => ipcRenderer.send('display:shortcut', action),
+  shortcut: (action: string, generation?: string) => ipcRenderer.send('display:shortcut', action, generation),
+  mediaSession: (action: string, generation: string) => ipcRenderer.send('display:media-session', action, generation),
   event: (event: unknown) => ipcRenderer.send('display:event', event),
   bumperAck: (value: unknown) => ipcRenderer.send('display:bumper-ack', value),
   bumperEvent: (value: unknown) => ipcRenderer.send('display:bumper-event', value),

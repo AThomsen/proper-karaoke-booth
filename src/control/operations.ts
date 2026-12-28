@@ -7,18 +7,29 @@ export const CONTROL_READ_OPERATIONS = [
 ] as const;
 export const CONTROL_DESKTOP_OPERATIONS = ['shortcuts.set', 'shortcuts.reset', 'update.check', 'update.download'] as const;
 export const CONTROL_PLAYBACK_OPERATIONS = ['playback.play', 'playback.pause', 'playback.stop', 'playback.skip', 'playback.restart', 'playback.seek',
+  'playback.rewind', 'playback.forward', 'playback.mute', 'playback.volume-up', 'playback.volume-down',
   'bumper.on', 'bumper.off', 'bumper.toggle', 'key.set', 'key.reset', 'key.save', 'key.check', 'tempo.set', 'tempo.reset', 'tempo.save', 'tempo.check'] as const;
 export const CONTROL_OPERATIONS = [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS, ...CONTROL_PLAYBACK_OPERATIONS];
 
 export const CONTROL_INSTALL_OPERATION = 'update.install';
 export const CONTROL_QUIT_OPERATION = 'app.quit';
-type EmptyOperation = Exclude<typeof CONTROL_OPERATIONS[number], 'playback.play' | 'playback.seek' | 'shortcuts.set' | 'shortcuts.reset' | 'reports.list' | 'reports.tracks' | 'singers.list' | 'tempo.set' | 'key.set' | 'tempo.reset' | 'key.reset' | 'tempo.save' | 'key.save' | 'tempo.check' | 'key.check'>;
+export const CONTROL_SHOW_END_OPERATION = 'show.end';
+export const CONTROL_SHOW_STATUS_OPERATION = 'show.status';
+export type ControlEndShowRequest = {
+  operation: typeof CONTROL_SHOW_END_OPERATION; confirmed: true; showId: string; hostEpoch: string;
+};
+export type ShowEndStatus = { phase: 'idle' } |
+  { phase: 'ending' | 'ended' | 'incomplete'; requestsCleared: number; message: string; remaining?: string[] };
+type EmptyOperation = Exclude<typeof CONTROL_OPERATIONS[number], 'playback.play' | 'playback.seek' | 'playback.rewind' | 'playback.forward' | 'shortcuts.set' | 'shortcuts.reset' | 'reports.list' | 'reports.tracks' | 'singers.list' | 'tempo.set' | 'tempo.reset' | 'tempo.save' | 'tempo.check' | 'key.set' | 'key.reset' | 'key.save' | 'key.check'>;
 export type ControlOperation =
   | { operation: EmptyOperation }
   | { operation: typeof CONTROL_INSTALL_OPERATION; version: string }
   | { operation: typeof CONTROL_QUIT_OPERATION }
+  | { operation: typeof CONTROL_SHOW_STATUS_OPERATION }
+  | ControlEndShowRequest
   | { operation: 'playback.play'; versionId?: string }
   | { operation: 'playback.seek'; position: number }
+  | { operation: 'playback.rewind' | 'playback.forward'; seconds: 10 | 60 }
   | { operation: 'shortcuts.set'; action: ShortcutAction; bindings: string[] }
   | { operation: 'shortcuts.reset'; action: ShortcutAction }
   | { operation: 'reports.list'; period: 'all' | '30' | '90'; page: number }
@@ -28,7 +39,8 @@ export type ControlOperation =
   | { operation: 'tempo.save' | 'key.save'; scope: TrackAdjustmentScope; generation?: string }
   | { operation: 'tempo.reset' | 'key.reset' | 'tempo.check' | 'key.check'; generation?: string };
 
-export type ImmediateControlOperation = Exclude<ControlOperation, { operation: typeof CONTROL_INSTALL_OPERATION | typeof CONTROL_QUIT_OPERATION }>;
+export type ImmediateControlOperation = Exclude<ControlOperation, { operation: typeof CONTROL_INSTALL_OPERATION | typeof CONTROL_QUIT_OPERATION |
+  typeof CONTROL_SHOW_STATUS_OPERATION | typeof CONTROL_SHOW_END_OPERATION }>;
 
 const id = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
 const page = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000;
@@ -43,10 +55,18 @@ export function parseControlOperation(value: unknown): ControlOperation {
   if (operation === CONTROL_INSTALL_OPERATION && only('version') && typeof value.version === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value.version))
     return { operation, version: value.version };
   if (operation === CONTROL_QUIT_OPERATION && only()) return { operation };
+  if (operation === CONTROL_SHOW_STATUS_OPERATION && only()) return { operation };
+  if (operation === CONTROL_SHOW_END_OPERATION && only('confirmed', 'showId', 'hostEpoch') &&
+    value.confirmed === true && id(value.showId) && id(value.hostEpoch))
+    return { operation, confirmed: true, showId: value.showId, hostEpoch: value.hostEpoch };
   if (operation === 'playback.play' && only('versionId') && (value.versionId === undefined || id(value.versionId)))
     return { operation, ...(value.versionId === undefined ? {} : { versionId: value.versionId }) };
   if (operation === 'playback.seek' && only('position') && typeof value.position === 'number' && Number.isFinite(value.position) && value.position >= 0)
     return { operation, position: value.position };
+  if (operation === 'playback.rewind' || operation === 'playback.forward') {
+    if (only('seconds') && (value.seconds === 10 || value.seconds === 60)) return { operation, seconds: value.seconds };
+    throw new ControlError('invalid-request', 'Choose a seek interval of 10 or 60 seconds.');
+  }
   if (operation === 'shortcuts.reset' && only('action') && shortcut(value.action)) return { operation, action: value.action };
   if (operation === 'shortcuts.set' && only('action', 'bindings') && shortcut(value.action) && Array.isArray(value.bindings) && value.bindings.length <= 16) {
     try { return { operation, action: value.action, bindings: value.bindings.map(canonicalShortcut) }; }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { MenuItemConstructorOptions } from 'electron';
 import { applicationMenu, INITIAL_WORKSPACE_MENU_CONTEXT, liveQueueMenu, type ApplicationMenuAction } from '../../src/main/application-menu';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
+import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
 
 const children = (item: MenuItemConstructorOptions) => item.submenu as MenuItemConstructorOptions[];
 const named = (menu: MenuItemConstructorOptions[], label: string) => {
@@ -15,12 +16,13 @@ test('native menus route desktop actions and mark saved View selections', () => 
   const actions: ApplicationMenuAction[] = [];
   const menu = applicationMenu({ ...DEFAULT_SETTINGS, appearance: 'day', accentColor: 'purple', fontFamily: 'serif', layout: 'library' },
     action => actions.push(action), 'linux', { ...INITIAL_WORKSPACE_MENU_CONTEXT, canPlay: true, canStop: true, performanceActive: true, canSeek: true }, true);
-  assert.deepEqual(menu.map(item => item.label), ['File', 'Edit', 'View', 'Playback', 'Window', 'Help']);
+  assert.deepEqual(menu.map(item => item.label), ['File', 'Edit', 'Show', 'View', 'Playback', 'Window', 'Help']);
   for (const [top, labels] of [
     ['File', ['Import Video…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
     ['Edit', ['Find Song', 'Preferences…']],
     ['View', ['Zoom In', 'Zoom Out', 'Reset Zoom']],
-    ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Rewind 10 Seconds', 'Forward 10 Seconds']],
+    ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
+      'Rewind 10 Seconds', 'Forward 10 Seconds', 'Rewind 60 Seconds', 'Forward 60 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
     ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'Get KaraBooth for Mobile…', 'About', 'About The Proper Volume']],
   ] as const) {
@@ -33,7 +35,8 @@ test('native menus route desktop actions and mark saved View selections', () => 
   }
   assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
     'zoomIn', 'zoomOut', 'resetZoom',
-    'playPause', 'stop', 'previous', 'skip', 'seekBackward', 'seekForward', 'showHostWindow', 'toggleHostFullscreen',
+    'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
+    'showHostWindow', 'toggleHostFullscreen',
     'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'getMobileApp', 'about', 'aboutPublisher']);
 
   const view = children(named(menu, 'View'));
@@ -76,7 +79,8 @@ test('native menus respect the picker, modal, transport and singer window availa
 
 test('macOS keeps app-menu Preferences and puts native Quit there once', () => {
   const actions: ApplicationMenuAction[] = [];
-  const menu = applicationMenu(DEFAULT_SETTINGS, action => actions.push(action), 'darwin');
+  const menu = applicationMenu(DEFAULT_SETTINGS, action => actions.push(action), 'darwin',
+    undefined, false, undefined, undefined, false, { macMenuSublabels: true });
   assert.equal(named(children(menu[0]), 'Preferences…').label, 'Preferences…');
   assert.equal(named(children(named(menu, 'Edit')), 'Preferences…').label, 'Preferences…');
   assert.equal(menu.flatMap(children).filter(item => item.role === 'quit').length, 1);
@@ -111,12 +115,15 @@ test('Live Queue actions follow the current room and QR visibility', () => {
   const context = { available: true, active: false, busy: false, shareable: false, showQr: true };
   const dispatch = (action: ApplicationMenuAction) => actions.push(action);
   const menu = applicationMenu(DEFAULT_SETTINGS, dispatch, 'win32', undefined, false, context);
-  const submenu = children(named(children(named(menu, 'View')), 'Live Queue'));
-  assert.deepEqual(submenu.map(item => item.enabled), [true, false, false, false]);
+  assert.ok(!children(named(menu, 'View')).some(item => item.label === 'Live Queue'));
+  const submenu = children(named(children(named(menu, 'Show')), 'Live Queue'));
+  assert.deepEqual(submenu.filter(item => item.label).map(item => item.enabled), [true, false, false, false, false]);
   assert.equal(named(submenu, 'Enable Live Queue Mode').checked, false);
 
   const active = { ...context, active: true, shareable: true };
   const qrMenu = liveQueueMenu(active, dispatch);
+  assert.ok(!qrMenu.some(item => item.label === 'Advanced'));
+  assert.equal(named(qrMenu, 'Enable Live Queue Mode').accelerator, undefined);
   assert.equal(named(qrMenu, 'Enable Live Queue Mode').type, 'checkbox');
   assert.equal(named(qrMenu, 'Enable Live Queue Mode').checked, true);
   assert.equal(named(qrMenu, 'Show QR Code').checked, true);
@@ -128,6 +135,80 @@ test('Live Queue actions follow the current room and QR visibility', () => {
   assert.equal(named(hidden, 'Show QR Code').enabled, true);
   assert.deepEqual(actions.map(action => typeof action === 'object' && action.type === 'liveQueue' && action.action),
     ['toggle', 'toggleQr', 'openLink', 'copyQr', 'copyLink']);
+});
+
+test('Show and Window expose show decisions, saved toggles and owning-feature availability', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const dispatch = (action: ApplicationMenuAction) => actions.push(action);
+  const settings = { ...DEFAULT_SETTINGS, allowEveryoneQueueManagement: false, autoEnableLiveQueue: true, smartLiveQueueRecovery: false,
+    showQueueCountdown: false, bumperResumeEnabled: true };
+  const menu = applicationMenu(settings, dispatch, 'win32', undefined, false, undefined, undefined, false,
+    { invalidTracksAvailable: true, incidentLogsVisible: false });
+  const show = children(named(menu, 'Show'));
+  const advanced = children(named(children(named(show, 'Live Queue')), 'Advanced'));
+  const betweenSongs = children(named(show, 'Between Songs'));
+  assert.deepEqual(advanced.map(item => [item.label, item.checked, item.enabled]), [
+    ['Allow Everyone to Manage the Queue', false, true], ['Auto-Enable Live Queue', true, true],
+    ['Smart Live Queue Recovery', false, true],
+  ]);
+  assert.deepEqual(betweenSongs.map(item => [item.label, item.checked, item.enabled]), [
+    ['Count Down to the Next Singer', false, true], ['Resume Bumper from Last Played Position', true, true],
+  ]);
+  const window = children(named(menu, 'Window'));
+  const incidentLogs = named(window, 'Show Incident Logs');
+  assert.equal(window.indexOf(incidentLogs), window.indexOf(named(window, 'Show Event Logs')) + 1);
+  assert.equal(incidentLogs.checked, false);
+  for (const item of [named(children(named(show, 'Manage Show')), 'End Show…'), named(show, 'Invalid Tracks'), incidentLogs, ...advanced, ...betweenSongs]) {
+    assert.equal(item.enabled, true);
+    item.click?.(null as never, null as never, null as never);
+  }
+  assert.deepEqual(actions, [
+    'endShow', 'showInvalidTracks', 'toggleIncidentLogs',
+    ...['allowEveryoneQueueManagement', 'autoEnableLiveQueue', 'smartLiveQueueRecovery', 'showQueueCountdown', 'bumperResumeEnabled']
+      .map(key => ({ type: 'toggleShowSetting', key })),
+  ]);
+
+  const missing = applicationMenu(DEFAULT_SETTINGS, dispatch, 'win32');
+  assert.equal(named(children(named(missing, 'Show')), 'Invalid Tracks').enabled, false);
+  assert.equal(named(children(named(missing, 'Window')), 'Show Incident Logs').enabled, false);
+  const modal = applicationMenu(settings, dispatch, 'win32', { ...INITIAL_WORKSPACE_MENU_CONTEXT, modal: true },
+    false, undefined, undefined, false, { invalidTracksAvailable: true, incidentLogsVisible: true });
+  assert.equal(named(children(named(modal, 'Show')), 'Manage Show').enabled, false);
+  assert.equal(named(children(named(modal, 'Show')), 'Between Songs').enabled, false);
+  assert.equal(named(children(named(modal, 'Show')), 'Invalid Tracks').enabled, false);
+  assert.equal(named(children(named(modal, 'Window')), 'Show Incident Logs').checked, true);
+});
+
+test('shortcut hints use the first saved binding without taking over focused-window dispatch', () => {
+  const shortcuts = { ...DEFAULT_SHORTCUTS, search: ['Meta+Shift+KeyG', 'Control+KeyF'], preferences: [],
+    toggleHostFullscreen: ['NumpadEnter'] };
+  const menuFor = (platform: NodeJS.Platform, macMenuSublabels = false) =>
+    applicationMenu(DEFAULT_SETTINGS, () => {}, platform, undefined, false, undefined, undefined, false, { shortcuts, macMenuSublabels });
+  for (const platform of ['win32', 'linux'] as const) {
+    const menu = menuFor(platform);
+    const edit = children(named(menu, 'Edit'));
+    const find = named(edit, 'Find Song');
+    assert.equal(find.accelerator, 'Super+Shift+G');
+    assert.equal(find.registerAccelerator, false);
+    assert.equal(named(edit, 'Preferences…').accelerator, undefined);
+    assert.ok(edit.some(item => item.role === 'selectAll' && item.registerAccelerator === undefined));
+    const liveQueue = children(named(children(named(menu, 'Show')), 'Live Queue'));
+    assert.equal(named(liveQueue, 'Enable Live Queue Mode').accelerator, 'Control+Alt+R');
+    const playback = children(named(menu, 'Playback'));
+    assert.equal(named(playback, 'Rewind 10 Seconds').accelerator, 'Left');
+    assert.equal(named(playback, 'Forward 60 Seconds').accelerator, 'Control+Right');
+    const window = children(named(menu, 'Window'));
+    assert.equal(named(window, 'Toggle Host Full Screen    Numpad Enter').accelerator, undefined);
+    const zoomIn = named(children(named(menu, 'View')), 'Zoom In');
+    assert.equal(zoomIn.accelerator, 'CommandOrControl+=');
+    assert.equal(zoomIn.registerAccelerator, undefined);
+  }
+  const mac = menuFor('darwin', true);
+  const find = named(children(named(mac, 'Edit')), 'Find Song');
+  assert.equal(find.sublabel, 'Cmd+Shift+G');
+  assert.equal(find.accelerator, undefined);
+  const olderMac = menuFor('darwin');
+  assert.equal(named(children(named(olderMac, 'Edit')), 'Find Song    Cmd+Shift+G').accelerator, undefined);
 });
 
 test('Window indicators and Playback queue controls follow current application state', () => {
@@ -177,4 +258,22 @@ test('Queue Display commands are placed after Singer Display and respect each vi
   assert.deepEqual(actions, ['open', 'move', 'toggleFullscreen', 'previousPage', 'nextPage'].map(action => ({ type: 'queueDisplay', action })));
   assert.equal(named(children(named(getWindow({ visible: true, canMove: false }), 'Queue Display')), 'Move to Display…').enabled, false);
   assert.equal(named(getWindow({ visible: true, canMove: true, canPage: true }, true), 'Queue Display').enabled, false);
+});
+
+test('End Show can interrupt a busy playback action while active cleanup prevents another confirmation', () => {
+  const context = { ...INITIAL_WORKSPACE_MENU_CONTEXT, busy: true };
+  const showMenu = (closing: boolean) => children(named(applicationMenu(DEFAULT_SETTINGS, () => {}, 'win32', context,
+    false, undefined, undefined, false, { endShowBusy: closing }), 'Show'));
+  assert.equal(named(children(named(showMenu(false), 'Manage Show')), 'End Show…').enabled, true);
+  assert.equal(named(children(named(showMenu(true), 'Manage Show')), 'End Show…').enabled, false);
+});
+
+test('Playback can open Key and Tempo for the active performance', () => {
+  const actions: ApplicationMenuAction[] = [];
+  const menu = applicationMenu(DEFAULT_SETTINGS, action => actions.push(action), 'win32',
+    { ...INITIAL_WORKSPACE_MENU_CONTEXT, performanceActive: true });
+  const adjustment = named(children(named(menu, 'Playback')), 'Key && Tempo…');
+  assert.equal(adjustment.enabled, true);
+  adjustment.click?.(null as never, null as never, null as never);
+  assert.deepEqual(actions, ['showTrackAdjustments']);
 });

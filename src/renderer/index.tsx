@@ -28,7 +28,9 @@ import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, fittedHostPanels, HOST_PANEL_LIMITS, saveHostWorkspaceView, type HostPanelSizes, type Layout } from '../domain/host-layout';
 import type { LocalControlUiStatus } from './LocalControlSettings';
-import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, formatShortcut, matchesShortcut, isTextEditingShortcut, type Shortcuts, type ShortcutAction } from '../domain/shortcuts';
+import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, formatShortcut, matchesShortcut, isTextEditingShortcut, seekShortcutOffset,
+  type PlaybackSeekOffset, type Shortcuts, type ShortcutAction } from '../domain/shortcuts';
+import { playbackArrowIsReserved, type PlaybackVolumeAction } from '../shared/desktop-playback-keys';
 import type { AppAction, SettingsSection } from '../domain/app-action';
 import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { MissingSongRequest, MissingSongReview, MissingSongStatus } from '../domain/missing-request';
@@ -223,6 +225,8 @@ declare global {
       saveShortcuts: (value: Shortcuts) => Promise<Shortcuts>;
       editShortcutsFile: () => Promise<void>;
       playPause: () => Promise<Result>;
+      seekRelative: (generation: string, offset: PlaybackSeekOffset) => Promise<PlaybackSeekResult>;
+      changePlaybackVolume: (action: PlaybackVolumeAction) => Promise<Result>;
       onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: MediaRecovery) => void) => () => void;
       onAudioRouteNotice?: (callback: (notice: import('../shared/audio-route-notice').AudioRouteNotice) => void) => () => void;
       playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
@@ -1162,6 +1166,15 @@ function App() {
       const inQueue = !!target?.closest('[data-queue-list]');
       const action = SHORTCUT_ACTIONS.find(action => (action.scope === 'application' || action.scope === 'host' || action.scope === 'queue' && inQueue) && matchesShortcut(shortcuts, action.id, input))?.id;
       if (!action) return;
+      if (seekShortcutOffset(action) !== undefined) {
+        if (!canSeek || modalOpen || busy) return;
+        if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+          if (playbackArrowIsReserved(target) || document.querySelector('dialog[open], [popover]:popover-open, [role="menu"]')) return;
+          event.preventDefault();
+          actionHandler.current(action);
+          return;
+        }
+      }
       const interactive = target?.closest('input, textarea, select, button, summary, [contenteditable]:not([contenteditable="false"])');
       if (interactive && !event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.code)) return;
       const navigation = ['search', 'preferences', 'keybindings', 'appearance', 'accentColor', 'toggleHostFullscreen'].includes(action);
@@ -1171,7 +1184,7 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state, busy, shortcuts, selectedRequestId, settingsOpen, editingVersion, queueVersion, playlistVersion, contextMenu, editingRequest, eligibleFuture]);
+  }, [busy, canSeek, modalOpen, shortcuts, settingsOpen, editingVersion, queueVersion, playlistVersion, editingRequest]);
   const addSinger = (event: React.FormEvent) => {
     event.preventDefault();
     const name = singerName.trim();
@@ -1214,11 +1227,11 @@ function App() {
     catch (error) { void window.tpv.refreshMenu().catch(() => {}); throw error; }
   });
   const chooseBuiltInLayout = (layout: Layout) => savePreferencePatch(builtInHostView(layout, panelSizesRef.current, viewport.width));
-  const seekOffset = (seconds: number) => run(async () => {
+  const seekOffset = (seconds: PlaybackSeekOffset) => run(async () => {
     if (activeSinga) return { ok: false, error: 'Resolve the interrupted Singa turn first.' };
-    const timeline = await window.tpv.getTimeline();
-    if (!timeline.generation || !timeline.seekable || timeline.seeking) return { ok: false, error: 'The current song is not ready to seek.' };
-    return window.tpv.seek({ generation: timeline.generation, position: Math.max(0, Math.min(timeline.duration - .001, timeline.position + seconds)) });
+    const generation = state?.playback?.generationId;
+    if (!generation) return { ok: false, error: 'The current song is not ready to seek.' };
+    return window.tpv.seekRelative(generation, seconds);
   });
   const toggleRemoteRoom = async () => {
     const remote = window.tpv.internetSessions;
@@ -1281,8 +1294,12 @@ function App() {
         else void run(() => window.tpv.restartTrack());
         break;
       case 'skip': skip(); break;
-      case 'seekBackward': void seekOffset(-10); break;
-      case 'seekForward': void seekOffset(10); break;
+      case 'seekBackward': case 'seekForward': case 'seekBackwardMinute': case 'seekForwardMinute': {
+        const offset = seekShortcutOffset(action);
+        if (offset !== undefined) void seekOffset(offset);
+        break;
+      }
+      case 'mute': case 'volumeDown': case 'volumeUp': void run(() => window.tpv.changePlaybackVolume(action)); break;
       case 'singerDisplay': void run(() => window.tpv.openDisplay()); break;
       case 'toggleFullscreen': void run(() => window.tpv.toggleDisplayFullscreen()); break;
       case 'importVideo': navigateWorkspace('library'); void beginImport('files'); break;

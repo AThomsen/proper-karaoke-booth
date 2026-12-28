@@ -128,6 +128,16 @@ export class HostRemoteLifecycle {
     catch { this.phase = 'failed'; throw new Error('Remote room needs recovery.'); }
     finally { this.pending = false; this.changed(); }
   }
+  /** End a show without permanently disposing the reusable LAN listener. */
+  async endShow(): Promise<void> {
+    if (this.opening) {
+      this.openController?.abort();
+      await this.opening;
+    }
+    if (this.cleaning) await this.cleaning;
+    if (this.phase === 'closed' || !this.room && this.phase === 'closing') return;
+    await this.close();
+  }
   private async failRoom(roomId: string): Promise<void> {
     if (this.roomId !== roomId || this.phase !== 'open' || this.pending) return;
     this.pending = true; this.phase = 'failed'; this.changed();

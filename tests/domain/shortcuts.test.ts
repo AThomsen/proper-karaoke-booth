@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bindingFromKeyInput, canonicalShortcut, DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut, parseShortcuts, isTextEditingShortcut } from '../../src/domain/shortcuts';
+import { bindingFromKeyInput, canonicalShortcut, DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut, parseShortcuts, isTextEditingShortcut, seekShortcutOffset } from '../../src/domain/shortcuts';
 
 test('shortcuts provide defaults and normalize configurable bindings', () => {
   assert.deepEqual(parseShortcuts({}), DEFAULT_SHORTCUTS);
@@ -99,4 +99,31 @@ test('native text selection, clipboard, history and caret movement survive custo
     assert.equal(isTextEditingShortcut(input(code, { control: true, shift: true })), true);
   for (const code of ['KeyF', 'Comma', 'Slash', 'F1'])
     assert.equal(isTextEditingShortcut(input(code, { control: true })), false);
+});
+
+test('seek defaults are focus-routed actions with ten- and sixty-second offsets', () => {
+  const shortcuts = parseShortcuts({});
+  assert.deepEqual(shortcuts.seekBackward, ['ArrowLeft']);
+  assert.deepEqual(shortcuts.seekForward, ['ArrowRight']);
+  assert.deepEqual(shortcuts.seekBackwardMinute, ['Control+ArrowLeft']);
+  assert.deepEqual(shortcuts.seekForwardMinute, ['Control+ArrowRight']);
+  assert.deepEqual(['seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute', 'playPause'].map(
+    action => seekShortcutOffset(action as Parameters<typeof seekShortcutOffset>[0])), [-10, 10, -60, 60, undefined]);
+});
+
+test('previous seek defaults migrate without displacing existing arrow bindings or newer explicit disables', () => {
+  const migrated = parseShortcuts({ seekBackward: [], seekForward: [], previous: ['ArrowLeft'], search: ['Control+ArrowRight'] });
+  assert.deepEqual(migrated.seekBackward, []);
+  assert.deepEqual(migrated.seekForward, ['ArrowRight']);
+  assert.deepEqual(migrated.seekBackwardMinute, ['Control+ArrowLeft']);
+  assert.deepEqual(migrated.seekForwardMinute, []);
+  assert.deepEqual(migrated.previous, ['ArrowLeft']);
+  assert.deepEqual(migrated.search, ['Control+ArrowRight']);
+  const custom = parseShortcuts({ seekBackward: [], seekForward: ['Shift+KeyS'] });
+  assert.deepEqual(custom.seekBackward, []);
+  assert.deepEqual(custom.seekForward, ['Shift+KeyS']);
+  const saved = parseShortcuts({ ...DEFAULT_SHORTCUTS, seekBackward: [], seekForward: [], seekForwardMinute: [] });
+  assert.deepEqual(saved.seekBackward, []);
+  assert.deepEqual(saved.seekForward, []);
+  assert.deepEqual(saved.seekForwardMinute, []);
 });

@@ -12,6 +12,10 @@ In **Preferences → Audio → Audio Controls**, use **Applause Volume** to set 
 
 The host's bottom transport includes a playback-position slider, elapsed and remaining time, and Rewind/Forward 10 seconds. Drag the slider or use its arrow, Page Up/Down, Home and End keys. Controls are disabled until the active player reports a finite duration and seekable media.
 
+When focus is outside another keyboard control, **Left** and **Right** seek by 10 seconds. Add **Ctrl** to seek by 60 seconds. The host and singer player share these shortcuts. Text fields, sliders, menus, queue navigation, separators and display paging keep their own arrow behavior. The **Playback** menu exposes the same seek intervals.
+
+Delivered media keys control play/pause, stop, restart, skip, mute and volume. Next Track skips the active turn immediately. The transport button, menu and configured Skip shortcut still require confirmation. Play/Pause, Previous and Next use the running show. Mute and volume apply to the karaoke and applause level. If your desktop reserves volume buttons, use the Global Volume slider or **Playback** menu. The local CLI offers `playback rewind [10|60]`, `playback forward [10|60]`, `playback mute`, `playback volume-up` and `playback volume-down`. [Keyboard shortcuts](keyboard-shortcuts.md) · [Local control CLI](local-control-api.md)
+
 Seeking a paused performance keeps it paused. Only the current generation may acknowledge a seek; stale events from an earlier performance cannot update the current position. An acknowledged position is saved through the existing authority and is restored paused after restart. Seeking very near the endpoint can still lead naturally to the song ending when it plays.
 
 A legacy Singa song already active when updating has a recovery panel with **Complete Turn**, **Skip Turn** and **Return to Queue**. Confirm that the browser is silent before resolving that interrupted performance. New Singa turns cannot start; normal playback resumes with the next eligible song. [Singa browser turns](host-workspace.md#singa-browser-turns)

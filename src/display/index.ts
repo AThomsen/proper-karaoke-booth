@@ -1,4 +1,5 @@
-import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
+import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, seekShortcutOffset, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
+import { playbackArrowIsReserved } from '../shared/desktop-playback-keys';
 import { AudioOutputRouter, describeAudioOutputs, isSystemOutput, type AudioRoute } from './audio-output';
 import { VideoPitch } from './video-pitch';
 import { createBumperPlayer, type BumperRequest } from './bumper-player';
@@ -24,7 +25,7 @@ type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { 
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
 type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
-declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
+declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction, generation?: string): void; mediaSession?(action: string, generation: string): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
 let firstLoadVideo: HTMLVideoElement | null = null;
@@ -330,6 +331,7 @@ navigator.mediaDevices?.addEventListener('devicechange', async () => {
   if (effective) announceAudioRoute(effective);
 });
 window.addEventListener('keydown', event => {
+  const target = event.target instanceof Element ? event.target : null;
   if (event.repeat || event.defaultPrevented || event.isComposing || (event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])')) return;
   if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
     const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
@@ -337,7 +339,11 @@ window.addEventListener('keydown', event => {
   }
   const input = { code: event.code, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey };
   const action = SHORTCUT_ACTIONS.find(action => (action.scope === 'application' || action.scope === 'player') && matchesShortcut(shortcuts, action.id, input))?.id;
-  if (action) { event.preventDefault(); window.tpvDisplay.shortcut(action); }
+  if (!action) return;
+  if (seekShortcutOffset(action) !== undefined &&
+      (!current || outputRecoveryGeneration || ((event.code === 'ArrowLeft' || event.code === 'ArrowRight') && playbackArrowIsReserved(target)))) return;
+  event.preventDefault();
+  window.tpvDisplay.shortcut(action, current?.generation);
 });
 
 // A fresh element and generation-bound listeners prevent delayed events from an
@@ -468,6 +474,27 @@ function playerFor(state: PlaybackState, keySupported: boolean, firstGenerationL
   }
   return player;
 }
+// Route OS-provided transport actions to the same generation-bound host
+// authority. The system retains ownership of volume keys it does not deliver.
+const mediaSessionActions = [
+  ['play', 'play'], ['pause', 'pause'], ['stop', 'stop'], ['nexttrack', 'next'], ['previoustrack', 'previous'],
+] as const;
+let mediaSessionGeneration: string | undefined;
+function syncMediaSession(state: PlaybackState | null): void {
+  const session = navigator.mediaSession;
+  if (!session) return;
+  const generation = state?.generation;
+  if (generation !== mediaSessionGeneration) {
+    mediaSessionGeneration = generation;
+    for (const [mediaAction, playbackAction] of mediaSessionActions) {
+      try {
+        session.setActionHandler(mediaAction, generation ? () => window.tpvDisplay.mediaSession?.(playbackAction, generation) : null);
+      } catch { /* The platform does not provide this media-session action. */ }
+    }
+  }
+  session.playbackState = state?.status ?? 'none';
+}
+
 // Caption, logo and volume updates reuse the current player. Only a transport
 // change may start/pause it; this renderer also stays alive for the host preview
 // when its native window is hidden.
@@ -482,6 +509,7 @@ window.tpvDisplay.subscribe(async (view) => {
     document.documentElement.style.setProperty('--booth-font-family', fontFamily ?? '');
   }
   const state = view.playback;
+  syncMediaSession(state);
   const intermission = state || !intermissionBoard ? undefined : view.queue;
   if (intermissionBoard) {
     document.body.classList.toggle('queue-intermission', Boolean(intermission));

@@ -14,6 +14,11 @@ export const SHORTCUT_ACTIONS = [
   { id: 'skip', label: 'Skip Song', group: 'Playback', scope: 'application' },
   { id: 'seekBackward', label: 'Rewind 10 Seconds', group: 'Playback', scope: 'application' },
   { id: 'seekForward', label: 'Forward 10 Seconds', group: 'Playback', scope: 'application' },
+  { id: 'seekBackwardMinute', label: 'Rewind 60 Seconds', group: 'Playback', scope: 'application' },
+  { id: 'seekForwardMinute', label: 'Forward 60 Seconds', group: 'Playback', scope: 'application' },
+  { id: 'mute', label: 'Toggle Mute', group: 'Playback', scope: 'application' },
+  { id: 'volumeUp', label: 'Volume Up', group: 'Playback', scope: 'application' },
+  { id: 'volumeDown', label: 'Volume Down', group: 'Playback', scope: 'application' },
   { id: 'removeRequest', label: 'Remove Selected Queue Request', group: 'Queue', scope: 'queue' },
   { id: 'singerDisplay', label: 'Open Singer Display', group: 'Singer Display', scope: 'application' },
   { id: 'toggleFullscreen', label: 'Toggle Fullscreen', group: 'Singer Display', scope: 'player' },
@@ -41,7 +46,10 @@ export const DEFAULT_SHORTCUTS: Shortcuts = {
   toggleHostFullscreen: ['F11'],
   toggleRemoteRoom: ['Control+Alt+KeyR', 'Alt+Meta+KeyR'],
   toggleFullscreen: ['KeyF', 'Shift+KeyF'],
-  previous: [], stop: [], skip: [], seekBackward: [], seekForward: [], singerDisplay: [],
+  previous: [], stop: [], skip: [], singerDisplay: [],
+  seekBackward: ['ArrowLeft'], seekForward: ['ArrowRight'],
+  seekBackwardMinute: ['Control+ArrowLeft'], seekForwardMinute: ['Control+ArrowRight'],
+  mute: [], volumeUp: [], volumeDown: [],
   removeRequest: ['Delete'],
   importVideo: [], importDirectory: [], importCdg: [], backupShow: [], restoreShow: [],
   appearance: [], accentColor: [], cycleAppearance: [], cycleAccent: [],
@@ -59,7 +67,18 @@ export function canonicalShortcut(binding: unknown): string {
   return [...modifiers.filter(modifier => parts.includes(modifier)), code].join('+');
 }
 
-/** Old two-action files acquire new defaults; an explicit [] disables an action. */
+export type PlaybackSeekOffset = -60 | -10 | 10 | 60;
+
+export function seekShortcutOffset(action: ShortcutAction): PlaybackSeekOffset | undefined {
+  switch (action) {
+    case 'seekBackward': return -10;
+    case 'seekForward': return 10;
+    case 'seekBackwardMinute': return -60;
+    case 'seekForwardMinute': return 60;
+  }
+}
+
+/** Old files acquire new defaults; an explicit [] disables an action after migration. */
 export function parseShortcuts(value: unknown): Shortcuts {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Shortcuts must be an object.');
   const input = value as Record<string, unknown>;
@@ -69,16 +88,22 @@ export function parseShortcuts(value: unknown): Shortcuts {
       ? (input[action] as unknown[]).map(canonicalShortcut) : []));
   // When upgrading a file that pre-dates host fullscreen, a custom F11 binding should win.
   const fullscreenDefaultTaken = Object.values(input).some(bindings => Array.isArray(bindings) && bindings.includes('F11'));
-  const explicitBindings = new Set(Object.values(input).flatMap(bindings => Array.isArray(bindings) ? bindings : []));
+  const explicitBindings = new Set(Object.values(input).flatMap(bindings =>
+    Array.isArray(bindings) && bindings.length <= MAX_SHORTCUTS_PER_ACTION ? bindings.map(canonicalShortcut) : []));
+  // Older full shortcut files stored the two original empty seek defaults. The
+  // minute actions distinguish an updated file where an empty list is intentional.
+  const oldSeekDefaults = !Object.hasOwn(input, 'seekBackwardMinute') && !Object.hasOwn(input, 'seekForwardMinute') &&
+    Array.isArray(input.seekBackward) && input.seekBackward.length === 0 &&
+    Array.isArray(input.seekForward) && input.seekForward.length === 0;
   const result = {} as Shortcuts, used = new Map<string, string>();
   for (const action of SHORTCUT_ACTIONS) {
-    const explicit = Object.hasOwn(input, action.id);
+    const explicit = Object.hasOwn(input, action.id) && !(oldSeekDefaults && (action.id === 'seekBackward' || action.id === 'seekForward'));
     // A valid old override wins over a newly added default during upgrade. The
     // editor submits every action, so editing still detects all conflicts.
     const bindings = explicit ? input[action.id] : DEFAULT_SHORTCUTS[action.id].filter(binding =>
       action.id === 'search' || action.id === 'playPause' || !legacyOverrides.has(binding) &&
         (action.id !== 'toggleHostFullscreen' || !fullscreenDefaultTaken) &&
-        (action.id !== 'toggleRemoteRoom' || !explicitBindings.has(binding)));
+        (action.id !== 'toggleRemoteRoom' && seekShortcutOffset(action.id) === undefined || !explicitBindings.has(binding)));
     if (!Array.isArray(bindings) || bindings.length > MAX_SHORTCUTS_PER_ACTION)
       throw new Error(`${action.label} must have between 0 and ${MAX_SHORTCUTS_PER_ACTION} bindings.`);
     result[action.id] = bindings.map(binding => {

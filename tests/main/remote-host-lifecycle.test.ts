@@ -163,3 +163,26 @@ test('a file picker returning after shutdown cannot create a usable capability',
   release(); assert.equal(await choosing, null);
   await assert.rejects(host.select('privateKey'), /not available/);
 });
+
+test('End Show cancels an opening room and leaves the LAN host reusable', async () => {
+  const { provider, room, counts } = fixture();
+  const original = provider.open;
+  let finish!: () => void;
+  let openedSignal: AbortSignal | undefined;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  provider.open = async input => { openedSignal = input.signal; await gate; return room; };
+  const host = new HostRemoteLifecycle(provider);
+  const opening = host.open(await settings(host));
+  const cancelled = assert.rejects(opening, /cancelled/);
+  const closing = host.endShow();
+  assert.equal(openedSignal?.aborted, true);
+  finish();
+  await Promise.all([closing, cancelled]);
+  assert.equal(host.status().room, 'closed');
+  assert.deepEqual(counts(), { revoked: 1, stopped: 1 });
+  provider.open = original;
+  await host.open(await settings(host));
+  await host.endShow();
+  assert.deepEqual(counts(), { revoked: 2, stopped: 2 });
+  assert.equal(host.status().room, 'closed');
+});

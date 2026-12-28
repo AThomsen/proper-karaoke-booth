@@ -49,6 +49,8 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | `shortcuts [list]`, `shortcuts get ACTION`, `shortcuts explain [ACTION]` | Inspect effective bindings and defaults. Shortcut explanations are available offline. |
 | `shortcuts set ACTION (BINDINGS \| none)`, `shortcuts reset ACTION` | Replace a shortcut with comma-separated bindings, disable it with `none`, or restore its defaults. |
 | `playback [status]`, `playback play [VERSION_ID]`, `playback (pause \| stop \| skip \| restart)`, `playback seek SECONDS` | Read playback or use the existing host transport. Play without an ID starts or resumes. Seek uses a nonnegative position on the current track. |
+| `playback (rewind \| forward) [10\|60]`, `playback (mute \| volume-up \| volume-down)` | Seek relative to the current confirmed position or adjust KaraBooth volume. Relative seek defaults to ten seconds. |
+| `show end --confirm`, `show status` | End the current show or check its most recent shutdown status. Ending clears unfinished requests, stops playback and closes live connections. It requires both queue and playback control. |
 | `bumper [status]`, `bumper (on \| off \| toggle)` | Read the current bumper status, play the configured bumper track, or stop bumper music. Uses the independent bumper music volume. |
 | `quit` | Request a clean desktop shutdown. Finish active songs, rooms, or imports first. |
 | `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
@@ -76,10 +78,14 @@ karabooth-cli settings set librarySourceFilters '["local","karaokenerds"]'
 karabooth-cli providers status --json
 karabooth-cli room start my-room
 karabooth-cli room status
+karabooth-cli show end --confirm
+karabooth-cli show status
 karabooth-cli tempo status
 karabooth-cli tempo set 95 --generation GENERATION_ID
 karabooth-cli reports list --period 30 --page 0 --json
 ```
+
+**End Show** requires explicit confirmation and both local queue and playback control. The desktop commits the cleared queue and stopped playback before reporting `ending`. Check `show status` for `ended` or `incomplete` with the remaining cleanup. Library, singers, and completed history are retained. The authenticated `show.end` operation takes `confirmed: true`, `showId`, and `hostEpoch` from the current queue. `show.status` is read-only and reports the last attempt in this launch. Retry after checking the current state if a connection did not confirm shutdown.
 
 Set `photoReviewRequired` to `true` to require review (default), or `false` to allow compatible guests to choose live photo display. The setting persists across shows and restarts.
 

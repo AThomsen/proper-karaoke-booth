@@ -3,7 +3,7 @@ import type { MenuItemConstructorOptions } from 'electron';
 import type { AppAction } from '../domain/app-action';
 import { APPEARANCE_FONTS } from '../domain/appearance-font';
 import { ACCENT_COLORS, type Settings } from '../domain/settings';
-import { KARAOKE_PAIR_IMPORT_LABEL } from '../domain/shortcuts';
+import { DEFAULT_SHORTCUTS, formatShortcut, KARAOKE_PAIR_IMPORT_LABEL, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
 import { HOST_PANELS, type HostPanelId } from '../domain/host-layout';
 
 export type LiveQueueAction = 'toggle' | 'copyLink' | 'toggleQr' | 'openLink' | 'copyQr';
@@ -24,8 +24,31 @@ const INITIAL_QUEUE_DISPLAY_MENU_CONTEXT: QueueDisplayMenuContext = { visible: f
 
 export const BOOTH_PRODUCT_NAME = 'KaraBooth';
 export const BOOTH_PUBLISHER_NAME = 'The Proper Volume';
+const liveQueueSettings = [
+  { key: 'allowEveryoneQueueManagement', label: 'Allow Everyone to Manage the Queue' },
+  { key: 'autoEnableLiveQueue', label: 'Auto-Enable Live Queue' },
+  { key: 'smartLiveQueueRecovery', label: 'Smart Live Queue Recovery' },
+] as const;
+const betweenSongsSettings = [
+  { key: 'showQueueCountdown', label: 'Count Down to the Next Singer' },
+  { key: 'bumperResumeEnabled', label: 'Resume Bumper from Last Played Position' },
+] as const;
+export const SHOW_MENU_SETTING_KEYS = [...liveQueueSettings, ...betweenSongsSettings].map(({ key }) => key);
+export type ShowMenuSettingKey = typeof SHOW_MENU_SETTING_KEYS[number];
+export type ShowMenuSettings = Partial<Record<ShowMenuSettingKey, boolean>>;
+
 export type ApplicationMenuAction = AppAction | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
-  'viewEventLogs' | 'toggleEventLogs' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' | { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction };
+  'viewEventLogs' | 'toggleEventLogs' | 'endShow' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' |
+  { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction } |
+  { type: 'toggleShowSetting'; key: ShowMenuSettingKey };
+
+export type ApplicationMenuOptions = {
+  endShowBusy?: boolean;
+  shortcuts?: Shortcuts;
+  macMenuSublabels?: boolean;
+  invalidTracksAvailable?: boolean;
+  incidentLogsVisible?: boolean;
+};
 
 export type WorkspaceMenuContext = {
   busy: boolean;
@@ -46,11 +69,45 @@ export const INITIAL_WORKSPACE_MENU_CONTEXT: WorkspaceMenuContext = {
   canMoveQueueUp: false, canMoveQueueDown: false, canPromoteQueue: false, canRemoveQueue: false,
 };
 
-export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: ApplicationMenuAction) => void): MenuItemConstructorOptions[] {
+type ShortcutLabel = Pick<MenuItemConstructorOptions, 'label' | 'accelerator' | 'registerAccelerator' | 'sublabel'>;
+type LabelShortcut = (label: string, action: ShortcutAction) => ShortcutLabel;
+const electronKeys: Record<string, string> = {
+  ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+  Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Backquote: '`',
+  BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=',
+  NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult',
+  NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
+  MediaTrackNext: 'MediaNextTrack', MediaTrackPrevious: 'MediaPreviousTrack',
+  AudioVolumeMute: 'VolumeMute', AudioVolumeUp: 'VolumeUp', AudioVolumeDown: 'VolumeDown',
+};
+
+function electronAccelerator(binding: string): string | undefined {
+  const parts = binding.split('+');
+  const code = parts.pop() ?? '';
+  let key = electronKeys[code];
+  if (/^(Key[A-Z]|Digit[0-9])$/.test(code)) key = code.slice(-1);
+  if (/^Numpad[0-9]$/.test(code)) key = 'num' + code.slice(-1);
+  if (/^(?:F\d+|Space|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|MediaPlayPause|MediaStop)$/.test(code)) key = code;
+  if (!key) return undefined;
+  return [...parts.map(modifier => modifier === 'Meta' ? 'Super' : modifier), key].join('+');
+}
+
+function displayShortcut(label: string, binding: string | undefined, platform: NodeJS.Platform, macMenuSublabels: boolean): ShortcutLabel {
+  if (!binding) return { label };
+  // macOS has no display-only key equivalents. Keep focused-window dispatch in charge.
+  if (platform === 'darwin' && macMenuSublabels) return { label, sublabel: formatShortcut(binding) };
+  const accelerator = platform === 'win32' || platform === 'linux' ? electronAccelerator(binding) : undefined;
+  if (accelerator) return { label, accelerator, registerAccelerator: false };
+  return { label: label + '    ' + formatShortcut(binding) };
+}
+
+export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: ApplicationMenuAction) => void,
+  labelShortcut: LabelShortcut = label => ({ label })): MenuItemConstructorOptions[] {
   const item = (label: string, action: LiveQueueAction, enabled: boolean): MenuItemConstructorOptions =>
     ({ label, enabled, click: () => dispatch({ type: 'liveQueue', action }) });
   return [
-    { ...item('Enable Live Queue Mode', 'toggle', context.available && !context.busy), type: 'checkbox', checked: context.active },
+    { ...item('Enable Live Queue Mode', 'toggle', context.available && !context.busy),
+      ...labelShortcut('Enable Live Queue Mode', 'toggleRemoteRoom'), type: 'checkbox', checked: context.active },
     { ...item('Show QR Code', 'toggleQr', context.active && !context.busy), type: 'checkbox', checked: context.active && context.showQr },
     item('Open URL', 'openLink', context.shareable),
     { label: 'Copy to Clipboard', enabled: context.shareable, submenu: [
@@ -60,12 +117,21 @@ export function liveQueueMenu(context: LiveQueueMenuContext, dispatch: (action: 
   ];
 }
 
-export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'> & Partial<Pick<Settings, 'autoApprove'>>,
+export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentColor' | 'fontFamily' | 'layout' | 'hostVisiblePanels'> & Partial<Pick<Settings, 'autoApprove'>> & ShowMenuSettings,
   dispatch: (action: ApplicationMenuAction) => void, platform = process.platform,
   context = INITIAL_WORKSPACE_MENU_CONTEXT, singerDisplayVisible = false, liveQueue = INITIAL_LIVE_QUEUE_MENU_CONTEXT,
-  queueDisplay = INITIAL_QUEUE_DISPLAY_MENU_CONTEXT, eventLogsVisible = false): MenuItemConstructorOptions[] {
+  queueDisplay = INITIAL_QUEUE_DISPLAY_MENU_CONTEXT, eventLogsVisible = false, options: ApplicationMenuOptions = {}): MenuItemConstructorOptions[] {
   const fileEnabled = !context.busy && !context.modal;
-  const preferences: MenuItemConstructorOptions = { label: 'Preferences…', click: () => dispatch('preferences') };
+  const endShowEnabled = !context.modal && !options.endShowBusy;
+  const labelShortcut: LabelShortcut = (label, action) =>
+    displayShortcut(label, (options.shortcuts ?? DEFAULT_SHORTCUTS)[action]?.[0], platform, options.macMenuSublabels === true);
+  const shortcutItem = (label: string, action: ShortcutAction, enabled = true): MenuItemConstructorOptions =>
+    ({ ...labelShortcut(label, action), enabled, click: () => dispatch(action) });
+  const settingItem = ({ key, label }: { key: ShowMenuSettingKey; label: string }): MenuItemConstructorOptions =>
+    ({ label, type: 'checkbox', checked: settings[key] === true, enabled: fileEnabled && typeof settings[key] === 'boolean',
+      click: () => dispatch({ type: 'toggleShowSetting', key }) });
+  const advancedQueue = liveQueueSettings.map(settingItem);
+  const preferences = shortcutItem('Preferences…', 'preferences');
   const about: MenuItemConstructorOptions = { label: 'About', enabled: !context.modal, click: () => dispatch('about') };
   const result: MenuItemConstructorOptions[] = [];
   if (platform === 'darwin') result.push({ label: BOOTH_PRODUCT_NAME, submenu: [
@@ -73,12 +139,12 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
   ] });
   result.push({ label: 'File', submenu: [
-    { label: 'Import Video…', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('importVideo') },
-    { label: 'Import Folder…', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('importDirectory') },
-    { label: `${KARAOKE_PAIR_IMPORT_LABEL}…`, enabled: fileEnabled, click: () => dispatch('importCdg') },
+    shortcutItem('Import Video…', 'importVideo', fileEnabled && !context.videoImportBlocked),
+    shortcutItem('Import Folder…', 'importDirectory', fileEnabled && !context.videoImportBlocked),
+    shortcutItem(`${KARAOKE_PAIR_IMPORT_LABEL}…`, 'importCdg', fileEnabled),
     { type: 'separator' },
-    { label: 'Save Session As…', enabled: fileEnabled, click: () => dispatch('backupShow') },
-    { label: 'Load Session…', enabled: fileEnabled, click: () => dispatch('restoreShow') },
+    shortcutItem('Save Session As…', 'backupShow', fileEnabled),
+    shortcutItem('Load Session…', 'restoreShow', fileEnabled),
     { type: 'separator' },
     { label: 'Import Configuration…', enabled: fileEnabled, click: () => dispatch('importConfiguration') },
     { label: 'Export Current Configuration…', enabled: fileEnabled, click: () => dispatch('exportConfiguration') },
@@ -86,11 +152,24 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   ] });
   result.push({ label: 'Edit', submenu: [
     { role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
-    { type: 'separator' }, { label: 'Find Song', enabled: fileEnabled, click: () => dispatch('search') }, preferences,
+    { type: 'separator' }, shortcutItem('Find Song', 'search', fileEnabled), preferences,
+  ] });
+  result.push({ label: 'Show', submenu: [
+    { label: 'Live Queue', enabled: !context.modal, submenu: [
+      ...liveQueueMenu(liveQueue, dispatch, labelShortcut),
+      { type: 'separator' },
+      { label: 'Advanced', enabled: advancedQueue.some(item => item.enabled), submenu: advancedQueue },
+    ] },
+    { label: 'Manage Show', enabled: endShowEnabled, submenu: [
+      { label: 'End Show…', enabled: endShowEnabled, click: () => dispatch('endShow') },
+    ] },
+    { label: 'Between Songs', enabled: fileEnabled, submenu: betweenSongsSettings.map(settingItem) },
+    { type: 'separator' },
+    { label: 'Invalid Tracks', enabled: fileEnabled && options.invalidTracksAvailable === true, click: () => dispatch('showInvalidTracks') },
   ] });
   result.push({ label: 'View', submenu: [
     { label: 'Appearance', enabled: !context.busy, submenu: [
-      { label: 'Appearance Settings…', click: () => dispatch('appearance') },
+      shortcutItem('Appearance Settings…', 'appearance'),
       { type: 'separator' },
       ...(['system', 'night', 'day'] as const).map(value => ({ label: value === 'system' ? 'Follow System' : value === 'night' ? 'Night' : 'Day',
         type: 'radio' as const, checked: settings.appearance === value, click: () => dispatch(`appearance:${value}`) })),
@@ -103,39 +182,44 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       label, type: 'radio', checked: settings.fontFamily === id, click: () => dispatch(`font:${id}`),
     })) },
     { label: 'Layout', enabled: !context.busy, submenu: [
-      { label: 'Standard', type: 'radio', checked: settings.layout === 'standard', click: () => dispatch('layoutStandard') },
-      { label: 'Wider Singer Rotation', type: 'radio', checked: settings.layout === 'rotation', click: () => dispatch('layoutRotation') },
-      { label: 'Wide Song Library', type: 'radio', checked: settings.layout === 'library', click: () => dispatch('layoutLibrary') },
+      { ...shortcutItem('Standard', 'layoutStandard'), type: 'radio', checked: settings.layout === 'standard' },
+      { ...shortcutItem('Wider Singer Rotation', 'layoutRotation'), type: 'radio', checked: settings.layout === 'rotation' },
+      { ...shortcutItem('Wide Song Library', 'layoutLibrary'), type: 'radio', checked: settings.layout === 'library' },
     ] },
-    { type: 'separator' },
-    { label: 'Live Queue', enabled: !context.modal, submenu: liveQueueMenu(liveQueue, dispatch) },
     { type: 'separator' },
     { label: 'Zoom In', accelerator: 'CommandOrControl+=', click: () => dispatch('zoomIn') },
     { label: 'Zoom Out', accelerator: 'CommandOrControl+-', click: () => dispatch('zoomOut') },
     { label: 'Reset Zoom', accelerator: 'CommandOrControl+0', click: () => dispatch('resetZoom') },
   ] });
   result.push({ label: 'Playback', submenu: [
-    { label: 'Play / Pause', enabled: fileEnabled && context.canPlay, click: () => dispatch('playPause') },
-    { label: 'Stop', enabled: context.canStop, click: () => dispatch('stop') },
-    { label: 'Restart Current Song', enabled: fileEnabled && context.performanceActive, click: () => dispatch('previous') },
-    { label: 'Skip Song…', enabled: fileEnabled && context.performanceActive, click: () => dispatch('skip') },
+    shortcutItem('Play / Pause', 'playPause', fileEnabled && context.canPlay),
+    shortcutItem('Stop', 'stop', context.canStop),
+    shortcutItem('Restart Current Song', 'previous', fileEnabled && context.performanceActive),
+    shortcutItem('Skip Song…', 'skip', fileEnabled && context.performanceActive),
+    { label: platform === 'darwin' ? 'Key & Tempo…' : 'Key && Tempo…', enabled: fileEnabled && context.performanceActive, click: () => dispatch('showTrackAdjustments') },
+    { type: 'separator' },
+    shortcutItem('Toggle Mute', 'mute', fileEnabled),
+    shortcutItem('Volume Up', 'volumeUp', fileEnabled),
+    shortcutItem('Volume Down', 'volumeDown', fileEnabled),
     { type: 'separator' },
     { label: 'Queue Controls', enabled: fileEnabled, submenu: [
       { label: 'Auto-Approve Requests', type: 'checkbox', checked: settings.autoApprove ?? true, click: () => dispatch('toggleAutoApprove') },
       { type: 'separator' },
       { label: 'Move Up', enabled: context.canMoveQueueUp, click: () => dispatch('queueMoveUp') },
       { label: 'Move Down', enabled: context.canMoveQueueDown, click: () => dispatch('queueMoveDown') },
-      { label: 'Remove from Queue', enabled: context.canRemoveQueue, click: () => dispatch('queueRemove') },
+      { ...labelShortcut('Remove from Queue', 'removeRequest'), enabled: context.canRemoveQueue, click: () => dispatch('queueRemove') },
       { label: 'Move to Front', enabled: context.canPromoteQueue, click: () => dispatch('queuePromote') },
     ] },
     { type: 'separator' },
-    { label: 'Rewind 10 Seconds', enabled: fileEnabled && context.canSeek, click: () => dispatch('seekBackward') },
-    { label: 'Forward 10 Seconds', enabled: fileEnabled && context.canSeek, click: () => dispatch('seekForward') },
+    shortcutItem('Rewind 10 Seconds', 'seekBackward', fileEnabled && context.canSeek),
+    shortcutItem('Forward 10 Seconds', 'seekForward', fileEnabled && context.canSeek),
+    shortcutItem('Rewind 60 Seconds', 'seekBackwardMinute', fileEnabled && context.canSeek),
+    shortcutItem('Forward 60 Seconds', 'seekForwardMinute', fileEnabled && context.canSeek),
   ] });
   result.push({ label: 'Window', submenu: [
     { role: 'minimize' }, { role: 'close' }, { type: 'separator' },
     { label: 'Show Host Window', click: () => dispatch('showHostWindow') },
-    { label: 'Toggle Host Full Screen', click: () => dispatch('toggleHostFullscreen') },
+    shortcutItem('Toggle Host Full Screen', 'toggleHostFullscreen'),
     { label: 'Panels', enabled: fileEnabled, submenu: [
       { label: 'Choose Visible Panels…', click: () => dispatch('chooseVisiblePanels') },
       { type: 'separator' },
@@ -147,9 +231,11 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
       { label: 'Save Current View…', click: () => dispatch('saveWorkspaceView') },
     ] },
     { type: 'separator' },
-    { label: 'Open Singer Display', type: 'checkbox', checked: singerDisplayVisible, enabled: fileEnabled, click: () => dispatch('singerDisplay') },
-    { label: 'Toggle Singer Display Full Screen', enabled: fileEnabled && singerDisplayVisible, click: () => dispatch('toggleFullscreen') },
+    { ...shortcutItem('Open Singer Display', 'singerDisplay', fileEnabled), type: 'checkbox', checked: singerDisplayVisible },
+    shortcutItem('Toggle Singer Display Full Screen', 'toggleFullscreen', fileEnabled && singerDisplayVisible),
     { label: 'Show Event Logs', type: 'checkbox', checked: eventLogsVisible, click: () => dispatch('toggleEventLogs') },
+    { label: 'Show Incident Logs', type: 'checkbox', checked: options.incidentLogsVisible === true,
+      enabled: fileEnabled && options.incidentLogsVisible !== undefined, click: () => dispatch('toggleIncidentLogs') },
     { label: 'Queue Display', enabled: fileEnabled, submenu: [
       { label: 'Open Queue Display', enabled: fileEnabled, click: () => dispatch({ type: 'queueDisplay', action: 'open' }) },
       { label: 'Move to Display…', enabled: fileEnabled && queueDisplay.visible && queueDisplay.canMove, click: () => dispatch({ type: 'queueDisplay', action: 'move' }) },
@@ -162,7 +248,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   result.push({ label: 'Help', submenu: [
     { label: 'Documentation', click: () => dispatch('documentation') },
     { label: 'View Logs', click: () => dispatch('viewEventLogs') },
-    { label: 'Keyboard Shortcuts', click: () => dispatch('keybindings') },
+    shortcutItem('Keyboard Shortcuts', 'keybindings'),
     { type: 'separator' },
     { label: "What's New", click: () => dispatch('whatsNew') },
     { label: 'Check for Updates', enabled: !context.modal, click: () => dispatch('checkDesktopUpdate') },

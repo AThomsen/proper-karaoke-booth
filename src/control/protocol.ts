@@ -5,7 +5,7 @@ import type { ControlQueueEnvelope, ControlQueueView } from './queue';
 import type { ControlLibraryPage, ControlLibraryQuery } from './library';
 import type { ControlRoomAction, ControlRoomStatus } from './room';
 import type { ControlHomeAssistantStatus } from './home-assistant';
-import type { ImmediateControlOperation } from './operations';
+import type { ControlEndShowRequest, ImmediateControlOperation, ShowEndStatus } from './operations';
 import type { ControlSettingsAction, ControlSettingsResult } from './settings';
 
 export const CONTROL_API_VERSION = 1;
@@ -21,6 +21,8 @@ export type ControlAdapter = {
   applyOperation?(operation: ImmediateControlOperation, signal: AbortSignal): unknown | Promise<unknown>;
   prepareDesktopUpgrade?(version: string, signal: AbortSignal): () => void;
   prepareQuit?(signal: AbortSignal): () => void;
+  getEndShowStatus?(signal: AbortSignal): ShowEndStatus;
+  beginEndShow?(request: ControlEndShowRequest, signal: AbortSignal): ShowEndStatus;
   getSettings(signal:AbortSignal):unknown | Promise<unknown>;
   applySettingsChange?(action: ControlSettingsAction, signal: AbortSignal): ControlSettingsResult | Promise<ControlSettingsResult>;
   getShortcuts(signal:AbortSignal):unknown | Promise<unknown>;

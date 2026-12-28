@@ -8,6 +8,8 @@ Open **Preferences → Keyboard Shortcuts** to review or edit keyboard commands.
 | --- | --- | --- |
 | Search Song Library | Ctrl+F; Cmd+F | Host or player window |
 | Play/Pause | Spacebar | Host or player window, outside text entry |
+| Rewind / Forward 10 Seconds | Left / Right | Host or singer player during a seekable song, outside other keyboard controls |
+| Rewind / Forward 60 Seconds | Ctrl+Left / Ctrl+Right | Host or singer player during a seekable song, outside other keyboard controls |
 | Open Preferences | Ctrl+,; Cmd+,; Alt+, | Host or player window |
 | Open Keyboard Shortcuts | Ctrl+/; Cmd+/; F1 | Host or player window |
 | Toggle Fullscreen | F; Shift+F | Active player window only |
@@ -18,7 +20,13 @@ When a host queue row has focus, use **Up** and **Down** to select the previous 
 
 The **Window** menu has separate fullscreen controls for the host and singer display. An existing custom F11 assignment takes precedence over the new host fullscreen default.
 
-Other listed actions start unassigned. They include restart current song, stop, skip, seek backward/forward, open the singer display, all three import actions, backup, appearance/accent preferences and cycling, and the three workspace layouts. Assign keys to any of these in the editor. An action can have up to 16 alternate shortcuts. Each shortcut is one physical key plus optional Ctrl, Alt, Shift and Cmd/Meta modifiers; multi-step sequences are not supported.
+Other listed actions start unassigned. They include restart current song, stop, skip, mute and volume, open the singer display, all three import actions, backup, appearance/accent preferences and cycling, and the three workspace layouts. Assign keys to any of these in the editor. An action can have up to 16 alternate shortcuts. Each shortcut is one physical key plus optional Ctrl, Alt, Shift and Cmd/Meta modifiers; multi-step sequences are not supported.
+
+## Media keys
+
+KaraBooth responds to Play/Pause, Previous, Next, Stop, Mute, Volume Up and Volume Down when your desktop delivers those media commands. Previous restarts the current song. Next immediately skips the active turn and uses the same turn handling as the confirmed Skip button. Menu and ordinary configured Skip shortcuts still ask for confirmation. The volume keys adjust the master karaoke level in 5-point steps. That level also scales applause. Mute restores the previous level during the same launch.
+
+Use the media-symbol keys or the keyboard's Fn combination if your device requires it. The standard function keys retain their own bindings. Operating systems can reserve media buttons for system volume or another media session. See [Playback controls](playback-controls.md) for menu and CLI alternatives.
 
 ## Change and save bindings
 
@@ -44,7 +52,7 @@ Bindings use DOM physical-key codes, not display labels. For example:
 }
 ```
 
-This is a partial example: omitted actions receive their defaults. Modifier order is normalized, and duplicate keys are rejected. Existing two-action files from older versions are supported. If an old explicit Search or Play/Pause binding uses a newly introduced default such as F or F1, the old binding wins and that conflicting new default is omitted; the editor shows the resulting configuration. Existing conflicts between explicit actions remain errors.
+This is a partial example: omitted actions receive their defaults. Modifier order is normalized, and duplicate keys are rejected. Existing two-action files from older versions are supported. If an old explicit Search or Play/Pause binding uses a newly introduced default such as F or F1, the old binding wins and that conflicting new default is omitted; the editor shows the resulting configuration. Existing conflicts between explicit actions remain errors. When an older file has both original empty ten-second seek defaults and neither minute action, KaraBooth adds available arrow keys. Existing custom arrow assignments take precedence. Once the minute actions have been saved, an explicit empty list remains disabled. The local CLI supports the same IDs through commands such as `shortcuts explain seekForwardMinute` and `shortcuts set seekBackwardMinute none`.
 
 ## Developer contract
 

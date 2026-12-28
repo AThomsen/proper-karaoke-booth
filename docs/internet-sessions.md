@@ -6,13 +6,15 @@ KaraBooth uses an outbound HTTPS connection to [the queue service](https://queue
 
 1. Select the satellite-dish icon in the toolbar. KaraBooth uses the last room code that opened successfully, or your host handle on first use. To change the code, open **Live Queue**, edit **Session address** and select **Start Session**. Codes use 3–48 lowercase letters, numbers and interior hyphens. The relay checks availability when you open the room.
 2. Wait for the toolbar icon to glow green. Continue your show on this computer.
-3. Singers can scan the QR in the lower-left corner of the singer display. Click the sidebar QR to open its destination in your browser. Right-click it to copy the URL or QR image, hide it, or stop Live Queue. To restore a hidden QR, choose **View → Live Queue → Show QR Code Only**. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
+3. Singers can scan the QR in the lower-left corner of the singer display. Click the sidebar QR to open its destination in your browser. Right-click it to copy the URL or QR image, hide it, or stop Live Queue. To restore a hidden QR, choose **Show → Live Queue → Show QR Code**. A singer can also open the queue website and enter the room code. Anyone with the code can join while the room is online.
 4. Review joined singers in the workspace. **Remove Access** revokes a current singer session. End the session if its public link has spread beyond the intended group.
 5. Choose **End Session** when finished. This closes internet guest access and keeps your library and show history.
 
 KaraBooth remembers the room code on this computer. After relaunching, turn on Live Queue when you are ready to admit singers. KaraBooth obtains private, temporary relay access automatically. It keeps the generated device key in its app profile and uses that key to reopen an existing code on the same device. Older relays can open rooms with temporary access that lasts for the current app process. Installations with an existing administrator-provisioned profile continue to use it.
 
 **Ctrl+Alt+R** on Windows or Linux and **Cmd+Option+R** on macOS toggle the same room as the toolbar. Enable the local API to use `karabooth-cli room status`, `room start [CODE]`, `room stop`, or `room toggle`. Read status to confirm a requested transition. When the relay cannot confirm a room opened, choose **End Session** to resolve the previous attempt before retrying.
+
+Use **Show → Manage Show → End Show…** at the end of the event. Confirming it clears unfinished requests, stops playback and closes both guest rooms and network singer screens. Use **End Session** in Live Queue when you only want to close the internet room.
 
 ## Singer flow
 

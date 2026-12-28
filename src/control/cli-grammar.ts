@@ -81,6 +81,11 @@ export const grammar: Command = {
       reset: leaf('Reset one shortcut to its default.', 'ACTION', [1, 1], undefined, 'shortcuts reset playPause'),
       explain: leaf('List default accelerators or explain one shortcut.', '[ACTION]', [0, 1]),
     } },
+    show: { summary: 'End a show and check its shutdown progress.', defaultAction: 'status', commands: {
+      status: leaf('Read the last End Show status, including any remaining cleanup.'),
+      end: leaf('Stop playback and bumper music, clear unfinished requests, and close Live Queue and network screens.',
+        '--confirm', [0, 0], [flag(['--confirm'])], 'show end --confirm'),
+    } },
     playback: { summary: 'Control host playback.', defaultAction: 'status', commands: {
       status: leaf('Read the current player state.'),
       play: leaf('Start the next staged song, resume the active song, or play a saved version.', '[VERSION_ID]', [0, 1]),
@@ -89,6 +94,11 @@ export const grammar: Command = {
       skip: leaf('Skip the active song using the host queue rules.'),
       restart: leaf('Restart the active song.'),
       seek: leaf('Seek to a time in seconds in the active song.', 'SECONDS', [1, 1], undefined, 'playback seek 30'),
+      rewind: leaf('Seek backward by 10 seconds, or choose 60.', '[10|60]', [0, 1], undefined, 'playback rewind 60'),
+      forward: leaf('Seek forward by 10 seconds, or choose 60.', '[10|60]', [0, 1]),
+      mute: leaf('Toggle the KaraBooth playback mute.'),
+      'volume-up': leaf('Raise KaraBooth playback volume by five percentage points.'),
+      'volume-down': leaf('Lower KaraBooth playback volume by five percentage points.'),
     } },
     bumper: { summary: 'Control bumper music between songs.', defaultAction: 'status', commands: {
       status: leaf('Show whether bumper music is playing and which track is selected.'),
@@ -235,5 +245,7 @@ export function parseCli(args: string[]) {
     throw invalid(`Check the arguments with karabooth-cli ${path.join(' ')} --help.`);
   for (const key of Object.keys(values)) if (!global.some(option => option.names.includes(key)) && !node.options?.some(option => option.names.includes(key)))
     throw invalid(`${key} is unavailable for this command. See karabooth-cli ${path.join(' ')} --help.`);
+  if (path[0] === 'show' && path[1] === 'end' && !values['--confirm'])
+    throw invalid('End Show clears unfinished requests and closes live connections. Run karabooth-cli show end --confirm to proceed.');
   return { path, node, values, operands };
 }

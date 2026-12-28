@@ -11,7 +11,7 @@ import { formatControlCompletions, renderControlCompletion } from './cli-complet
 import { controlCompletionUpdateHint, installControlCompletion, resolveCompletionShell } from './cli-completion-install';
 import { formatCliOutput } from './cli-output';
 import type { DiscoveryAccess } from './discovery';
-import { CONTROL_QUIT_OPERATION } from './operations';
+import { CONTROL_QUIT_OPERATION, CONTROL_SHOW_END_OPERATION, CONTROL_SHOW_STATUS_OPERATION } from './operations';
 import { CONTROL_LIMITS, ControlError } from './protocol';
 import { parseControlQueueEnvelope } from './queue';
 import { parseControlRoomAction } from './room';
@@ -168,10 +168,17 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       const value = await client.get('shortcuts');
       return action === 'list' ? value : { ...value, result: { action: arg, bindings: valueAt(value.result, arg) } };
     }
+    case 'show': {
+      if (action === 'status') return client.operation({ operation: CONTROL_SHOW_STATUS_OPERATION });
+      const baseline = (await client.get('queue')).result;
+      if (!record(baseline) || typeof baseline.showId !== 'string' || typeof baseline.hostEpoch !== 'string') throw invalidResponse();
+      return client.operation({ operation: CONTROL_SHOW_END_OPERATION, confirmed: true, showId: baseline.showId, hostEpoch: baseline.hostEpoch });
+    }
     case 'playback':
       return client.operation({ operation: 'playback.' + action,
         ...(action === 'play' && arg ? { versionId: arg } : {}),
-        ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}) });
+        ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}),
+        ...(action === 'rewind' || action === 'forward' ? { seconds: arg ? Number(arg) : 10 } : {}) });
     case 'bumper': return client.operation({ operation: 'bumper.' + action });
     case 'quit': return client.operation({ operation: CONTROL_QUIT_OPERATION });
     case 'key':

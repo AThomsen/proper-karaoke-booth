@@ -6,9 +6,15 @@ The Signature Band startup splash uses your saved Day or Night appearance, or fo
 
 On a new profile or the first upgrade without a handle, enter your DJ or brand name and a host handle. KaraBooth uses the handle to suggest a room code. Change the handle in **Preferences → Queue & Rooms → Live Queue**.
 
-Select the satellite-dish icon in the toolbar to open your remote room with its saved code. The icon glows green while Live Queue is active. Select it again to close the room. To choose a different code, use **Live Queue → Start Session**. KaraBooth remembers the last code that opened successfully across launches. Share the public join link using **Copy Link** or **View → Live Queue → Copy URL To Clipboard**. Singers can still queue from their phones over mobile data when they have the link.
+Select the satellite-dish icon in the toolbar to open your remote room with its saved code. The icon glows green while Live Queue is active. Select it again to close the room. To choose a different code, use **Live Queue → Start Session**. KaraBooth remembers the last code that opened successfully across launches. Share the public join link using **Copy Link** or **Show → Live Queue → Copy to Clipboard → Live Queue URL**. Singers can still queue from their phones over mobile data when they have the link.
 
-While the room is online, a QR code is centered between the sidebar’s menu groups and shown at the bottom left of the singer display. Day uses TPV dark purple and Night uses the host window color, both on cream. Click the sidebar code to open its destination in your browser. Right-click it for sharing and visibility controls. Press **Escape** while the fullscreen singer window has focus to return it to windowed mode. Use **View → Live Queue** to show or hide the QR without stopping the queue. Set a custom destination in Preferences. Leave it blank to use the active room’s join link.
+While the room is online, a QR code is centered between the sidebar’s menu groups and shown at the bottom left of the singer display. Day uses TPV dark purple and Night uses the host window color, both on cream. Click the sidebar code to open its destination in your browser. Right-click it for sharing and visibility controls. Press **Escape** while the fullscreen singer window has focus to return it to windowed mode. Use **Show → Live Queue → Show QR Code** to change visibility while the queue stays open. Set a custom destination in Preferences. Leave it blank to use the active room’s join link.
+
+When the event is over, choose **Show → Manage Show → End Show** and read the confirmation. Ending the show stops playback, clears the active queue, closes Live Queue and shuts down network singer-screen sharing. Your song library and completed performance history remain available.
+
+**Show → Between Songs** lets you toggle the next-singer countdown and whether interrupted bumper tracks resume. These settings are saved alongside Preferences.
+
+Menu commands show the first assigned shortcut when available. Windows and Linux use the native shortcut column for supported accelerators. macOS shows a secondary label on 14.4 or later and an inline shortcut hint on earlier versions.
 
 **View → Zoom In**, **Zoom Out** and **Reset Zoom** adjust the host interface and save its zoom. The workspace reflows at larger zoom levels, keeping visible playback controls at the bottom while the workspace scrolls. The singer screen retains its own layout.
 
