@@ -46,7 +46,7 @@ export const grammar: Command = {
     } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
       list: leaf('List pending and upcoming requests with IDs.'),
-      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID]', [1, 1], singerFlags, 'queue add version-123'),
+      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID] [--key SEMITONES] [--tempo PERCENT]', [1, 1], [...singerFlags, flag(['--key'], []), flag(['--tempo'], [])], 'queue add version-123'),
       edit: leaf('Replace a request’s recording and performers. Omit singer flags to clear the assignment.',
         'REQUEST_ID VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID]', [2, 2], singerFlags, 'queue edit request-123 version-123'),
       'reset-order': leaf('Return the waiting queue to automatic ordering.'),
@@ -97,6 +97,13 @@ export const grammar: Command = {
       toggle: leaf('Start or stop bumper music.'),
     } },
     quit: leaf('Close the running desktop cleanly after active playback, rooms and imports end.'),
+    key: { summary: 'Transpose the current performance.', defaultAction: 'status', commands: {
+      status: leaf('Read key, tempo and the active generation.'),
+      set: leaf('Choose a whole number from -6 to +6 semitones.', 'SEMITONES [--generation ID]', [1, 1], [generation], 'key set -2'),
+      reset: leaf('Return to the original key.', '[--generation ID]', [0, 0], [generation]),
+      save: leaf('Save confirmed key for this recording or singer.', '[--scope track|singer] [--generation ID]', [0, 0], [scope, generation]),
+      check: leaf('Recheck unconfirmed key.', '[--generation ID]', [0, 0], [generation]),
+    } },
     tempo: { summary: 'Read and change tempo for the current performance.', defaultAction: 'status', commands: {
       status: leaf('Read tempo and key capability, confirmed values, and the generation ID.'),
       set: leaf('Apply a supported tempo. The original is 100 percent.', 'PERCENT [--generation ID]', [1, 1], [generation], 'tempo set 95'),
@@ -182,7 +189,7 @@ export function parseCli(args: string[]) {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (!endOfOptions && arg === '--') { endOfOptions = true; continue; }
-    if (!endOfOptions && arg.startsWith('-') && arg !== '-') {
+    if (!endOfOptions && arg.startsWith('-') && arg !== '-' && !(path[0] === 'key' && path[1] === 'set' && /^-\d+$/.test(arg))) {
       const at = arg.indexOf('=');
       const name = at < 0 ? arg : arg.slice(0, at);
       const defaultOptions = node.defaultAction ? node.commands?.[node.defaultAction]?.options ?? [] : [];

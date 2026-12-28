@@ -1,3 +1,4 @@
+import type { SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { LibraryResultMetadata } from './library-result-fields';
 import type { KaraFunSource } from './streaming-source';
 
@@ -37,7 +38,7 @@ export type KaraFunBridge = {
   retrySavedSignIn(): Promise<KaraFunAccountStatus>;
   signOut(): Promise<KaraFunAccountStatus>;
   search(query: string): Promise<KaraFunSearchReply>;
-  request(input: { searchId: string; songId: string; catalog: 'catalog' | 'community'; singerId: string | null; coSingerId?: string; additionalSingerIds?: readonly string[]; requestId: string }): Promise<{ ok: boolean; versionId?: string; error?: string; notice?: string }>;
+  request(input: { searchId: string; songId: string; catalog: 'catalog' | 'community'; singerId: string | null; coSingerId?: string; adjustments?: SingerRequestAdjustments; additionalSingerIds?: readonly string[]; requestId: string }): Promise<{ ok: boolean; versionId?: string; error?: string; notice?: string }>;
   preparations(): Promise<KaraFunPreparation[]>;
   retry(versionId: string): Promise<void>;
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void;

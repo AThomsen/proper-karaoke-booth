@@ -3,16 +3,16 @@ import { TRACK_ADJUSTMENT_LIMITS, type TrackAdjustmentScope } from '../shared/tr
 import { ControlError } from './protocol';
 
 export const CONTROL_READ_OPERATIONS = [
-  'playback.status', 'bumper.status', 'tempo.status', 'singers.list', 'cache.status', 'providers.status', 'reports.list', 'reports.tracks', 'update.status',
+  'playback.status', 'bumper.status', 'tempo.status', 'key.status', 'singers.list', 'cache.status', 'providers.status', 'reports.list', 'reports.tracks', 'update.status',
 ] as const;
 export const CONTROL_DESKTOP_OPERATIONS = ['shortcuts.set', 'shortcuts.reset', 'update.check', 'update.download'] as const;
 export const CONTROL_PLAYBACK_OPERATIONS = ['playback.play', 'playback.pause', 'playback.stop', 'playback.skip', 'playback.restart', 'playback.seek',
-  'bumper.on', 'bumper.off', 'bumper.toggle', 'tempo.set', 'tempo.reset', 'tempo.save', 'tempo.check'] as const;
+  'bumper.on', 'bumper.off', 'bumper.toggle', 'key.set', 'key.reset', 'key.save', 'key.check', 'tempo.set', 'tempo.reset', 'tempo.save', 'tempo.check'] as const;
 export const CONTROL_OPERATIONS = [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS, ...CONTROL_PLAYBACK_OPERATIONS];
 
 export const CONTROL_INSTALL_OPERATION = 'update.install';
 export const CONTROL_QUIT_OPERATION = 'app.quit';
-type EmptyOperation = Exclude<typeof CONTROL_OPERATIONS[number], 'playback.play' | 'playback.seek' | 'shortcuts.set' | 'shortcuts.reset' | 'reports.list' | 'reports.tracks' | 'singers.list' | 'tempo.set' | 'tempo.reset' | 'tempo.save' | 'tempo.check'>;
+type EmptyOperation = Exclude<typeof CONTROL_OPERATIONS[number], 'playback.play' | 'playback.seek' | 'shortcuts.set' | 'shortcuts.reset' | 'reports.list' | 'reports.tracks' | 'singers.list' | 'tempo.set' | 'key.set' | 'tempo.reset' | 'key.reset' | 'tempo.save' | 'key.save' | 'tempo.check' | 'key.check'>;
 export type ControlOperation =
   | { operation: EmptyOperation }
   | { operation: typeof CONTROL_INSTALL_OPERATION; version: string }
@@ -24,9 +24,9 @@ export type ControlOperation =
   | { operation: 'reports.list'; period: 'all' | '30' | '90'; page: number }
   | { operation: 'reports.tracks'; reportId: string; page: number }
   | { operation: 'singers.list'; page: number }
-  | { operation: 'tempo.set'; value: number; generation?: string }
-  | { operation: 'tempo.save'; scope: TrackAdjustmentScope; generation?: string }
-  | { operation: 'tempo.reset' | 'tempo.check'; generation?: string };
+  | { operation: 'tempo.set' | 'key.set'; value: number; generation?: string }
+  | { operation: 'tempo.save' | 'key.save'; scope: TrackAdjustmentScope; generation?: string }
+  | { operation: 'tempo.reset' | 'key.reset' | 'tempo.check' | 'key.check'; generation?: string };
 
 export type ImmediateControlOperation = Exclude<ControlOperation, { operation: typeof CONTROL_INSTALL_OPERATION | typeof CONTROL_QUIT_OPERATION }>;
 
@@ -57,14 +57,14 @@ export function parseControlOperation(value: unknown): ControlOperation {
   if (operation === 'reports.tracks' && only('reportId', 'page') && typeof value.reportId === 'string' && /^[a-f0-9-]{36}$/.test(value.reportId) && page(value.page))
     return { operation, reportId: value.reportId, page: value.page };
   if (operation === 'singers.list' && only('page') && page(value.page)) return { operation, page: value.page };
-  if (operation === 'tempo.set' || operation === 'tempo.reset' || operation === 'tempo.save' || operation === 'tempo.check') {
+  if ((operation === 'tempo.set' || operation === 'key.set') || (operation === 'tempo.reset' || operation === 'key.reset') || (operation === 'tempo.save' || operation === 'key.save') || (operation === 'tempo.check' || operation === 'key.check')) {
     if (value.generation !== undefined && !id(value.generation)) throw reject();
     const selection = value.generation ? { generation: value.generation as string } : {};
-    if ((operation === 'tempo.reset' || operation === 'tempo.check') && only('generation')) return { operation, ...selection };
-    if (operation === 'tempo.save' && only('generation', 'scope') && (value.scope === 'track' || value.scope === 'singer'))
+    if (((operation === 'tempo.reset' || operation === 'key.reset') || (operation === 'tempo.check' || operation === 'key.check')) && only('generation')) return { operation, ...selection };
+    if ((operation === 'tempo.save' || operation === 'key.save') && only('generation', 'scope') && (value.scope === 'track' || value.scope === 'singer'))
       return { operation, scope: value.scope, ...selection };
-    if (operation === 'tempo.set' && only('generation', 'value')) {
-      const { min, max, step } = TRACK_ADJUSTMENT_LIMITS.tempo;
+    if ((operation === 'tempo.set' || operation === 'key.set') && only('generation', 'value')) {
+      const { min, max, step } = TRACK_ADJUSTMENT_LIMITS[operation === 'key.set' ? 'key' : 'tempo'];
       if (typeof value.value === 'number' && Number.isInteger(value.value) && value.value >= min && value.value <= max && (value.value - min) % step === 0)
         return { operation, value: value.value, ...selection };
       throw new ControlError('invalid-request', 'Choose a whole percentage from 75 to 125.');

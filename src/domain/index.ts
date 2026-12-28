@@ -14,7 +14,7 @@ import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFE
 import { validTrackDate } from './latest-tracks';
 import { sourceForVersion } from './source-visibility';
 import { availableSingerName } from './singer-names';
-import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
+import { isSingerRequestAdjustments, supportsPlaybackAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
  * including receipt-only updates, before acknowledging a command. */
@@ -416,7 +416,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           reject('INVALID', 'Choose whole-number key and tempo values within the supported ranges.'); break;
         }
         const version = state.versions.find(v => v.id === versionId)!;
-        if (cmd.adjustments && !supportsSingerRequestAdjustments(sourceForVersion(version), version.localFormat === 'tpvkit')) {
+        if (cmd.adjustments && !supportsPlaybackAdjustments(sourceForVersion(version))) {
           reject('NOT_AVAILABLE', 'Key and tempo changes are unavailable for this recording.'); break;
         }
         const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId,

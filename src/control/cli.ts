@@ -108,7 +108,11 @@ async function queueRequest(client: LocalControlClient, action: string, [id, ver
   if (!record(baseline)) throw invalidResponse();
   const { revision, showId, hostEpoch } = baseline;
   const singers = { singerId: flags['--singer'] ?? null, ...(additionalSingerIds ? { additionalSingerIds } : flags['--co-singer'] || action === 'edit' ? { coSingerId: flags['--co-singer'] ?? null } : {}) };
-  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers }
+  const adjustments = {
+    ...(flags['--key'] !== undefined ? { key: /^[+-]?\d+$/.test(flags['--key']) ? Number(flags['--key']) : NaN } : {}),
+    ...(flags['--tempo'] !== undefined ? { tempo: /^\d+$/.test(flags['--tempo']) ? Number(flags['--tempo']) : NaN } : {}),
+  };
+  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers, ...(Object.keys(adjustments).length ? { adjustments } : {}) }
     : action === 'edit' ? { type: 'editRequest', requestId: id, versionId, ...singers }
     : action === 'reset-order' ? { type: 'resetQueueOrder' }
     : { type: queueTypes[action as keyof typeof queueTypes], requestId: id,
@@ -170,9 +174,10 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
         ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}) });
     case 'bumper': return client.operation({ operation: 'bumper.' + action });
     case 'quit': return client.operation({ operation: CONTROL_QUIT_OPERATION });
+    case 'key':
     case 'tempo':
-      return client.operation({ operation: 'tempo.' + action,
-        ...(action === 'set' ? { value: /^[0-9]+$/.test(arg) ? Number(arg) : NaN } : {}),
+      return client.operation({ operation: group + '.' + action,
+        ...(action === 'set' ? { value: (group === 'key' ? /^[+-]?[0-9]+$/ : /^[0-9]+$/).test(arg) ? Number(arg) : NaN } : {}),
         ...(action === 'save' ? { scope: flags['--scope'] ?? 'track' } : {}),
         ...(flags['--generation'] ? { generation: flags['--generation'] } : {}) });
     case 'singers':

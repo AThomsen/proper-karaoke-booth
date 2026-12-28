@@ -256,10 +256,14 @@ function TrackAdjustmentRow({ id, kind, status, generation, singer, canSaveForSi
             aria-describedby={[id + '-units', relative && id + '-relative', id + '-hint', id + '-feedback'].filter(Boolean).join(' ')}
             aria-valuetext={supported ? displayValue(kind, status.target ?? status.value) : undefined}
             onChange={event => { setDraft(event.currentTarget.value); setInvalid(false); setResult(null); }}
-            onBlur={() => {
-              // Keep the guidance in place when the field restores its confirmed value and focus moves to a button.
-              if (invalid) setResult({ message: validationMessage, error: true });
-              discardDraft();
+            onBlur={event => {
+              if (draft === null) return;
+              const typed = event.currentTarget.valueAsNumber;
+              if (canEdit && valid(typed)) apply(typed);
+              else {
+                if (invalid || draft) setResult({ message: validationMessage, error: true });
+                discardDraft();
+              }
             }}
             onKeyDown={event => {
               if (event.key === 'Escape' && draft !== null) {
@@ -319,7 +323,7 @@ function TrackAdjustmentRow({ id, kind, status, generation, singer, canSaveForSi
         </div>
       </div>
     </div>
-    <p id={id + '-hint'} className="track-adjust-input-hint" hidden={!supported}>Type a value, then Enter to apply.</p>
+    <p id={id + '-hint'} className="track-adjust-input-hint" hidden={!supported}>Press Enter or leave the field to apply.</p>
     <div id={id + '-feedback'} className="track-adjust-feedback">
       {error ? <span role="alert">{error}</span> : <span role="status">{statusMessage || result?.message}</span>}
       {status.state === 'unconfirmed' && <button type="button" disabled={!!pending} aria-label={'Check current ' + kind + ' status'}

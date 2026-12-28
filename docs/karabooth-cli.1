@@ -122,6 +122,13 @@ Skip the active song, start it again, or seek to a nonnegative number of SECONDS
 .BR "bumper status" ", " "bumper on" ", " "bumper off" ", " "bumper toggle"
 Show or control the selected bumper track. Bumper playback uses its own volume preference.
 .TP
+.BR "key status" ", " "key set" ", " "key reset" ", " "key check" ", " "key save"
+Read or change the key by up to six semitones in either direction. Both key and tempo support
+.B \-\-generation
+and save supports
+.B \-\-scope track|singer.
+Use queue add with \-\-key \-2 \-\-tempo 110 to override just one request.
+.TP
 .BR "tempo status" ", " "tempo set" ", " "tempo reset" ", " "tempo check" ", " "tempo save"
 Read, change, reset, confirm, or save supported tempo adjustments.
 Set accepts 75 to 125 percent. Use

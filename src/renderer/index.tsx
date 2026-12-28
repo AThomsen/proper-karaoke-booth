@@ -1236,6 +1236,11 @@ function App() {
     }
   };
   actionHandler.current = action => {
+    if (String(action) === 'showTrackAdjustments') {
+      const control = document.querySelector<HTMLButtonElement>('.track-adjust-trigger');
+      if (control?.getAttribute('aria-expanded') !== 'true') control?.click();
+      return;
+    }
     if (action === 'toggleHostFullscreen') { void window.tpv.toggleHostFullscreen().catch(() => {}); return; }
     if (mediaReviewOpen && action !== 'stop' || mediaManagerOpen && action !== 'stop' && action !== 'search') return;
     if (action === 'search') { focusSearch(); return; }
@@ -1709,7 +1714,7 @@ function App() {
       <button role="menuitem" disabled={!contextMenu.version.persisted || !!contextMenu.version.source && !cachedVideoIds.includes(contextMenu.version.id)} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(() => window.tpv.revealMedia(id)); }}>Show in Files…</button>
     </div>}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
-      singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds) => {
+      singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds, adjustments) => {
       if (supersededVersions.has(queueVersion.id)) throw new Error(SUPERSEDED_RECORDING);
       if (missingLocalMedia.has(queueVersion.id)) throw new Error('The source file is unavailable. Relink it in Song Library before queueing.');
       let queueNotice = '';
@@ -1719,12 +1724,12 @@ function App() {
         singerCreated,
         addRequest: async singerId => {
           const result = queueVersion.partyTymeReceipt
-            ? await window.tpv.partyTyme.request({...queueVersion.partyTymeReceipt,singerId,additionalSingerIds,requestId:crypto.randomUUID()})
+            ? await window.tpv.partyTyme.request({...queueVersion.partyTymeReceipt,singerId,additionalSingerIds,adjustments,requestId:crypto.randomUUID()})
             : queueVersion.karaFunReceipt
-            ? await window.tpv.karaFun.request({ ...queueVersion.karaFunReceipt, singerId, additionalSingerIds, requestId: crypto.randomUUID() })
+            ? await window.tpv.karaFun.request({ ...queueVersion.karaFunReceipt, singerId, additionalSingerIds, adjustments, requestId: crypto.randomUUID() })
             : queueVersion.youtubeSearchReceipt
-            ? await window.tpv.youtubeSearch.request({ ...queueVersion.youtubeSearchReceipt, singerId, additionalSingerIds, requestId: crypto.randomUUID() })
-            : await requestLibrarySong(queueVersion, singerId, crypto.randomUUID(), window.tpv, additionalSingerIds);
+            ? await window.tpv.youtubeSearch.request({ ...queueVersion.youtubeSearchReceipt, singerId, additionalSingerIds, adjustments, requestId: crypto.randomUUID() })
+            : await requestLibrarySong(queueVersion, singerId, crypto.randomUUID(), window.tpv, additionalSingerIds, adjustments);
           if (result.ok && result.versionId) setSelectedVersionId(result.versionId);
           queueNotice = result.notice || ''; return result;
         },

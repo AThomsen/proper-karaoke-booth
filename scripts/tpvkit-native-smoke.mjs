@@ -107,10 +107,18 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   await importedRow.click();
   await host.mouse.move(10, 10);
   await host.screenshot({ path: join(output, 'tpvkit-library.png') });
-  const queued = await host.evaluate(async id => {
-    const singerId = 'synthetic-singer'; const added = await window.tpv.command({ type: 'addSinger', singer: { id: singerId, name: 'QA Singer' } });
-    return added.ok && (await window.tpv.command({ type: 'request', requestId: 'synthetic-request', singerId, versionId: id })).ok;
-  }, kit.id); assert.ok(queued);
+  await host.evaluate(() => window.tpv.command({ type: 'addSinger', singer: { id: 'synthetic-singer', name: 'QA Singer' } }));
+  await importedRow.click({ button: 'right' });
+  await host.getByRole('menuitem', { name: 'Add to Queue' }).click();
+  const dialog = host.getByRole('dialog', { name: 'Add to Queue' });
+  await dialog.getByLabel('Singer (optional)').selectOption('synthetic-singer');
+  await dialog.getByLabel('Key (semitones)').fill('-2');
+  await dialog.getByLabel('Tempo (%)').fill('110');
+  await host.screenshot({ path: join(output, 'add-to-queue-key-tempo.png') });
+  await dialog.getByRole('button', { name: 'Add to Queue' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const queued = (await host.evaluate(() => window.tpv.getState())).requests.at(-1);
+  assert.deepEqual(queued.adjustments, { key: -2, tempo: 110 });
   await host.evaluate(() => window.tpv.openDisplay());
   await waitForHostCondition(host, async () => (await window.tpv.getState()).requests.some(request => request.status === 'staged'));
   // A large archive may still be preparing when the turn is staged.
@@ -126,6 +134,29 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
     const context = canvas.getContext('2d');
     return context.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) => index % 4 === 3 && value > 0);
   });
+  await waitForHostCondition(host, async () => {
+    const status = await window.tpv.trackAdjustments.get();
+    return status.tempo.state === 'ready' && status.tempo.value === 110 && status.key.state === 'ready' && status.key.value === -2;
+  });
+  await host.locator('.track-adjust-trigger').click();
+  await host.mouse.move(10, 10);
+  await host.screenshot({ path: join(output, 'live-key-tempo.png') });
+  const values = host.locator('.track-adjust-number input');
+  await values.first().fill('3');
+  await values.first().press('Tab');
+  await waitForHostCondition(host, async () => (await window.tpv.trackAdjustments.get()).key.value === 3);
+  await values.last().fill('125');
+  await values.last().press('Enter');
+  await waitForHostCondition(host, async () => (await window.tpv.trackAdjustments.get()).tempo.value === 125);
+  const rate = await host.evaluate(async () => {
+    const sample = async () => ({ t: performance.now(), pos: (await window.tpv.getTimeline()).position });
+    const start = await sample();
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    const end = await sample();
+    return 1000 * (end.pos - start.pos) / (end.t - start.t);
+  });
+  assert.ok(Math.abs(rate - 1.25) < .17, 'Native transport speed was ' + rate);
+  await host.keyboard.press('Escape');
   const initial = await host.evaluate(() => window.tpv.karaFunMix.status());
   assert.deepEqual(initial.stems.map(stem => stem.volume), expectedGains);
   await host.getByRole('button', { name: 'Vocal Mix', exact: true }).click();
@@ -155,7 +186,7 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
     return false;
   });
   await singer.screenshot({ path: join(output, 'tpvkit-singer-duet.png') });
-  const playing = await host.evaluate(() => window.tpv.getState()); assert.equal(playing.playback?.requestId, 'synthetic-request');
+  const playing = await host.evaluate(() => window.tpv.getState()); assert.equal(playing.playback?.requestId, queued.id);
   assert.equal((await host.evaluate(() => window.tpv.command({ type: 'pause' }))).ok, true);
 
   // Verify the real native compact viewport with five stems and long labels.

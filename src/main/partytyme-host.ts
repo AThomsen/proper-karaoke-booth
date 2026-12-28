@@ -1,3 +1,4 @@
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
 import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '../domain';
@@ -138,7 +139,8 @@ export class PartyTymeHost {
         if (!value || typeof value !== 'object' || Array.isArray(value))
             return { ok: false, error: 'Choose a current Party Tyme result.' };
         const input = value as Record<string, unknown>;
-        if (Object.keys(input).some(k => !['searchId', 'videoId', 'singerId', 'requestId', 'additionalSingerIds'].includes(k)) ||
+        if ((input.adjustments !== undefined && !isSingerRequestAdjustments(input.adjustments)) ||
+        Object.keys(input).some(k => !['adjustments', 'searchId', 'videoId', 'singerId', 'requestId', 'additionalSingerIds'].includes(k)) ||
             input.singerId !== null && typeof input.singerId !== 'string' || typeof input.requestId !== 'string' || (input.additionalSingerIds !== undefined &&
               !validAdditionalSingers(input.additionalSingerIds, (id): id is string => typeof id === 'string')))
             return { ok: false, error: 'Connect Party Tyme Premium and search again before queueing this recording.' };
@@ -146,7 +148,7 @@ export class PartyTymeHost {
         if (!song)
             return { ok: false, error: 'Connect Party Tyme Premium and search again before queueing this recording.' };
         const planned = partyTymeRequest(this.ports.state(), song, input.singerId as string | null, input.requestId, this.ports.settings(), { versionId: randomUUID(), commandId: randomUUID() }, Date.now(),
-          this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.additionalSingerIds);
+          this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.additionalSingerIds, input.adjustments);
         if (!planned.result.ok)
             return planned.result;
         this.ports.commit(planned.state);

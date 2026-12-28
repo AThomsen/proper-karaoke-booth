@@ -191,7 +191,7 @@ test('host imports project catalog codes and supported detail fields without exp
   assert.ok(!JSON.stringify(song).includes('/private/'));
 });
 
-test('TPV Kit stays a requestable Filesystem song and advertises its native adjustment limit', () => {
+test('native kits retain duration and accept key and tempo requests', async () => {
   const f = fixture();
   try {
     const state = f.store.load()!;
@@ -204,9 +204,8 @@ test('TPV Kit stays a requestable Filesystem song and advertises its native adju
     const kit = projected.items.find(song => song.id === 'local-kit');
     assert.equal(kit?.source, 'local');
     assert.equal(kit?.metadata?.durationSeconds, 32);
-    assert.equal(kit?.metadata?.requestAdjustmentsUnavailable, true);
-    assert.equal(f.queue.submit(singer.session, { ...f.request(singer.session, 'local-kit'), adjustments: { key: 2 } }).ok, false);
-    assert.equal(f.queue.submit(singer.session, f.request(singer.session, 'local-kit')).ok, true);
+    assert.equal(kit?.metadata?.requestAdjustmentsUnavailable, undefined);
+    assert.equal(f.queue.submit(singer.session, { ...f.request(singer.session, 'local-kit'), adjustments: { key: 2, tempo: 110 } }).ok, true);
   } finally { f.store.close(); }
 });
 

@@ -1,3 +1,4 @@
+import type { SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { KaraFunAccountStatus, KaraFunPreparation } from './karafun';
 /** Host-facing values deliberately omit account details, tokens and media URLs. */
 export type PartyTymeStatus = KaraFunAccountStatus & {
@@ -26,7 +27,7 @@ export type PartyTymeBridge = {
         searchId: string;
         videoId: string;
         singerId: string | null;
-        additionalSingerIds?: readonly string[];
+        adjustments?: SingerRequestAdjustments; additionalSingerIds?: readonly string[];
         requestId: string;
     }): Promise<{
         ok: boolean;

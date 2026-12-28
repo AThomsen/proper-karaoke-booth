@@ -98,7 +98,6 @@ export function guestCatalogSong(version: Version, local?: LibraryResultMetadata
     channelName: capture('channel name'), language: capture('language'), genre: capture('genre'),
     releaseYear: Number(capture('release year')), isDuet: version.isDuet,
     explicit: rating === 'explicit' ? true : rating === 'clean' ? false : undefined,
-    requestAdjustmentsUnavailable: version.localFormat === 'tpvkit' ? true : undefined,
   });
   return { ...guestCatalogIdentity(version), ...(source?.provider !== 'singa' ? { source: guestSourceForVersion(version) } : {}), ...(recordingId ? { recordingId } : {}), ...(metadata ? { metadata } : {}) };
 }

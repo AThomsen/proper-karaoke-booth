@@ -1,3 +1,4 @@
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
 import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '../domain';
@@ -113,7 +114,8 @@ export class KaraFunHost {
     if (status.reauthenticationRequired) return { ok: false, error: status.message ?? 'Re-authenticate KaraFun in Sources before requesting another recording.' };
     if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, error: 'Choose a current KaraFun search result.' };
     const input = value as Record<string, unknown>;
-    if (Object.keys(input).some(key => !['searchId', 'songId', 'catalog', 'singerId', 'coSingerId', 'additionalSingerIds', 'requestId'].includes(key)) ||
+    if ((input.adjustments !== undefined && !isSingerRequestAdjustments(input.adjustments)) ||
+        Object.keys(input).some(key => !['adjustments', 'searchId', 'songId', 'catalog', 'singerId', 'coSingerId', 'additionalSingerIds', 'requestId'].includes(key)) ||
         (input.singerId !== null && typeof input.singerId !== 'string') ||
         (input.coSingerId !== undefined && typeof input.coSingerId !== 'string') ||
         (input.additionalSingerIds !== undefined && (input.coSingerId !== undefined ||
@@ -122,7 +124,7 @@ export class KaraFunHost {
     if (!song) return { ok: false, error: 'Search KaraFun again before requesting this recording.' };
     const planned = karaFunRequest(this.ports.state(), { songId: song.songId, catalog: song.catalog, title: song.title, artist: song.artist, explicit: song.explicit, isDuet: song.isDuet, dateAdded: song.dateAdded },
       input.singerId, input.requestId, this.ports.settings(), { versionId: randomUUID(), commandId: randomUUID() }, Date.now(),
-      this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.coSingerId, input.additionalSingerIds);
+      this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.coSingerId, input.additionalSingerIds, input.adjustments);
     if (!planned.result.ok) return planned.result;
     this.ports.commit(planned.state); this.sync();
     return { ...planned.result, notice: 'Added to the TPV queue. KaraFun preparation runs in the background; press Play when ready.' };

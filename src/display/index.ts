@@ -371,6 +371,28 @@ function applyVideoTempo(player: HTMLVideoElement, tempo: number): boolean {
   try { player.preservesPitch = preservesPitch; } catch {}
   return false;
 }
+let nativeCommand: { generation: string; tempo: number; key: number; task: Promise<void> } | undefined;
+function updateNativeAdjustments(state: NativePlayback, adjustment?: DisplayTrackAdjustment) {
+  const { generation } = state;
+  if (!adjustment?.key || adjustment.generation !== generation) return;
+  const { revision, tempo, key } = adjustment;
+  if (nativeCommand?.generation === generation && nativeCommand.tempo === revision && nativeCommand.key === key.revision)
+    return nativeCommand.task;
+  const loading = nativeLoading;
+  const active = () => nativeLoading === loading && current?.generation === generation && nativeCommand?.task === task;
+  const task: Promise<void> = Promise.resolve(loading?.promise).then(async () => {
+    if (!active()) return;
+    const ok = await nativePlayer.adjust(generation, tempo, key.value).catch(() => false);
+    if (!active()) return;
+    if (ok && backdrop && state.kind === 'tpvkit') backdrop.playbackRate = tempo / 100;
+    window.tpvDisplay.event(ok ? { type: 'tempoApplied', generation, revision, tempo } : { type: 'tempoUnavailable', generation, revision });
+    window.tpvDisplay.event(ok ? { type: 'keyApplied', generation, revision: key.revision, key: key.value }
+      : { type: 'keyUnavailable', generation, revision: key.revision });
+  }, () => { /* The decoder reports the failure. */ });
+  nativeCommand = { generation, tempo: revision, key: key.revision, task };
+  return task;
+}
+
 function updateVideoTempo(player: HTMLVideoElement, generation: string, adjustment?: DisplayTrackAdjustment): void {
   const { min, max, step } = TRACK_ADJUSTMENT_LIMITS.tempo;
   if (!adjustment || generation !== adjustment.generation || !Number.isSafeInteger(adjustment.revision) || adjustment.revision < 0 ||
@@ -507,6 +529,7 @@ window.tpvDisplay.subscribe(async (view) => {
       lastVideoTempo = null;
       pitch?.dispose(); pitch = null; lastVideoKey = null;
       output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
+      nativeCommand = undefined;
       nativeLoading = { generation: state.generation, promise: nativePlayer.load({ generation: state.generation, kind: state.kind,
         stems: state.karaFun.stems, durationSeconds: state.karaFun.durationSeconds, position: state.position,
         volume: state.volume, outputId: state.outputId, stemVolumes: state.karaFun.stemVolumes }) };
@@ -517,11 +540,12 @@ window.tpvDisplay.subscribe(async (view) => {
         nativePlayer.invalidateOutput('The audio output was changed in Preferences.', true);
     }
     nativeVisuals(state);
+    updateNativeAdjustments(state, view.adjustment);
     // Decode and routing can finish after Pause, Stop or another song. Only the
     // newest transport publication may start its prepared generation.
     if (!transportChanged && !rerouteRequested) return;
     const sequence = ++updateSequence;
-    try { await nativeLoading?.promise; }
+    try { await nativeLoading?.promise; await nativeCommand?.task; }
     catch { return; /* The player already emitted a generation-bound error. */ }
     if (nativeRecovery?.generation === state.generation) await nativeRecovery.promise;
     if (sequence !== updateSequence || !isNative(current) || current.generation !== state.generation) return;

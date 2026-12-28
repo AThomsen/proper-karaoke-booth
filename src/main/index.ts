@@ -1,3 +1,4 @@
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { partnerIds, performerIds, validAdditionalSingers } from '../domain/performers';
 import { libraryDate, libraryDuration } from '../domain/library-result-fields';
 import { MobileRoomBeacon } from './mobile-room-beacon';
@@ -1511,16 +1512,17 @@ function publishDisplay(): void {
     ids.map(id => state.singers.find(s => s.id === id)?.name).filter((name): name is string => !!name).join(' & ');
   const media = version && playbackMedia(version.id);
   const singer = request && singerNames(performerIds(request));
-  const adjustableVideo = !!media && version?.localFormat !== 'tpvkit' && (!version?.source || version.source.provider === 'youtube' || version.source.provider === 'dropbox' || isManagedLibrarySource(version.source));
+  const adjustable = !!media && !isSingaSource(version?.source);
   trackAdjustments.sync(playback && request && version ? {
     generation: playback.generationId,
-    trackId: version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint || version.id),
+    trackId: version.source?.provider === 'karafun' || version.source?.provider === 'partytyme'
+      ? version.source.provider + ':' + version.id : version.source?.provider === 'youtube' ? 'youtube:' + version.source.videoId : 'file:' + (media?.fingerprint || version.id),
     singerId: partnerIds(request).length ? null : request.singerId,
     trackTitle: version.title,
     artist: version.artist,
     singer: singer || '',
-    tempoSupported: adjustableVideo,
-    keySupported: adjustableVideo,
+    tempoSupported: adjustable,
+    keySupported: adjustable,
     requested: request.adjustments,
   } : null);
   if (!display || display.isDestroyed() || !displayReady) {
@@ -2350,29 +2352,35 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
     case 'bumper.on': return applyLiveBumper('on', signal);
     case 'bumper.off': return applyLiveBumper('off', signal);
     case 'bumper.toggle': return applyLiveBumper('toggle', signal);
+    case 'key.status':
     case 'tempo.status':
       return trackAdjustments.snapshot();
+    case 'key.set':
+    case 'key.reset':
+    case 'key.save':
+    case 'key.check':
     case 'tempo.set':
     case 'tempo.reset':
     case 'tempo.save':
     case 'tempo.check': {
       const current = trackAdjustments.snapshot();
+      const kind = command.operation.startsWith('key.') ? 'key' : 'tempo';
       if (!displayReady || !current.generation) throw new ControlError('unsupported', 'Load a song in the singer player first.');
       if (command.generation && command.generation !== current.generation)
         throw new ControlError('busy', 'The active song changed. Run tempo status before retrying.');
-      if (current.tempo.state === 'unavailable')
-        throw new ControlError('unsupported', current.tempo.reason);
-      const selection = { generation: current.generation, kind: 'tempo' };
+      if (current[kind].state === 'unavailable')
+        throw new ControlError('unsupported', current[kind].reason);
+      const selection = { generation: current.generation, kind };
       try {
-        if (command.operation === 'tempo.save') {
+        if (command.operation === 'tempo.save' || command.operation === 'key.save') {
           trackAdjustments.save({ ...selection, scope: command.scope });
         } else {
-          if (command.operation === 'tempo.check') trackAdjustments.check(selection);
-          else trackAdjustments.apply({ ...selection, value: command.operation === 'tempo.set' ? command.value : 100 });
+          if (command.operation === 'tempo.check' || command.operation === 'key.check') trackAdjustments.check(selection);
+          else trackAdjustments.apply({ ...selection, value: command.operation === 'tempo.set' || command.operation === 'key.set' ? command.value : kind === 'key' ? 0 : 100 });
           publishDisplay();
         }
       } catch (error) {
-        throw new ControlError('invalid-request', error instanceof Error ? error.message : 'The tempo operation failed.');
+        throw new ControlError('invalid-request', error instanceof Error ? error.message : 'The adjustment failed.');
       }
       return trackAdjustments.snapshot();
     }
@@ -2943,10 +2951,11 @@ function validateCommand(value: unknown): Command | null {
     case 'request':
     case 'editRequest': {
       const { requestId, singerId, versionId, coSingerId, additionalSingerIds } = value;
+      if (value.adjustments !== undefined && (value.type !== 'request' || !isSingerRequestAdjustments(value.adjustments))) return null;
       if (!shortString(requestId) || !(singerId === null || shortString(singerId)) || !shortString(versionId) ||
           !(coSingerId === undefined || coSingerId === null || shortString(coSingerId)) ||
           !(additionalSingerIds === undefined || coSingerId === undefined && validAdditionalSingers(additionalSingerIds, shortString))) return null;
-      return { type: value.type, requestId, singerId, versionId, ...(coSingerId === undefined ? {} : { coSingerId }),
+      return { type: value.type, requestId, singerId, versionId, ...(value.adjustments ? { adjustments: value.adjustments } : {}), ...(coSingerId === undefined ? {} : { coSingerId }),
         ...(additionalSingerIds === undefined ? {} : { additionalSingerIds }) };
     }
     case 'accept': return shortString(value.requestId) ? { type: 'accept', requestId: value.requestId } : null;
@@ -4248,7 +4257,7 @@ else {
     if (!settings.sourceVisibility.youtube) return { ok: false, error: 'YouTube search is disabled in Sources.' };
     const song = youtubeSearch.lookup(input.searchId, input.videoId);
     if (!song) return { ok: false, error: 'The YouTube result or channel rules changed. Search again before queueing.' };
-    return commitCatalogRequest({ singerId: input.singerId, additionalSingerIds: input.additionalSingerIds, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
+    return commitCatalogRequest({ singerId: input.singerId, adjustments: input.adjustments, additionalSingerIds: input.additionalSingerIds, requestId: input.requestId, track: { youtubeId: song.videoId, title: song.title, artist: song.artist || '' } }, 'youtube');
   });
   ipcMain.handle('host:get-state', event => { guardHost(event.sender.id); refreshAvailabilityDeadline(); return state; });
   ipcMain.handle('host:connected-singers', event => {

@@ -22,7 +22,15 @@ export function isSingerRequestAdjustments(value: unknown): value is SingerReque
     isTrackAdjustmentValue(key, (value as Record<string, unknown>)[key]));
 }
 
-/** These sources all play through the desktop's audio-adjustable video player. */
+export function sameAdjustments(a?: SingerRequestAdjustments, b?: SingerRequestAdjustments) {
+  return a?.key === b?.key && a?.tempo === b?.tempo;
+}
+
+export function supportsPlaybackAdjustments(source: string) {
+  return ['local', 'google-drive', 'ftp', 'dropbox', 'youtube', 'karaokenerds', 'karafun', 'partytyme'].includes(source);
+}
+
+/** Legacy guests only know about the original video paths. */
 export function supportsSingerRequestAdjustments(source?: string, unavailable?: boolean): boolean {
   return !unavailable && (source === undefined || source === 'local' || source === 'dropbox' || source === 'youtube' || source === 'karaokenerds');
 }
