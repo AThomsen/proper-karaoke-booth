@@ -20,7 +20,7 @@ const canonicalProfile = await realpath(profile), fixture = join(temp, 'Syntheti
 const customBumper = join(temp, 'Synthetic Bumper.wav');
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 4, sharedCatalogEnabled: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, localControlEnabled: false, singerScreenEnabled: false,
-  hostPreviewPosition: 'above', autoAdvance: true, autoStartQueued: false, autoBumper: true, bumperOnLaunch: true, bumperFadeMs: 1000,
+  hostPreviewPosition: 'above', autoAdvance: true, autoStartQueued: false, autoBumper: true, bumperOnLaunch: true, bumperResumeEnabled: true, bumperFadeMs: 1000,
   autoBumperTrackId: 'builtin-zen', pauseIntervalSeconds: 2, masterVolume: 0, lyricBackdrop: 'none' }));
 const bootstrap = join(temp, 'bootstrap.cjs');
 await writeFile(bootstrap, `const {app,dialog}=require('electron'); const fs=require('node:fs'); app.setPath('userData',process.env.TPV_QA_PROFILE); app.setAppPath(process.env.TPV_QA_REPO); if(fs.realpathSync(app.getPath('userData'))!==fs.realpathSync(process.env.TPV_QA_PROFILE))throw Error('Unsafe profile'); globalThis.fetch=async()=>{throw Error('External requests disabled in automation rehearsal');}; dialog.showMessageBox=async()=>({response:0,checkboxChecked:false}); require(process.env.TPV_QA_ENTRY);`);
@@ -86,7 +86,10 @@ try {
   await display.locator('#video').evaluate(v => { v.currentTime = v.duration - 0.15; });
   await poll(() => host.evaluate(() => window.tpv.getState()), s => s.requests.some(r => r.id === 'auto-one' && r.status === 'completed'), 'natural completion');
   const firstBumper = await poll(() => host.evaluate(() => window.tpv.getBumpers()), info => info.status.status === 'playing', 'automatic bumper after completion');
-  assert.equal(firstBumper.status.trackId, 'builtin-de-sofa', 'The saved Zen selection starts Bumper De Sofá after upgrading.');
+  // The rehearsal profile opts into resume: karaoke interrupted Bumper De Luna
+  // mid-track, so the interlude resumes it from its saved point instead of
+  // restarting the saved De Sofá selection.
+  assert.equal(firstBumper.status.trackId, 'builtin-de-luna', 'The interrupted track resumes from its saved position.');
   assert.equal(await display.locator('#video').evaluate(v => v.paused && v.muted), true, 'Bumper must start only after karaoke is silent.');
   const firstGap = (await host.evaluate(() => window.tpv.getState())).nextStartAtMs;
   assert.ok(firstGap > Date.now(), 'The gap must remain active while the bumper plays.');

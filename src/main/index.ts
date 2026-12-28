@@ -1096,7 +1096,10 @@ function automaticBumperEligible(): boolean {
 const automaticBumper = new AutomaticBumper(automaticBumperEligible, stillEligible => youtubeAudioGate.startBumper(async()=>{
   if(!stillEligible() || !bumper)return false;
   bumperError='';
-  const started=await bumper.start(settings.autoBumperTrackId);
+  // Continue an interrupted bumper from its saved point while that track is still playable.
+  const resume = bumper.getResumePoint();
+  const trackId = resume && playableBumpers().some(track => track.id === resume.trackId) ? resume.trackId : settings.autoBumperTrackId;
+  const started=await bumper.start(trackId);
   if(started&&!stillEligible())await bumper.stop();
   return started&&stillEligible();
 }),message=>{bumperError=message;publishBumper();});
@@ -1966,6 +1969,8 @@ async function applyDesktopPreferences(proposed: Settings, signal?: AbortSignal)
   const disablingAutomaticBumper = settings.autoBumper && !proposed.autoBumper;
   const excludingBuiltIns = settings.includeBuiltInBumpers && !proposed.includeBuiltInBumpers;
   if (changingOutput || excludingBuiltIns || proposed.autoBumper !== settings.autoBumper || proposed.autoBumperTrackId !== settings.autoBumperTrackId) automaticBumper.cancel();
+  // An explicit track choice outranks a stale interrupted position.
+  if (proposed.autoBumperTrackId !== settings.autoBumperTrackId) bumper?.clearResumePoint();
   if (changingOutput || !proposed.autoAdvance && showAdvance.isArmed('advance') ||
       !proposed.autoStartQueued && showAdvance.isArmed('queued')) showAdvance.cancel();
   if (changingOutput && playbackTransition) throw new Error('Wait for the current playback transition.');
@@ -3919,7 +3924,7 @@ else {
       if (!display || display.isDestroyed() || !displayReady) throw new Error('Open the singer display first.');
       display.webContents.send('display:bumper-command', request);
     }, () => effectiveBumperVolume(settings), () => settings.audioOutputId, 5000, () => settings.bumperFadeMs);
-    bumper = new BumperController(bumperOutput, playableBumpers, publishBumper);
+    bumper = new BumperController(bumperOutput, playableBumpers, publishBumper, () => settings.bumperResumeEnabled);
   } catch (error) { bumper = null; bumperOutput = null; bumperError = error instanceof Error ? error.message : String(error); }
   const profile = app.getPath('userData');
   const keyFile = join(profile, 'dropbox-app-key.txt');
@@ -5023,6 +5028,7 @@ else {
   ipcMain.on('display:bumper-event', (event, value: unknown) => {
     if (!senderIsDisplay(event.sender.id) || !bumper || !isRecord(value) || typeof value.generation !== 'string') return;
     if (value.type === 'ended') void bumper.ended(value.generation).catch(error => { bumperError = String(error); publishBumper(); });
+    else if (value.type === 'position' && typeof value.position === 'number') bumper.rememberPosition(value.generation, value.position);
     else if (value.type === 'error' && bumper.getState().generation === value.generation) {
       showAdvance.cancel(); automaticBumper.cancel();
       bumperError = 'Bumper audio could not play. Check the output and try again.';

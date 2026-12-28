@@ -1,14 +1,14 @@
 import { AudioOutputRouter, type AudioRoute } from './audio-output';
 
 type AudioWithSink = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
-type Start = { id: string; action: 'start'; generation: string; src: string; volume: number; deviceId: string; fadeMs?: number };
+type Start = { id: string; action: 'start'; generation: string; src: string; volume: number; deviceId: string; fadeMs?: number; position?: number };
 export type BumperRequest = Start | { id: string; action: 'stop' };
 export type BumperFadeClock = { now(): number; every(callback: () => void): () => void };
 const fadeClock: BumperFadeClock = { now: () => performance.now(), every(callback) { const timer = setInterval(callback, 16); return () => clearInterval(timer); } };
 
 /** One active audio element; host must serialize karaoke start behind the stop acknowledgement. */
 export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error?: string }) => void,
-  event: (value: { type: 'ended' | 'error'; generation: string }) => void, clock: BumperFadeClock = fadeClock,
+  event: (value: { type: 'ended' | 'error' | 'position'; generation: string; position?: number }) => void, clock: BumperFadeClock = fadeClock,
   reportFallback?: () => void) {
   const output = new AudioOutputRouter(async () => navigator.mediaDevices.enumerateDevices());
   let active: { audio: AudioWithSink; generation: string | null; targetVolume: number; fraction: number; deviceId: string } | null = null;
@@ -31,7 +31,13 @@ export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error
     if (request.action === 'stop') {
       cancellation++;
       cancelFade?.(); cancelFade = null;
-      if (active) { active.audio.muted = true; active.generation = null; }
+      if (active) {
+        // Remember where an interrupted track stopped before the element is torn down.
+        // A naturally finished track has nothing to resume, so it is not reported.
+        if (active.generation && !active.audio.ended && Number.isFinite(active.audio.currentTime))
+          event({ type: 'position', generation: active.generation, position: active.audio.currentTime });
+        active.audio.muted = true; active.generation = null;
+      }
     }
     const startToken = cancellation;
     const next = tail.then(async () => {
@@ -55,6 +61,9 @@ export function createBumperPlayer(ack: (value: { id: string; ok: boolean; error
           player.fraction = fadeMs ? 0 : 1;
           audio.volume = player.targetVolume * player.fraction;
           audio.src = request.src;
+          // Before metadata loads Chromium stores this as the default playback
+          // start position, so a resumed interlude continues mid-track.
+          if (typeof request.position === 'number' && request.position > 0) audio.currentTime = request.position;
           audio.muted = false;
           await audio.play();
           if (startToken !== cancellation) throw new Error('Bumper playback was cancelled.');

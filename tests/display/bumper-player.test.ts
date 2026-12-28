@@ -17,7 +17,7 @@ test('retired bumper events cannot affect a newer playing generation', async () 
   }
   Object.defineProperty(globalThis, 'Audio', { value: FakeAudio, configurable: true });
   try {
-    const events: { type: 'ended' | 'error'; generation: string }[] = [];
+    const events: { type: 'ended' | 'error' | 'position'; generation: string; position?: number }[] = [];
     const outcomes = new Map<string, (value: { id: string; ok: boolean; error?: string }) => void>();
     const player = createBumperPlayer(value => outcomes.get(value.id)?.(value), value => events.push(value));
     const command = (request: BumperRequest) => new Promise<{ id: string; ok: boolean; error?: string }>(resolve => {
@@ -117,6 +117,94 @@ test('platforms without sink selection can fall back to the system output', asyn
     assert.equal((await run('')).ok, true); assert.equal(plays, 1);
     assert.equal((await run('missing-device')).ok, true);
     assert.equal(plays, 2); assert.equal(fallbacks, 1);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'Audio', original); else Reflect.deleteProperty(globalThis, 'Audio');
+  }
+});
+
+test('stopping mid-track reports the playback position before the acknowledgement', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
+  let audio!: FakeAudio;
+  class FakeAudio extends EventTarget {
+    src = ''; volume = 1; muted = false; paused = true; currentTime = 0; ended = false;
+    constructor() { super(); audio = this; }
+    async setSinkId(_id: string) {}
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+    removeAttribute(name: string) { if (name === 'src') this.src = ''; }
+    load() {}
+  }
+  Object.defineProperty(globalThis, 'Audio', { value: FakeAudio, configurable: true });
+  try {
+    const events: { type: string; generation: string; position?: number }[] = [];
+    const acks: string[] = [];
+    const player = createBumperPlayer(value => acks.push(`${value.id}:${value.ok}`), value => events.push(value));
+    player.handle({ id: 'start', action: 'start', generation: 'g', src: 'theme', volume: .5, deviceId: '' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    audio.currentTime = 71.5;
+    player.handle({ id: 'stop', action: 'stop' });
+    // The position is reported synchronously, ahead of the queued stop acknowledgement.
+    assert.deepEqual(events, [{ type: 'position', generation: 'g', position: 71.5 }]);
+    assert.deepEqual(acks, ['start:true']);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(acks, ['start:true', 'stop:true']);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'Audio', original); else Reflect.deleteProperty(globalThis, 'Audio');
+  }
+});
+
+test('a naturally finished track reports no position when stopped', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
+  let audio!: FakeAudio;
+  class FakeAudio extends EventTarget {
+    src = ''; volume = 1; muted = false; paused = true; currentTime = 0; ended = false;
+    constructor() { super(); audio = this; }
+    async setSinkId(_id: string) {}
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+    removeAttribute(name: string) { if (name === 'src') this.src = ''; }
+    load() {}
+  }
+  Object.defineProperty(globalThis, 'Audio', { value: FakeAudio, configurable: true });
+  try {
+    const events: { type: string; generation: string; position?: number }[] = [];
+    const player = createBumperPlayer(() => {}, value => events.push(value));
+    player.handle({ id: 'start', action: 'start', generation: 'g', src: 'theme', volume: .5, deviceId: '' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    audio.ended = true; audio.currentTime = 209;
+    player.handle({ id: 'stop', action: 'stop' });
+    // Nothing is left to resume, so no position is reported.
+    assert.deepEqual(events, []);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(events, []);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'Audio', original); else Reflect.deleteProperty(globalThis, 'Audio');
+  }
+});
+
+test('a start request resumes at the requested position and zero plays from the beginning', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
+  const elements: FakeAudio[] = [];
+  class FakeAudio extends EventTarget {
+    src = ''; volume = 1; muted = false; paused = true; currentTime = 0; ended = false;
+    constructor() { super(); elements.push(this); }
+    async setSinkId(_id: string) {}
+    async play() { this.paused = false; }
+    pause() { this.paused = true; }
+    removeAttribute(name: string) { if (name === 'src') this.src = ''; }
+    load() {}
+  }
+  Object.defineProperty(globalThis, 'Audio', { value: FakeAudio, configurable: true });
+  try {
+    const player = createBumperPlayer(() => {}, () => {});
+    player.handle({ id: 'resume', action: 'start', generation: 'g1', src: 'theme', volume: .5, deviceId: '', position: 42 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(elements[0].src, 'theme');
+    assert.equal(elements[0].currentTime, 42);
+    player.handle({ id: 'fresh', action: 'start', generation: 'g2', src: 'theme', volume: .5, deviceId: '', position: 0 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(elements[1].src, 'theme');
+    assert.equal(elements[1].currentTime, 0);
   } finally {
     if (original) Object.defineProperty(globalThis, 'Audio', original); else Reflect.deleteProperty(globalThis, 'Audio');
   }

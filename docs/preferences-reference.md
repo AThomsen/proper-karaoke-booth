@@ -29,7 +29,7 @@ Set the host handle, Live Queue QR display, optional custom QR link and nearby r
 
 Use **System Default** to follow the operating system's selected output, or select a particular device. KaraBooth can temporarily use System Default when the saved output disappears. **Playback Volume** controls the show, and **Applause Volume** sets the applause level within that output.
 
-Set the gap before the next automatic start. **Bumper Music** has its own level, track selection, fade, mute and automatic options for startup and gaps. The bumper button in the host toolbar can also control its level. See [Playback Controls](playback-controls.md).
+Set the gap before the next automatic start. **Bumper Music** has its own level, track selection, fade, mute, resume for interrupted tracks and automatic options for startup and gaps. The bumper button in the host toolbar can also control its level. See [Playback Controls](playback-controls.md).
 
 ## Displays
 
