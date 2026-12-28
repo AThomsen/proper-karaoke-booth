@@ -19,6 +19,14 @@ function nameClass(name: string): string {
   return name.length > 48 ? 'sq-name sq-very-long-name' : name.length > 26 ? 'sq-name sq-long-name' : 'sq-name';
 }
 
+/** Whole-second M:SS (or bare seconds) for the next-turn countdown. */
+function formatCountdown(remainingMs: number): string {
+  const total = Math.max(0, Math.ceil(remainingMs / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes ? `${minutes}:${String(seconds).padStart(2, '0')}` : `${seconds}s`;
+}
+
 function personCard(person: SingerQueuePerson, view: SingerQueueDisplayState, compact: boolean): HTMLElement {
   const card = element('div', 'sq-person');
   card.append(element('p', nameClass(person.name), person.name));
@@ -101,6 +109,8 @@ export class SingerQueueBoard {
   private readonly motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private readonly resize: ResizeObserver;
   private cycle: number | undefined;
+  private countdown: { label: HTMLElement; fill?: HTMLElement; at: number; gap: number } | undefined;
+  private countdownTimer: number | undefined;
 
   constructor(private readonly root: HTMLElement, private readonly intermission = false) {
     root.classList.add('singer-queue');
@@ -129,6 +139,8 @@ export class SingerQueueBoard {
     this.view = view;
     this.root.hidden = !view;
     if (!view) {
+      this.countdown = undefined;
+      this.syncCountdown();
       this.syncCycle();
       return;
     }
@@ -164,6 +176,8 @@ export class SingerQueueBoard {
 
   dispose(): void {
     this.stopCycle();
+    this.countdown = undefined;
+    this.syncCountdown();
     this.resize.disconnect();
     this.motion.removeEventListener('change', this.syncCycle);
     this.branding.dispose();
@@ -217,6 +231,12 @@ export class SingerQueueBoard {
   };
 
   private renderPage(): void {
+    this.countdown = undefined;
+    this.renderQueuePage();
+    this.syncCountdown();
+  }
+
+  private renderQueuePage(): void {
     const view = this.view;
     if (!view) return;
     const limit = pageCapacity(view);
@@ -298,8 +318,69 @@ export class SingerQueueBoard {
     card.classList.toggle('sq-duet', turn.singers.length > 1);
     card.append(element('h2', 'sq-card-title', ready ? 'Next up' : 'Preparing next turn'));
     appendTurn(card, turn, view);
+    const countdown = this.countdownElement(view);
+    if (countdown) card.append(countdown);
     return card;
   }
+
+  /** Between-song deadline for the next turn; absent while a song plays or no gap is scheduled. */
+  private countdownElement(view: SingerQueueDisplayState): HTMLElement | undefined {
+    const at = view.nextStartsAtMs;
+    if (view.now || !Number.isFinite(at) || (at ?? 0) <= Date.now()) return undefined;
+    const wrap = element('div', 'sq-countdown');
+    const label = element('p', 'sq-countdown-label');
+    wrap.append(label);
+    const gap = Number.isFinite(view.nextGapMs) ? view.nextGapMs ?? 0 : 0;
+    let fill: HTMLElement | undefined;
+    if (gap > 0) {
+      const track = element('div', 'sq-countdown-track');
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-label', 'Time until the next singer starts');
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      fill = element('div', 'sq-countdown-fill');
+      track.append(fill);
+      wrap.append(track);
+    }
+    this.countdown = { label, fill, at: at!, gap };
+    this.paintCountdown();
+    return wrap;
+  }
+
+  private paintCountdown(): void {
+    const parts = this.countdown;
+    if (!parts) return;
+    const remaining = parts.at - Date.now();
+    parts.label.textContent = `Starts in ${formatCountdown(remaining)}`;
+    if (parts.fill && parts.gap > 0) {
+      const elapsed = Math.min(1, Math.max(0, 1 - remaining / parts.gap));
+      parts.fill.style.width = `${(elapsed * 100).toFixed(2)}%`;
+      parts.fill.parentElement?.setAttribute('aria-valuenow', String(Math.round(elapsed * 100)));
+    }
+  }
+
+  private syncCountdown(): void {
+    if (!this.countdown) {
+      if (this.countdownTimer !== undefined) {
+        window.clearInterval(this.countdownTimer);
+        this.countdownTimer = undefined;
+      }
+      return;
+    }
+    if (this.countdownTimer === undefined) this.countdownTimer = window.setInterval(this.tickCountdown, 250);
+    this.paintCountdown();
+  }
+
+  private readonly tickCountdown = (): void => {
+    const parts = this.countdown;
+    if (!parts || parts.at - Date.now() > 0) {
+      this.paintCountdown();
+      return;
+    }
+    // The deadline passed. The show engine starts the turn and publishes a new
+    // snapshot; re-render now so a stale countdown never lingers.
+    this.renderPage();
+  };
 
   private rosterPage(view: SingerQueueDisplayState, start: number, limit: number, page: string): HTMLElement {
     const list = element('section', 'sq-roster');

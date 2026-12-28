@@ -67,6 +67,29 @@ test('All Singers adds active nonqueued singers and counts completed duets per s
   assert.doesNotMatch(JSON.stringify(result), /private-|credits|Archived Singer/);
 });
 
+test('next-turn countdown timing passes through only while a gap is scheduled and the opt-in is enabled', () => {
+  const show = fixture();
+  const base = projectSingerQueue(show, DEFAULT_SETTINGS, 1000, off, () => true);
+  assert.equal(base.nextStartsAtMs, undefined);
+  assert.equal(base.nextGapMs, undefined);
+  show.playback = null;
+  show.nextStartAtMs = 5_000;
+  show.nextGapMs = 4_000;
+  // The option defaults off: no display surface receives the timing data.
+  const optedOut = projectSingerQueue(show, DEFAULT_SETTINGS, 1000, off, () => true);
+  assert.equal(optedOut.nextStartsAtMs, undefined);
+  assert.equal(optedOut.nextGapMs, undefined);
+  const enabled = { ...DEFAULT_SETTINGS, showQueueCountdown: true };
+  const waiting = projectSingerQueue(show, enabled, 1000, off, () => true);
+  assert.equal(waiting.nextStartsAtMs, 5_000);
+  assert.equal(waiting.nextGapMs, 4_000);
+  show.nextStartAtMs = 0;
+  show.nextGapMs = 0;
+  const idle = projectSingerQueue(show, enabled, 1000, off, () => true);
+  assert.equal(idle.nextStartsAtMs, undefined);
+  assert.equal(idle.nextGapMs, undefined);
+});
+
 test('intermission needs a confirmed prior turn and keeps playing, paused or transitioning screens in performance mode', () => {
   const show = fixture();
   const waiting = { playback: null, nextStartAtMs: 1000 };

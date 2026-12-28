@@ -428,7 +428,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label><SettingsHelp label="Fullscreen singer display help" text="Open the separate singer window fullscreen on its saved display." /></div>
             <SingerBrandingSettings value={draft} onChange={setDraft} />
           </> },
-        { id: 'queue-display', title: 'Queue Display', keywords: 'queue screen singer venue TV separate window monitor upcoming audience queue all singers totals show points songs sung larger text cycle pages move fullscreen full screen',
+        { id: 'queue-display', title: 'Queue Display', keywords: 'queue screen singer venue TV separate window monitor upcoming audience queue all singers totals show points songs sung larger text cycle pages countdown next singer turn move fullscreen full screen',
           controls: <>
             <QueueDisplayActions bridge={window.tpv.queueDisplay} />
             <SingerQueueDisplaySettings value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />

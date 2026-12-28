@@ -9,6 +9,7 @@ export type SingerQueueSettings = {
   showQueueDisplaySongsSung: boolean;
   queueDisplayLargeText: boolean;
   queueDisplayAutoCycle: boolean;
+  showQueueCountdown: boolean;
 };
 
 export const DEFAULT_SINGER_QUEUE_SETTINGS: SingerQueueSettings = {
@@ -20,6 +21,7 @@ export const DEFAULT_SINGER_QUEUE_SETTINGS: SingerQueueSettings = {
   showQueueDisplaySongsSung: false,
   queueDisplayLargeText: false,
   queueDisplayAutoCycle: false,
+  showQueueCountdown: false,
 };
 
 export function isQueueDisplayContent(value: unknown): value is QueueDisplayContent {

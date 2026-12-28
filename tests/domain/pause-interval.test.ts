@@ -24,6 +24,7 @@ test('completion enforces a persisted interval, permits staging and never starts
   const s = setup(10);
   s.ok({ type: 'complete', generationId: 'g1' }, 'engine');
   assert.equal(s.get().nextStartAtMs, 11_000);
+  assert.equal(s.get().nextGapMs, 10_000);
   s.ok({ type: 'stage' });
   assert.equal(remainingPauseSeconds(s.get(), 1_001), 10);
   const blocked = s.send({ type: 'start', generationId: 'g2' });
@@ -53,6 +54,7 @@ test('cancelled skip, pause, resume and stop do not start an interval; confirmed
   s.ok({ type: 'stage' }); s.ok({ type: 'start', generationId: 'g2' });
   s.ok({ type: 'skip', generationId: 'g2', confirmed: true });
   assert.equal(s.get().nextStartAtMs, 8_000);
+  assert.equal(s.get().nextGapMs, 7_000);
   assert.equal(s.send({ type: 'complete', generationId: 'g2' }, 'engine').ok, false);
   assert.equal(s.get().nextStartAtMs, 8_000);
 });
