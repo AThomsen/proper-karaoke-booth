@@ -100,3 +100,89 @@ test('adapter failures are stopped and do not report a running bumper', async ()
   assert.equal(stops, 1); assert.equal(controller.getState().status, 'stopped');
 });
 
+test('an interrupted bumper resumes from its remembered position at the next start', async () => {
+  const starts: [string, number | undefined][] = [];
+  const controller = new BumperController({ start: async (track, _generation, position) => { starts.push([track.id, position]); }, stop: async () => {} }, () => tracks);
+  await controller.setOutputAvailable(true);
+  assert.equal(await controller.start('a'), true);
+  const generation = controller.getState().generation!;
+  controller.rememberPosition(generation, 42);
+  assert.deepEqual(controller.getResumePoint(), { trackId: 'a', position: 42 });
+  await controller.stop();
+  // A stop before the song ends keeps the point; restarting the same track continues it.
+  assert.deepEqual(controller.getResumePoint(), { trackId: 'a', position: 42 });
+  assert.equal(await controller.start('a'), true);
+  assert.deepEqual(starts, [['a', undefined], ['a', 42]]);
+});
+
+test('rememberPosition ignores stale generations and invalid positions', async () => {
+  const controller = new BumperController({ start: async () => {}, stop: async () => {} }, () => tracks);
+  await controller.setOutputAvailable(true);
+  await controller.start('a');
+  const generation = controller.getState().generation!;
+  controller.rememberPosition('stale-generation', 10);
+  controller.rememberPosition(generation, -1);
+  controller.rememberPosition(generation, Number.NaN);
+  controller.rememberPosition(generation, Number.POSITIVE_INFINITY);
+  assert.equal(controller.getResumePoint(), null);
+  controller.rememberPosition(generation, 0);
+  assert.deepEqual(controller.getResumePoint(), { trackId: 'a', position: 0 });
+  controller.clearResumePoint();
+  assert.equal(controller.getResumePoint(), null);
+});
+
+test('a naturally finished track discards its resume point', async () => {
+  const controller = new BumperController({ start: async () => {}, stop: async () => {} }, () => tracks);
+  await controller.setOutputAvailable(true);
+  await controller.start('a');
+  controller.rememberPosition(controller.getState().generation!, 30);
+  await controller.ended(controller.getState().generation!);
+  assert.equal(controller.getResumePoint(), null);
+});
+
+test('removing the interrupted track discards its resume point but other removals keep it', async () => {
+  const controller = new BumperController({ start: async () => {}, stop: async () => {} }, () => tracks);
+  await controller.setOutputAvailable(true);
+  await controller.start('b');
+  controller.rememberPosition(controller.getState().generation!, 30);
+  assert.equal(await controller.removeTrack('a', () => true), true);
+  assert.deepEqual(controller.getResumePoint(), { trackId: 'b', position: 30 });
+  assert.equal(await controller.removeTrack('b', () => true), true);
+  assert.equal(controller.getResumePoint(), null);
+});
+
+test('rotation into the interrupted track resumes it while other tracks start fresh', async () => {
+  const starts: [string, number | undefined][] = [];
+  const controller = new BumperController({ start: async (track, _generation, position) => { starts.push([track.id, position]); }, stop: async () => {} }, () => tracks);
+  await controller.setOutputAvailable(true);
+  assert.equal(await controller.start('b'), true);
+  controller.rememberPosition(controller.getState().generation!, 30);
+  await controller.stop();
+  assert.equal(await controller.start('a'), true);
+  // 'a' was never interrupted, so it plays from the beginning.
+  assert.deepEqual(starts, [['b', undefined], ['a', undefined]]);
+  await controller.ended(controller.getState().generation!);
+  // Rotation reaches the interrupted 'b' and continues it at the saved position.
+  assert.deepEqual(starts, [['b', undefined], ['a', undefined], ['b', 30]]);
+});
+
+test('the resume setting gates the saved point and the start position and applies live', async () => {
+  const starts: [string, number | undefined][] = [];
+  let enabled = false;
+  const controller = new BumperController({ start: async (track, _generation, position) => { starts.push([track.id, position]); }, stop: async () => {} }, () => tracks, () => {}, () => enabled);
+  await controller.setOutputAvailable(true);
+  assert.equal(await controller.start('a'), true);
+  controller.rememberPosition(controller.getState().generation!, 42);
+  // With resume off, the interrupted position stays unusable and every start restarts.
+  assert.equal(controller.getResumePoint(), null);
+  await controller.stop();
+  assert.equal(await controller.start('a'), true);
+  assert.deepEqual(starts, [['a', undefined], ['a', undefined]]);
+  // Enabling the setting mid-session makes the still-recorded point usable again.
+  enabled = true;
+  assert.deepEqual(controller.getResumePoint(), { trackId: 'a', position: 42 });
+  await controller.stop();
+  assert.equal(await controller.start('a'), true);
+  assert.deepEqual(starts, [['a', undefined], ['a', undefined], ['a', 42]]);
+});
+

@@ -46,6 +46,7 @@ const descriptions = {
   autoStartQueued: { description: 'Start an approved queued request automatically when the player is idle and its media is ready.' },
   autoAdvance: { description: 'Advance the queue automatically after a song ends or the host skips it.' },
   bumperOnLaunch: { description: 'Allow the selected bumper when the desktop starts.' },
+  bumperResumeEnabled: { description: 'Resume a bumper track from its last played position instead of restarting it.' },
   bumperFadeMs: { description: 'Automatic bumper fade duration in milliseconds.', minimum: 500, maximum: 1700 },
   boothName: { description: 'Public show or host name displayed on the singer screen.' },
   displayLogoSize: { description: 'Singer-screen logo size percentage.', minimum: 10, maximum: 85 },

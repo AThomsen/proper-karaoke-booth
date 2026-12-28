@@ -97,6 +97,63 @@ test('renderer destruction rejects a start and proves pending stop silent', asyn
   await assert.rejects(started, /display closed/);
 });
 
+test('a resume position reaches the display request only when a track restarts mid-way', async () => {
+  const messages: BumperDisplayRequest[] = [];
+  const output = new BumperDisplayOutput(message => messages.push(message), () => .5, () => '', 40);
+  output.displayReady();
+  const track = { id: 'x', name: 'X', path: '/x' };
+  const first = output.start(track, 'g1');
+  const firstMessage = messages.shift()!;
+  assert.equal(firstMessage.action, 'start');
+  assert.equal('position' in firstMessage, false);
+  output.acknowledge({ id: firstMessage.id, ok: true }); await first;
+  const resumed = output.start(track, 'g2', 42.5);
+  const resumeMessage = messages.shift()!;
+  assert.equal(resumeMessage.action, 'start');
+  if (resumeMessage.action === 'start') assert.equal(resumeMessage.position, 42.5);
+  output.acknowledge({ id: resumeMessage.id, ok: true }); await resumed;
+  // A zero position means "from the beginning" and is left out of the request.
+  const fresh = output.start(track, 'g3', 0);
+  const freshMessage = messages.shift()!;
+  assert.equal('position' in freshMessage, false);
+  output.acknowledge({ id: freshMessage.id, ok: true }); await fresh;
+});
+
+test('an interrupted bumper resumes mid-track on the next interlude', async () => {
+  const messages: BumperDisplayRequest[] = [];
+  const output = new BumperDisplayOutput(message => messages.push(message), () => .5, () => '', 40);
+  output.displayReady();
+  const controller = new BumperController(output, () => [{ id: 'x', name: 'X', path: '/x' }]);
+  await controller.setOutputAvailable(true);
+  const started = controller.start('x');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const start = messages.shift()!;
+  assert.equal(start.action, 'start');
+  const generation = start.action === 'start' ? start.generation : '';
+  assert.ok(generation);
+  // The display reports the interrupted position before acknowledging silence.
+  controller.rememberPosition(generation, 30);
+  output.acknowledge({ id: start.id, ok: true });
+  assert.equal(await started, true);
+  assert.deepEqual(controller.getResumePoint(), { trackId: 'x', position: 30 });
+  const stopped = controller.stop();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const stop = messages.shift()!;
+  assert.equal(stop.action, 'stop');
+  output.acknowledge({ id: stop.id, ok: true });
+  await stopped;
+  const resumed = controller.start();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const resume = messages.shift()!;
+  assert.equal(resume.action, 'start');
+  if (resume.action === 'start') {
+    assert.notEqual(resume.generation, generation);
+    assert.equal(resume.position, 30);
+  }
+  output.acknowledge({ id: resume.id, ok: true });
+  assert.equal(await resumed, true);
+});
+
 test('a stop during sink selection cancels start before it can play and acknowledges silence', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'Audio');
   let finishSink!: () => void;
