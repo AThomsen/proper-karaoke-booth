@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { runControlCli } from '../../src/control/cli';
 import { ControlError } from '../../src/control/protocol';
+import { projectProviderSubscriptionStatus } from '../../src/control/provider-status';
+import type { KaraFunAccountStatus } from '../../src/domain/karafun';
+import type { PartyTymeStatus } from '../../src/domain/partytyme';
 import { loadCliConfig } from '../../src/control/cli-config';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { DEFAULT_SHORTCUTS } from '../../src/domain/shortcuts';
@@ -149,6 +152,62 @@ test('desktop operations keep playback opt-in separate and reject arbitrary or m
     isQueueControlEnabled: () => true, isPlaybackControlEnabled: () => playback,
     applyOperation: operation => { operations.push(operation); return { ok: true }; },
   } });
+});
+
+test('provider status is a read-only local view of sign-in, subscription evidence and storage', async () => {
+  const account = { state: 'connected' as const, revision: 7, persistence: 'memory-only' as const,
+    message: 'Private synthetic account detail', accountId: 'synthetic-private-provider-id' };
+  let karaFun: KaraFunAccountStatus | undefined = { ...account, subscription: 'active' };
+  let partyTyme: PartyTymeStatus | undefined = { ...account, premium: false, subscription: 'inactive' };
+  const storage = {
+    dropbox: { state: 'connected', folderSelected: true },
+    googleDrive: { supported: true, connected: true, indexedTracks: 14 },
+    ftp: { supported: true, connected: false, indexedTracks: 0 },
+    singa: { mode: 'retired', savedTracks: 2 },
+  };
+  const operations: string[] = [];
+  const help = await invoke(['providers', 'status', '--help']);
+  assert.equal(help.code, 0);
+  assert.match(help.out, /sign-in and subscription status/);
+
+  await serverFixture(async (_server, d, profile) => {
+    const run = (...args: string[]) => invoke(['--profile-dir', profile, 'providers', ...args, '--json'], { access: fixtureAccess });
+    assert.equal((await httpControl(d, '/v1/operations', {
+      method: 'POST', anonymous: true, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'providers.status' }),
+    })).status, 401);
+
+    const verified = await run('status');
+    assert.equal(verified.code, 0);
+    assert.deepEqual(JSON.parse(verified.out).result, {
+      karaFun: { state: 'connected', subscription: 'active' },
+      partyTyme: { state: 'connected', subscription: 'inactive', premium: false },
+      ...storage,
+    });
+
+    karaFun = { ...account, state: 'expired', subscription: 'active' };
+    partyTyme = { ...account, premium: false };
+    const unknown = await run();
+    assert.equal(unknown.code, 0);
+    assert.deepEqual(JSON.parse(unknown.out).result, {
+      karaFun: { state: 'expired', subscription: 'unknown' },
+      partyTyme: { state: 'connected', subscription: 'unknown', premium: false },
+      ...storage,
+    });
+    assert.deepEqual(operations, ['providers.status', 'providers.status']);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    isQueueControlEnabled: () => false, isPlaybackControlEnabled: () => false,
+    applyOperation: ({ operation }) => {
+      operations.push(operation);
+      return { ...projectProviderSubscriptionStatus(karaFun, partyTyme), ...storage };
+    },
+  } });
+
+  assert.deepEqual(projectProviderSubscriptionStatus(undefined, undefined), {
+    karaFun: { state: 'unavailable', subscription: 'unknown' },
+    partyTyme: { state: 'unavailable', subscription: 'unknown', premium: false },
+  });
 });
 
 test('bumper status and commands follow the playback control opt-in', async () => {

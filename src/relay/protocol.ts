@@ -19,8 +19,13 @@ export const MAX_GUEST_RESPONSE_BYTES = 2 * 1024 * 1024;
 export const MAX_HOST_REPLY_BYTES = 2 * 1024 * 1024;
 export const MAX_REPLY_BATCH = 8;
 export const REQUEST_STATUSES = ['pending', 'accepted', 'staged', 'playing', 'completed', 'skipped', 'removed', 'rejected', 'withdrawn'] as const;
-export type HostOpen = { slug: string; openId: string };
+export const HOST_ATTACHMENT_HEADER = 'x-tpv-host-attachment';
+export const HOST_RECOVERY_GRACE_MS = 15 * 60 * 1000;
+export type HostRecoveryOpen = { version: 1; secret: string; attachment: string };
+export type HostOpen = { slug: string; openId: string; recovery?: HostRecoveryOpen };
 export type RoomIdentity = { roomId: string; generation: string };
+export type HostRecover = RoomIdentity & { secret: string; attachment: string; previousAttachment: string; operationId: string };
+export type HostRelease = RoomIdentity & { slug: string };
 export type GuestRequest = { operation: RelayOperation; payload: Record<string, unknown>; session?: string };
 export type GuestResponse = { status: 200 | 400 | 409; body: Record<string, unknown> | null;
   privateProfileLinks?: import('../domain/room-profile-links').RoomProfileMetadata };
@@ -66,8 +71,30 @@ function boundedJson(value: unknown, maxBytes: number, maxString = 65_536): bool
 
 export function parseHostOpen(input: unknown): HostOpen | null {
   try {
-    return record(input) && exact(input, ['slug', 'openId']) && isRelaySlug(input.slug) && isRelayUuid(input.openId)
-      ? { slug: input.slug, openId: input.openId } : null;
+    if (!record(input) || !exact(input, Object.hasOwn(input, 'recovery') ? ['slug', 'openId', 'recovery'] : ['slug', 'openId']) ||
+        !isRelaySlug(input.slug) || !isRelayUuid(input.openId)) return null;
+    if (!Object.hasOwn(input, 'recovery')) return { slug: input.slug, openId: input.openId };
+    const recovery = input.recovery;
+    return record(recovery) && exact(recovery, ['version', 'secret', 'attachment']) && recovery.version === 1 &&
+      isRelaySecret(recovery.secret) && isRelaySecret(recovery.attachment) && recovery.secret !== recovery.attachment
+      ? { slug: input.slug, openId: input.openId, recovery: { version: 1, secret: recovery.secret, attachment: recovery.attachment } } : null;
+  } catch { return null; }
+}
+export function parseHostRecover(input: unknown): HostRecover | null {
+  try {
+    if (!record(input) || !exact(input, ['roomId', 'generation', 'secret', 'attachment', 'previousAttachment', 'operationId']) ||
+        !isRelayUuid(input.roomId) || !isRelayUuid(input.generation) || !isRelayUuid(input.operationId) ||
+        !isRelaySecret(input.secret) || !isRelaySecret(input.attachment) || !isRelaySecret(input.previousAttachment) ||
+        input.secret === input.attachment || input.secret === input.previousAttachment || input.attachment === input.previousAttachment) return null;
+    return { roomId: input.roomId, generation: input.generation, secret: input.secret, attachment: input.attachment,
+      previousAttachment: input.previousAttachment, operationId: input.operationId };
+  } catch { return null; }
+}
+export function parseHostRelease(input: unknown): HostRelease | null {
+  try {
+    return record(input) && exact(input, ['roomId', 'generation', 'slug']) && isRelayUuid(input.roomId) &&
+      isRelayUuid(input.generation) && isRelaySlug(input.slug)
+      ? { roomId: input.roomId, generation: input.generation, slug: input.slug } : null;
   } catch { return null; }
 }
 export function parseRoomIdentity(input: unknown): RoomIdentity | null {
@@ -87,13 +114,15 @@ export function parseGuestRequest(op: unknown, input: unknown, session?: unknown
     let payload: Record<string, unknown>;
     switch (op) {
       case 'cohost': {
-        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command' && key !== 'emailProof') ||
+        if (Object.keys(input).some(key => key !== 'accountKey' && key !== 'command' && key !== 'emailProof' && key !== 'guestQueueManagement') ||
+            (Object.hasOwn(input, 'guestQueueManagement') && (!trustedGuestMetadata || input.guestQueueManagement !== true)) ||
             (Object.hasOwn(input, 'accountKey') && !isCoHostAccountKey(input.accountKey)) ||
             (Object.hasOwn(input, 'emailProof') &&
               (!trustedGuestMetadata || !isCoHostAccountKey(input.accountKey) || !isCoHostAccountKey(input.emailProof)))) return null;
         const command = Object.hasOwn(input, 'command') ? parseCoHostCommand(input.command) : undefined;
         if (command === null) return null;
         payload = { ...(input.accountKey ? { accountKey: input.accountKey } : {}), ...(command ? { command } : {}),
+          ...(input.guestQueueManagement === true ? { guestQueueManagement: true } : {}),
           ...(typeof input.emailProof === 'string' ? { emailProof: input.emailProof } : {}) };
         break;
       }
@@ -226,7 +255,7 @@ function outcome(input: unknown): Record<string, unknown> | null {
 export function projectGuestResponse(op: unknown, status: unknown, input: unknown, includeSources = true, includeRotation = true,
   includeSongOffers = true, includeMetadata = true, includeAdjustments = true, includeSubscribedSources = true,
   includeSingerIdentity = true, includeCatalogOrder = true, includeRoomRules = true, includePhotoReview = true, includePhotoLive = true,
-  includeCatalogSourceFilter = true, includeSongInvitations = true, includeSingerInbox = true): GuestResponse | null {
+  includeCatalogSourceFilter = true, includeSongInvitations = true, includeSingerInbox = true, includeAllSourceAdjustments = true): GuestResponse | null {
   try {
     if (!operation(op) || !boundedJson(input, MAX_GUEST_RESPONSE_BYTES)) return null;
     if (status === 400) return { status: 400, body: { error: 'Request could not be completed.' } };
@@ -313,6 +342,8 @@ export function projectGuestResponse(op: unknown, status: unknown, input: unknow
           ...(includeSongInvitations && includeSongOffers && input.songOffersEnabled === true && input.songInvitationsEnabled === true
             ? { songInvitationsEnabled: true } : {}),
           ...(includeAdjustments && input.requestAdjustments === true ? { requestAdjustments: true } : {}),
+          ...(includeAdjustments && includeAllSourceAdjustments && input.requestAdjustments === true && input.requestAdjustmentsAllSources === true
+            ? { requestAdjustmentsAllSources: true } : {}),
           ...(input.unavailableUntilMs === undefined ? {} : { unavailableUntilMs: input.unavailableUntilMs }),
           ...(input.serverNowMs === undefined ? {} : { serverNowMs: input.serverNowMs }),
           ...(input.requestsTruncated === undefined ? {} : { requestsTruncated: input.requestsTruncated }),

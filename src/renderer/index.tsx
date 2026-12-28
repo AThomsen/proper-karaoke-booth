@@ -1,3 +1,6 @@
+import { IncidentDialog, type SupportPanel } from './IncidentDialog';
+import type { IncidentAction } from '../shared/incidents';
+import { invalidRecording } from '../domain/invalid-tracks';
 import { performerIds } from '../domain/performers';
 import { knownTracks, recentTrackDay } from '../domain/latest-tracks';
 import { recordingKeyFor } from '../domain/song-rating';
@@ -28,7 +31,9 @@ import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, fittedHostPanels, HOST_PANEL_LIMITS, saveHostWorkspaceView, type HostPanelSizes, type Layout } from '../domain/host-layout';
 import type { LocalControlUiStatus } from './LocalControlSettings';
-import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, formatShortcut, matchesShortcut, isTextEditingShortcut, type Shortcuts, type ShortcutAction } from '../domain/shortcuts';
+import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, formatShortcut, matchesShortcut, isTextEditingShortcut, seekShortcutOffset,
+  type PlaybackSeekOffset, type Shortcuts, type ShortcutAction } from '../domain/shortcuts';
+import { playbackArrowIsReserved, type PlaybackVolumeAction } from '../shared/desktop-playback-keys';
 import type { AppAction, SettingsSection } from '../domain/app-action';
 import type { WorkspaceMenuContext } from '../main/application-menu';
 import type { MissingSongRequest, MissingSongReview, MissingSongStatus } from '../domain/missing-request';
@@ -106,6 +111,7 @@ import { PartyTymePanel, usePartyTymeAccount } from './PartyTymePanel';
 import { SingaTurnControls } from './SingaPanel';
 import type { SingaBridge } from '../domain/singa-browser';
 import { ProviderReauthenticationNotice } from './ProviderReauthenticationNotice';
+import { ProviderSubscriptionNotice, type SubscriptionProvider } from './ProviderSubscription';
 import { DropboxCloudSettings, useDropboxStatus } from './DropboxCloudSettings';
 import type { DropboxCloudBridge } from '../domain/dropbox-cloud';
 import { ManagedLibrarySettings, useManagedLibraryStatus } from './ManagedLibrarySettings';
@@ -152,6 +158,7 @@ declare global {
       showAnalyticsDocumentation(): Promise<void>;
       remoteHostController: import('../domain/remote-host-controller').RemoteHostSettingsBridge;
       openEventLogs: (context: string) => Promise<void>;
+      editHomeAssistantEntities: () => Promise<void>;
       getHomeAssistantMqttStatus: () => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       saveHomeAssistantMqttSettings: (input: import('../shared/home-assistant-settings').HomeAssistantMqttSettingsInput) => Promise<import('../shared/home-assistant-settings').HomeAssistantMqttStatus>;
       copyHomeAssistantMqttControlKey: () => Promise<void>;
@@ -165,6 +172,10 @@ declare global {
       getLocalControlStatus: () => Promise<LocalControlUiStatus>;
       showControlDocumentation: () => Promise<void>;
       showControlCli: () => Promise<void>;
+      incidentAction(input: IncidentAction): Promise<unknown>;
+      incidentDraft(id: number): Promise<void>;
+      incidentWindow(visible: boolean): void;
+      onIncidentChange(callback: () => void): () => void;
       onAppAction: (callback: (action: AppAction) => void) => () => void;
       onSettings: (callback: (value: Settings) => void) => () => void;
       onSystemDarkMode: (callback: (prefersDark: boolean) => void) => () => void;
@@ -205,6 +216,7 @@ declare global {
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
       getCatalogDiscover: () => Promise<DiscoverResult>;
       openKaraokeOnDemandCatalog: () => Promise<void>;
+      openProviderPlans: (provider: SubscriptionProvider) => Promise<void>;
 
       singerScreens: SingerScreenBridge;
       youtubeSearch: YouTubeSearchBridge;
@@ -223,6 +235,9 @@ declare global {
       saveShortcuts: (value: Shortcuts) => Promise<Shortcuts>;
       editShortcutsFile: () => Promise<void>;
       playPause: () => Promise<Result>;
+      seekRelative: (generation: string, offset: PlaybackSeekOffset) => Promise<PlaybackSeekResult>;
+      changePlaybackVolume: (action: PlaybackVolumeAction) => Promise<Result>;
+      onIncidentNotice?: (callback: (message: string) => void) => () => void;
       onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: MediaRecovery) => void) => () => void;
       onAudioRouteNotice?: (callback: (notice: import('../shared/audio-route-notice').AudioRouteNotice) => void) => () => void;
       playSongNow: (selection: string | KjDiscoverySelection) => Promise<Result & { versionId?: string }>;
@@ -315,6 +330,7 @@ function App() {
   useEffect(() => { let alive = true; void window.tpv.getAppVersion().then(value => {if(alive)setAppVersion(value);}).catch(() => {});return()=>{alive=false;}; }, []);
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [screen, setScreen] = useState<Screen>('library');
+  const sourcesNavigation = useRef<HTMLButtonElement>(null);
   const [liveQueueView, setLiveQueueView] = useState<'room' | 'reports' | 'photos'>('room');
   const showId = state?.showId;
   const photoReview = useHostPhotoReview(showId, window.tpv.photoReview);
@@ -434,6 +450,10 @@ function App() {
     noticeTimer.current = null; setNoticeState(''); setNoticeRecovery(undefined);
   };
   useEffect(() => window.tpv.onShowNotice(setNotice), [setNotice]);
+  const [incidentNotice, setIncidentNotice] = useState('');
+  useEffect(() => window.tpv.onIncidentNotice?.(message => {
+    setNoticeState(''); setNoticeRecovery(undefined); setIncidentNotice(message);
+  }), []);
   useEffect(() => () => { if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current); }, []);
   const [busy, setBusy] = useState(false);
   const [importActive, setImportActive] = useState(false);
@@ -490,6 +510,7 @@ function App() {
   const [hostSetup, setHostSetup] = useState(false);
   const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
   const [shortcutsPath, setShortcutsPath] = useState('');
+  const [support, setSupport] = useState<SupportPanel>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const pendingCoHostFocus = useRef(false);
   const focusCoHosts = () => {
@@ -762,7 +783,7 @@ function App() {
     youtube: youtubeSearch.result,
     karaFunConnected: karaFunPlayable, sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters, sourceOrder: settings.librarySourceOrder,
     filenames: libraryFilenames, missingMedia: missingLocalMedia,
-    matches: row => !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
+    matches: row => !(state && invalidRecording(state, row)) && !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
   }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymePlayable, youtubeSearch.result,
     retained, karaFunPlayable, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
@@ -1162,6 +1183,15 @@ function App() {
       const inQueue = !!target?.closest('[data-queue-list]');
       const action = SHORTCUT_ACTIONS.find(action => (action.scope === 'application' || action.scope === 'host' || action.scope === 'queue' && inQueue) && matchesShortcut(shortcuts, action.id, input))?.id;
       if (!action) return;
+      if (seekShortcutOffset(action) !== undefined) {
+        if (!canSeek || modalOpen || busy) return;
+        if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+          if (playbackArrowIsReserved(target) || document.querySelector('dialog[open], [popover]:popover-open, [role="menu"]')) return;
+          event.preventDefault();
+          actionHandler.current(action);
+          return;
+        }
+      }
       const interactive = target?.closest('input, textarea, select, button, summary, [contenteditable]:not([contenteditable="false"])');
       if (interactive && !event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.code)) return;
       const navigation = ['search', 'preferences', 'keybindings', 'appearance', 'accentColor', 'toggleHostFullscreen'].includes(action);
@@ -1171,7 +1201,7 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state, busy, shortcuts, selectedRequestId, settingsOpen, editingVersion, queueVersion, playlistVersion, contextMenu, editingRequest, eligibleFuture]);
+  }, [busy, canSeek, modalOpen, shortcuts, settingsOpen, editingVersion, queueVersion, playlistVersion, editingRequest]);
   const addSinger = (event: React.FormEvent) => {
     event.preventDefault();
     const name = singerName.trim();
@@ -1214,11 +1244,11 @@ function App() {
     catch (error) { void window.tpv.refreshMenu().catch(() => {}); throw error; }
   });
   const chooseBuiltInLayout = (layout: Layout) => savePreferencePatch(builtInHostView(layout, panelSizesRef.current, viewport.width));
-  const seekOffset = (seconds: number) => run(async () => {
+  const seekOffset = (seconds: PlaybackSeekOffset) => run(async () => {
     if (activeSinga) return { ok: false, error: 'Resolve the interrupted Singa turn first.' };
-    const timeline = await window.tpv.getTimeline();
-    if (!timeline.generation || !timeline.seekable || timeline.seeking) return { ok: false, error: 'The current song is not ready to seek.' };
-    return window.tpv.seek({ generation: timeline.generation, position: Math.max(0, Math.min(timeline.duration - .001, timeline.position + seconds)) });
+    const generation = state?.playback?.generationId;
+    if (!generation) return { ok: false, error: 'The current song is not ready to seek.' };
+    return window.tpv.seekRelative(generation, seconds);
   });
   const toggleRemoteRoom = async () => {
     const remote = window.tpv.internetSessions;
@@ -1236,6 +1266,13 @@ function App() {
     }
   };
   actionHandler.current = action => {
+    if (action === 'showInvalidTracks') { setSupport('invalid'); return; }
+    if (action === 'toggleIncidentLogs') { setSupport(current => current === 'incidents' ? undefined : 'incidents'); return; }
+    if (action === 'showTrackAdjustments') {
+      const control = document.querySelector<HTMLButtonElement>('.track-adjust-trigger');
+      if (control?.getAttribute('aria-expanded') !== 'true') control?.click();
+      return;
+    }
     if (action === 'toggleHostFullscreen') { void window.tpv.toggleHostFullscreen().catch(() => {}); return; }
     if (mediaReviewOpen && action !== 'stop' || mediaManagerOpen && action !== 'stop' && action !== 'search') return;
     if (action === 'search') { focusSearch(); return; }
@@ -1244,6 +1281,7 @@ function App() {
       void window.tpv.checkDesktopUpdate().catch(() => setNotice('Could not start the update check. Try Check Now in Preferences.', 'error'));
       return;
     }
+    if (action.startsWith('settings:')) { openPreferences(action.slice(9) as SettingsSection); return; }
     if (action === 'preferences' || action === 'keybindings' || action === 'appearance' || action === 'accentColor') {
       openPreferences(action === 'keybindings' ? 'keyboard-shortcuts' : action === 'appearance' || action === 'accentColor' ? 'appearance' : 'general'); return;
     }
@@ -1262,6 +1300,7 @@ function App() {
     }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
+      case 'showSources': navigateWorkspace('sources', true); break;
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
       case 'queueMoveUp': moveSelectedQueueItem(-1); break;
       case 'queueMoveDown': moveSelectedQueueItem(1); break;
@@ -1276,8 +1315,12 @@ function App() {
         else void run(() => window.tpv.restartTrack());
         break;
       case 'skip': skip(); break;
-      case 'seekBackward': void seekOffset(-10); break;
-      case 'seekForward': void seekOffset(10); break;
+      case 'seekBackward': case 'seekForward': case 'seekBackwardMinute': case 'seekForwardMinute': {
+        const offset = seekShortcutOffset(action);
+        if (offset !== undefined) void seekOffset(offset);
+        break;
+      }
+      case 'mute': case 'volumeDown': case 'volumeUp': void run(() => window.tpv.changePlaybackVolume(action)); break;
       case 'singerDisplay': void run(() => window.tpv.openDisplay()); break;
       case 'toggleFullscreen': void run(() => window.tpv.toggleDisplayFullscreen()); break;
       case 'importVideo': navigateWorkspace('library'); void beginImport('files'); break;
@@ -1320,6 +1363,23 @@ function App() {
   const preview = hostVisiblePanels.preview ? <SingerPreview bridge={window.tpv.singerScreens} onOpen={() => void run(() => window.tpv.openDisplay())} /> : null;
   const previewSeparator = preview && hostVisiblePanels.queue ? <PanelSeparator className="preview-separator" label="Resize Singer Preview" orientation="horizontal" value={previewSize} minimum={90} maximum={previewMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.preview} reverse={settings.hostPreviewPosition === 'below'} onChange={value => changePanelSize('preview', value)} onCommit={value => commitPanelSize('preview', value)} /> : null;
 
+  const compactSources = viewport.width <= 850;
+  const sourceAccountNotices = settingsPath && <div className="source-account-notices">
+    {incidentNotice && <HostNotice title="Recording skipped" tone="error" message={incidentNotice}
+      action={{label:'View Incident Logs',run:() => { setSupport('incidents'); setIncidentNotice(''); }}}
+      onDismiss={() => setIncidentNotice('')} />}
+    <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
+      karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />
+    <ProviderSubscriptionNotice openPlans={window.tpv.openProviderPlans}
+      restoreFocus={() => (sourcesNavigation.current ?? mainWorkspace.current)?.focus({ preventScroll: true })}
+      providers={{
+        karafun: settings.sourceVisibility.karafun
+          ? { name: 'KaraFun', status: karaFunAccount, disconnect: window.tpv.karaFun.signOut } : undefined,
+        partytyme: settings.sourceVisibility.partytyme && window.tpv.partyTyme
+          ? { name: 'Party Tyme', status: partyTymeAccount, disconnect: window.tpv.partyTyme.signOut } : undefined,
+      }} />
+  </div>;
+
   return <div className="app" data-layout={settings.layout} style={panelStyle}
     data-discover={screen === 'playlists' && collectionView === 'discover' || undefined}
     data-sidebar-hidden={!hostVisiblePanels.navigation || undefined} data-library-hidden={!hostVisiblePanels.library || undefined}
@@ -1348,6 +1408,10 @@ function App() {
         <DisplayToolbar bridge={window.tpv.queueDisplay} singerHint={shortcutHint('Singer Display', 'singerDisplay')}
           toggleSinger={() => run(() => window.tpv.toggleDisplay())} toggleQueue={() => run(() => window.tpv.queueDisplay.command('toggle'))} />
         <RoomToggleButton bridge={window.tpv.internetSessions} hint={shortcutHint('Toggle Live Queue', 'toggleRemoteRoom')} onToggle={() => void toggleRemoteRoom()} />
+        <Tooltip text="Let Guests Manage Queue"><button type="button" className={settings.allowEveryoneQueueManagement ? 'icon-button primary' : 'icon-button'}
+          aria-label="Let Guests Manage Queue" aria-pressed={settings.allowEveryoneQueueManagement}
+          disabled={!settingsPath || busy}
+          onClick={() => void savePreferencePatch({ allowEveryoneQueueManagement: !settings.allowEveryoneQueueManagement })}><Icon name="singers" /></button></Tooltip>
         {window.tpv.djDirectAlerts && <DjDirectAlertButton bridge={window.tpv.djDirectAlerts} />}
         <BumperToolbar volume={settings.bumperVolume} muted={settings.bumperMuted} trackId={settings.autoBumperTrackId} includeBuiltIn={settings.includeBuiltInBumpers}
           onError={message => setNotice(message, 'error')} />
@@ -1359,7 +1423,7 @@ function App() {
       <div className="sidebar__workspace">
         <div className="eyebrow">Workspace</div>
         {([['library', 'Library', 'library'], ['playlists', 'Collections', 'playlist'], ['sources', 'Sources', 'globe']] as const).map(([id, label, icon]) =>
-          <button key={id} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
+          <button key={id} ref={id === 'sources' ? sourcesNavigation : undefined} className={`nav-item ${screen === id ? 'active' : ''}`} aria-label={label} aria-current={screen === id ? 'page' : undefined} onClick={() => navigateWorkspace(id)}><Icon name={icon} /><span>{label}</span></button>)}
       </div>
       <RoomShareCard bridge={window.tpv.internetSessions} override={settings.roomQrUrl} enabled={settings.showRoomQr} theme={theme} onError={setNotice} />
       <div className="sidebar__host">
@@ -1376,7 +1440,7 @@ function App() {
     </nav>}
     <span id="photo-review-announcement" className="room-photo-review__announcement">{photoReviewMessage}</span>
     {hostVisiblePanels.navigation && (hostVisiblePanels.library || hasRightPanels) && <PanelSeparator className="sidebar-separator" label="Resize Workspace Sidebar" orientation="vertical" value={fittedPanels.sidebar} minimum={140} maximum={sidebarMaximum} defaultValue={DEFAULT_HOST_PANEL_SIZES.sidebar} onChange={value => changePanelSize('sidebar', value)} onCommit={value => commitPanelSize('sidebar', value)} />}
-    <main ref={mainWorkspace} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
+    <main ref={mainWorkspace} tabIndex={-1} hidden={!hostVisiblePanels.library} className={`main-panel ${screen === 'library' ? 'search-workspace' : ''}`}
       onScroll={event => {
         if (screen === 'playlists' && collectionView === 'discover' && event.currentTarget.querySelector('.discover-panel'))
           discoverScrollTop.current = event.currentTarget.scrollTop;
@@ -1391,7 +1455,13 @@ function App() {
           </button>}
         </div>
         <div hidden={actualLiveQueueView !== 'room'}>
-          <InternetSessionPanel bridge={window.tpv.internetSessions} />
+          <InternetSessionPanel bridge={window.tpv.internetSessions} preferences={settings}
+            onSavePreferences={async patch => setSettings(await window.tpv.saveSettings(patch))} />
+          <label className="live-queue-guest-management"><input type="checkbox" checked={settings.allowEveryoneQueueManagement}
+            disabled={!settingsPath || busy}
+            onChange={event => void savePreferencePatch({ allowEveryoneQueueManagement: event.target.checked })} />
+            <span>Let Guests Manage Queue</span>
+          </label>
           <SingerScreensPanel bridge={window.tpv.singerScreens} settings={settings}
             onSave={async patch => setSettings(await window.tpv.saveSettings(patch))} />
         </div>
@@ -1481,7 +1551,10 @@ function App() {
         </>}
         {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
             <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
-          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions} /><PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions} />
+          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions}
+            openPlans={() => window.tpv.openProviderPlans('karafun')} />
+          <PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions}
+            openPlans={() => window.tpv.openProviderPlans('partytyme')} />
           <CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
@@ -1560,6 +1633,7 @@ function App() {
             recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
+    {compactSources && sourceAccountNotices}
     {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
       onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
@@ -1611,8 +1685,7 @@ function App() {
     </aside>}
     <div className="host-playback-rail">
     <AudioOutputNotice subscribe={window.tpv.onAudioRouteNotice} onOpenPreferences={() => openPreferences('audio')} />
-    {settingsPath && <ProviderReauthenticationNotice karaFun={window.tpv.karaFun} partyTyme={window.tpv.partyTyme}
-      karaFunStatus={karaFunAccount} partyTymeStatus={partyTymeAccount} enabled={settings.sourceVisibility} />}
+    {!compactSources && sourceAccountNotices}
     {activeSinga && window.tpv.singa && <SingaTurnControls title={current.title} singer={current.singer}
       disabled={busy || transportBusy}
       onFinish={outcome => {
@@ -1655,6 +1728,7 @@ function App() {
       <button role="menuitem" disabled={queueMenu.request.singerId === null} onClick={() => { navigateWorkspace('singers'); setQueueMenu(null); }}>Singer availability…</button>
       <button role="menuitem" disabled={busy} onClick={() => removeQueuedSong(queueMenu.request)}>Remove request</button>
     </div>}
+    {support && state && <IncidentDialog panel={support} state={state} selected={selectedVersionId} close={() => setSupport(undefined)} />}
     {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, additionalSingerIds) => {
       const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, additionalSingerIds });
       if (!result.ok) throw new Error(result.error || 'The request could not be updated.');
@@ -1677,6 +1751,8 @@ function App() {
     }} />}
     {contextMenu && <div className="song-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y, maxHeight: `calc(100vh - ${contextMenu.y + 8}px)` }}>
       <button role="menuitem" disabled={busy || missingLocalMedia.has(contextMenu.version.id)} onClick={() => { setQueueVersion(contextMenu.version); setContextMenu(null); }}>Add to Queue</button>
+      {state?.versions.some(item => item.id === contextMenu.version.id) &&
+        <button role="menuitem" disabled={busy} onClick={() => { setSelectedVersionId(contextMenu.version.id); setContextMenu(null); setSupport('invalid'); }}>Mark Invalid…</button>}
       <button role="menuitem" disabled={busy || transportBusy || activeSinga || contextMenu.version.source?.provider === 'singa' || !contextPlayback || missingLocalMedia.has(contextMenu.version.id)} onClick={() => {
         if (!contextPlayback) return;
         setContextMenu(null);
@@ -1709,7 +1785,7 @@ function App() {
       <button role="menuitem" disabled={!contextMenu.version.persisted || !!contextMenu.version.source && !cachedVideoIds.includes(contextMenu.version.id)} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(() => window.tpv.revealMedia(id)); }}>Show in Files…</button>
     </div>}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
-      singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds) => {
+      singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds, adjustments) => {
       if (supersededVersions.has(queueVersion.id)) throw new Error(SUPERSEDED_RECORDING);
       if (missingLocalMedia.has(queueVersion.id)) throw new Error('The source file is unavailable. Relink it in Song Library before queueing.');
       let queueNotice = '';
@@ -1719,12 +1795,12 @@ function App() {
         singerCreated,
         addRequest: async singerId => {
           const result = queueVersion.partyTymeReceipt
-            ? await window.tpv.partyTyme.request({...queueVersion.partyTymeReceipt,singerId,additionalSingerIds,requestId:crypto.randomUUID()})
+            ? await window.tpv.partyTyme.request({...queueVersion.partyTymeReceipt,singerId,additionalSingerIds,adjustments,requestId:crypto.randomUUID()})
             : queueVersion.karaFunReceipt
-            ? await window.tpv.karaFun.request({ ...queueVersion.karaFunReceipt, singerId, additionalSingerIds, requestId: crypto.randomUUID() })
+            ? await window.tpv.karaFun.request({ ...queueVersion.karaFunReceipt, singerId, additionalSingerIds, adjustments, requestId: crypto.randomUUID() })
             : queueVersion.youtubeSearchReceipt
-            ? await window.tpv.youtubeSearch.request({ ...queueVersion.youtubeSearchReceipt, singerId, additionalSingerIds, requestId: crypto.randomUUID() })
-            : await requestLibrarySong(queueVersion, singerId, crypto.randomUUID(), window.tpv, additionalSingerIds);
+            ? await window.tpv.youtubeSearch.request({ ...queueVersion.youtubeSearchReceipt, singerId, additionalSingerIds, adjustments, requestId: crypto.randomUUID() })
+            : await requestLibrarySong(queueVersion, singerId, crypto.randomUUID(), window.tpv, additionalSingerIds, adjustments);
           if (result.ok && result.versionId) setSelectedVersionId(result.versionId);
           queueNotice = result.notice || ''; return result;
         },

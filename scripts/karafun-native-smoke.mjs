@@ -16,7 +16,7 @@ const profile = join(dir, 'profile'), stage = join(dir, 'app');
 await mkdir(profile); await mkdir(join(stage, 'main'), { recursive: true });
 const canonicalProfile = await realpath(profile);
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ boothName: 'Native QA', hostHandle: 'native-qa', hostSetupPending: false,
-  autoAdvance: false, autoBumper: false, bumperOnLaunch: false, desktopUpdateMode: 'off', masterVolume: 0,
+  autoStartQueued: false, autoAdvance: false, autoBumper: false, bumperOnLaunch: false, desktopUpdateMode: 'off', masterVolume: 0,
   sharedCatalogEnabled: false, providerCatalogEnabled: false, youtubeSearchEnabled: false }));
 function kit(parts) {
   const data = Buffer.alloc(4 + parts.length * 5 + parts.reduce((sum, [, bytes]) => sum + 9 + bytes.length, 0));
@@ -34,7 +34,7 @@ try {
   const audio = await readFile(ogg);
   const media = kit([[1, xml], ...[7, 8, 9, 10, 11].map(id => [id, audio])]), mediaPath = join(dir, 'synthetic.kit'); await writeFile(mediaPath, media);
   const md5 = createHash('md5').update(media).digest('hex');
-  await build({ entryPoints: [join(repo, 'src/main/index.ts')], outfile: join(stage, 'main/index.cjs'), bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron'],
+  await build({ entryPoints: [join(repo, 'src/main/index.ts')], outfile: join(stage, 'main/index.cjs'), bundle: true, platform: 'node', format: 'cjs', target: 'node24', external: ['electron', 'cpu-features', '*.node'],
     plugins: [{ name: 'synthetic-account-only', setup(builder) {
       builder.onResolve({ filter: /karafun-account-auth$/ }, () => ({ path: 'synthetic-auth', namespace: 'tpv-qa' }));
       builder.onLoad({ filter: /.*/, namespace: 'tpv-qa' }, () => ({ contents: 'exports.authenticateKaraFunAccount=async()=>({sessionKey:"synthetic-test-session"});', loader: 'js' }));
@@ -45,7 +45,10 @@ try {
   // gains/source counts. There is no production debug global or account hook.
   const displayHtml = join(stage, 'ui/src/display/index.html');
   await build({ entryPoints: [join(repo, 'src/display/index.ts')], outfile: join(stage, 'ui/assets/native-mix-qa.js'), bundle: true, platform: 'browser', format: 'esm',
-    banner: { js: `globalThis.__tpvAudioContexts=[];const NativeContext=globalThis.AudioContext;globalThis.AudioContext=class extends NativeContext {
+    banner: { js: `const NativeNode=globalThis.AudioWorkletNode;globalThis.AudioWorkletNode=class extends NativeNode {
+constructor(ctx,...args){super(ctx,...args);const analyser=ctx.createAnalyser();analyser.fftSize=8192;
+this.connect(analyser);globalThis.qaSpectrum=analyser;}};
+globalThis.__tpvAudioContexts=[];const NativeContext=globalThis.AudioContext;globalThis.AudioContext=class extends NativeContext {
 constructor(...args){super(...args);this.qaGains=[];this.qaSources=[];globalThis.__tpvAudioContexts.push(this);}
 createGain(){const gain=super.createGain();this.qaGains.push(gain);return gain;}
 createBufferSource(){const source=super.createBufferSource();this.qaSources.push(source);return source;}};` } });
@@ -91,12 +94,19 @@ require(process.env.TPV_NATIVE_QA_ENTRY);`);
   await discovered.dblclick();
   const dialog = host.getByRole('dialog', { name: 'Add to Queue', exact: true });
   await dialog.getByRole('combobox').selectOption('__new__'); await dialog.getByLabel('New singer name').fill('Native QA');
+  await dialog.getByLabel('Key (semitones)').fill('2');
+  await dialog.getByLabel('Tempo (%)').fill('90');
   await dialog.getByRole('button', { name: 'Add to Queue', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.karaFun.preparations()).some(item => item.phase === 'ready'));
+  await dialog.waitFor({ state: 'hidden', timeout: 6000 }).catch(async err => {
+    throw new Error('Synthetic submission failed: ' + await dialog.innerText() + err.message);
+  });
+  await waitForHostCondition(host, async () => !!(await window.tpv.getState()).stagedRequestId);
   let show = await host.evaluate(() => window.tpv.getState());
   assert.equal(show.requests.filter(request => request.status === 'staged').length, 1); assert.equal(show.playback, null); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/display/'))?.hide());
   assert.equal(show.versions[0].source.provider, 'karafun'); assert.equal(JSON.stringify(show).includes('synthetic-test-session'), false); assert.equal(JSON.stringify(show).includes('https://'), false);
-  assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
+  const started = await host.evaluate(() => window.tpv.playPause());
+  assert.equal(started.ok, true, JSON.stringify(started));
   await waitForHostCondition(host, async () => { const timeline = await window.tpv.getTimeline(); return timeline.seekable && timeline.position > .2; }, undefined, {timeout:10000});
   const singer = app.windows().find(page => page !== host); assert.ok(singer);
   assert.equal(await singer.locator('#karafun-lyrics').isVisible(), true);
@@ -122,6 +132,32 @@ require(process.env.TPV_NATIVE_QA_ENTRY);`);
   const levels = await singer.evaluate(() => { const context = globalThis.__tpvAudioContexts.find(context => context.qaSources.length === 5); return { levels: context.qaGains.map(node => node.gain.value), sources: context.qaSources.length }; });
   assert.deepEqual(levels.levels.slice(1), [1, 0, 1, 1, 0]); assert.ok(Math.abs(levels.levels[0] - .31) < .001); assert.equal(levels.sources, sourcesBefore);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback.status, 'playing', 'Mix and volume leave transport playing');
+  await waitForHostCondition(host, async () => {
+    const state = await window.tpv.trackAdjustments.get();
+    return state.key.state === 'ready' && state.key.value === 2 && state.tempo.state === 'ready' && state.tempo.value === 90;
+  });
+  await singer.evaluate(() => {
+    const ctx = globalThis.__tpvAudioContexts.find(context => context.qaSources.length === 5);
+    globalThis.qaStemRates = () => ctx.qaSources.slice(-5).map(s => s.playbackRate.value);
+  });
+  for (const [kind, value] of [['tempo', 125], ['key', -3]]) {
+    const generation = (await host.evaluate(() => window.tpv.trackAdjustments.get())).generation;
+    await host.evaluate(input => window.tpv.trackAdjustments.apply(input), { generation, kind, value });
+    await waitForHostCondition(host, async ({ kind, value }) => {
+      const state = (await window.tpv.trackAdjustments.get())[kind];
+      return state.state === 'ready' && state.value === value;
+    }, { kind, value });
+  }
+  assert.deepEqual(await singer.evaluate(() => globalThis.qaStemRates()), Array(5).fill(1.25));
+  await singer.waitForFunction(() => {
+    const analyser = globalThis.qaSpectrum;
+    if (!analyser) return false;
+    const levels = new Float32Array(analyser.frequencyBinCount);
+    analyser.getFloatFrequencyData(levels);
+    let peak = 1;
+    for (let i = 2; i < levels.length; i++) if (levels[i] > levels[peak]) peak = i;
+    return levels[peak] > -60 && Math.abs(peak * analyser.context.sampleRate / analyser.fftSize - 330 * 2 ** (-3 / 12)) < 24;
+  }, null, { timeout: 6000 });
   // Keyboard changes also work when the preview's singer window is hidden.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().includes('/display/')).close());
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback.status, 'playing', 'Hiding singer display leaves transport playing');

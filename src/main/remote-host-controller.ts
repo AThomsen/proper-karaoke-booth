@@ -10,6 +10,7 @@ import type { SingerStaticHandler } from './remote-static';
 type TlsFile = 'certificate' | 'privateKey';
 type Options = {
   file: string; authority: RemoteHostAuthority; staticHandler: () => SingerStaticHandler;
+  availabilityChanged?(): void;
   pickFile(kind: TlsFile): Promise<string | null>;
 };
 
@@ -34,12 +35,16 @@ export class RemoteHostController {
   }
 
   load(): Promise<void> { return this.credentials.load(); }
+  get liveUrl(): string | null { return this.url; }
   running(): boolean { return !!this.pending || !!this.transport || !!this.closing; }
   status(): RemoteHostSettingsStatus {
     return { username: this.credentials.username(), url: this.url, interfaces: interfaces(),
+      ...(this.credentials.canRevealPassword() && { canRevealPassword: true }),
       certificate: this.files.certificate ? basename(this.files.certificate) : '',
       privateKey: this.files.privateKey ? basename(this.files.privateKey) : '' };
   }
+
+  revealPassword(): Promise<string> { return this.credentials.revealPassword(); }
 
   async setCredentials(input: unknown): Promise<RemoteHostSettingsStatus> {
     await this.credentials.save(input);
@@ -90,7 +95,7 @@ export class RemoteHostController {
       } finally { key.fill(0); }
     })();
     try { await this.pending; return this.status(); }
-    finally { this.pending = null; }
+    finally { this.pending = null; this.options.availabilityChanged?.(); }
   }
 
   async stop(): Promise<RemoteHostSettingsStatus> {
@@ -103,6 +108,7 @@ export class RemoteHostController {
       });
       void this.closing.finally(() => { this.closing = null; }).catch(() => {});
     }
+    this.options.availabilityChanged?.();
     await this.closing;
     return this.status();
   }

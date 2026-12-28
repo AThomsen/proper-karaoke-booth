@@ -8,7 +8,7 @@ import { CONTROL_API_VERSION, CONTROL_DISCOVERY_NAME, CONTROL_LIMITS, ControlErr
 import { CONTROL_QUEUE_COMMANDS, parseControlQueueEnvelope } from './queue';
 import { parseControlLibraryQuery } from './library';
 import { CONTROL_ROOM_ACTIONS, parseControlRoomAction } from './room';
-import { CONTROL_DESKTOP_OPERATIONS, CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, CONTROL_QUIT_OPERATION, CONTROL_READ_OPERATIONS, parseControlOperation } from './operations';
+import { CONTROL_DESKTOP_OPERATIONS, CONTROL_INSTALL_OPERATION, CONTROL_PLAYBACK_OPERATIONS, CONTROL_QUIT_OPERATION, CONTROL_READ_OPERATIONS, CONTROL_SHOW_END_OPERATION, CONTROL_SHOW_STATUS_OPERATION, parseControlOperation } from './operations';
 import { CONTROL_SETTINGS_ACTIONS, controlSettingsDefinitions, parseControlSettingsAction } from './settings';
 import { controlHomeAssistantTokenJson, parseControlHomeAssistantStatus } from './home-assistant';
 
@@ -186,6 +186,16 @@ export class LocalControlServer{
             return { phase: 'quit-requested',
               message: 'KaraBooth accepted the quit request and is closing.' };
           }
+          if (operation.operation === CONTROL_SHOW_STATUS_OPERATION) {
+            if (!this.options.adapter.getEndShowStatus) throw new ControlError('unsupported', 'This host does not provide End Show status.');
+            return this.options.adapter.getEndShowStatus(signal);
+          }
+          if (operation.operation === CONTROL_SHOW_END_OPERATION) {
+            const { beginEndShow, isQueueControlEnabled } = this.options.adapter;
+            if (!beginEndShow || !isQueueControlEnabled?.() || !isPlaybackControlEnabled?.())
+              throw new ControlError('unsupported', 'End Show requires both queue and playback control on this host.');
+            return beginEndShow(operation, signal);
+          }
           if (!applyOperation) throw new ControlError('unsupported', 'This host does not provide desktop operations.');
           if (CONTROL_PLAYBACK_OPERATIONS.some(name => name === operation.operation) && !isPlaybackControlEnabled?.())
             throw new ControlError('unsupported', 'Playback changes are disabled on this host.');
@@ -207,10 +217,13 @@ export class LocalControlServer{
           reads:['capabilities','state','settings','settings-definitions','shortcuts',...(this.options.adapter.getQueue?['queue']:[]),...(this.options.adapter.getLibrary?['library']:[]),...(this.options.adapter.getRoom?['room']:[]),...(this.options.adapter.getHomeAssistant?['home-assistant']:[])],actions:{settings:!!this.options.adapter.openSettings,keybindings:!!this.options.adapter.openKeybindings},
           ...(this.options.adapter.applySettingsChange ? { settingsActions: CONTROL_SETTINGS_ACTIONS } : {}),
           ...(this.options.adapter.applyRoomAction ? { roomActions: CONTROL_ROOM_ACTIONS } : {}),
-          ...(this.options.adapter.applyOperation || this.options.adapter.prepareDesktopUpgrade || this.options.adapter.prepareQuit ? { operations: [
+          ...(this.options.adapter.applyOperation || this.options.adapter.prepareDesktopUpgrade || this.options.adapter.prepareQuit || this.options.adapter.getEndShowStatus || this.options.adapter.beginEndShow ? { operations: [
             ...(this.options.adapter.applyOperation ? [...CONTROL_READ_OPERATIONS, ...CONTROL_DESKTOP_OPERATIONS] : []),
             ...(this.options.adapter.prepareDesktopUpgrade ? [CONTROL_INSTALL_OPERATION] : []),
             ...(this.options.adapter.prepareQuit ? [CONTROL_QUIT_OPERATION] : []),
+            ...(this.options.adapter.getEndShowStatus ? [CONTROL_SHOW_STATUS_OPERATION] : []),
+            ...(this.options.adapter.beginEndShow && this.options.adapter.isQueueControlEnabled?.() &&
+              this.options.adapter.isPlaybackControlEnabled?.() ? [CONTROL_SHOW_END_OPERATION] : []),
             ...(this.options.adapter.applyOperation && this.options.adapter.isPlaybackControlEnabled?.() ? CONTROL_PLAYBACK_OPERATIONS : [])] } : {}),
           ...(this.options.adapter.getQueue ? { queueCommands: this.options.adapter.applyQueueCommand && this.options.adapter.isQueueControlEnabled?.() ? CONTROL_QUEUE_COMMANDS : [] } : {}),
           limits:{requestBytes:this.maxRequestBytes,responseBytes:this.maxResponseBytes,

@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { BrowserWindow } from 'electron';
-import { karaFunAccountReady, karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong } from '../domain/karafun';
+import { karaFunAccountReady, karaFunCatalogSongId, type KaraFunAccountStatus, type KaraFunSong, type ProviderSubscriptionState } from '../domain/karafun';
 import { libraryBpm, libraryDate, libraryMusicalKey } from '../domain/library-result-fields';
 import type { KaraFunSource } from '../domain/streaming-source';
-import { karaFunElements, karaFunEnvelopeOk, karaFunSessionHasSubscription, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
+import { karaFunElements, karaFunEnvelopeOk, karaFunSessionSubscription, karaFunSignedRequest, karaFunValue, parseKaraFunXml, type KaraFunXml } from './karafun-account-protocol';
 import type { ProviderCredentials, ProviderCredentialStore, ProviderReauthenticationStore } from './provider-credentials';
 import { KaraFunSessionVaultError, type KaraFunRememberedSession, type KaraFunSessionStore } from './karafun-session-vault';
 
@@ -43,6 +43,7 @@ export class KaraFunAccount {
   private guestPremiumRefresh: Promise<void> | null = null;
   private guestPremiumStatus = false;
   private guestPremiumEpoch = 0;
+  private subscription: ProviderSubscriptionState = 'unknown';
   private playbackDownloadWarning = false;
   constructor(private readonly dependencies: {
     onChange?: (value: KaraFunAccountStatus) => void;
@@ -52,38 +53,47 @@ export class KaraFunAccount {
     credentialStore?: ProviderCredentialStore;
     reauthentication?: ProviderReauthenticationStore;
   } = {}) {}
-  status(): KaraFunAccountStatus { return { ...this.current }; }
+  status(): KaraFunAccountStatus {
+    return { ...this.current, ...(this.current.state === 'connected' ? { subscription: this.subscription } : {}) };
+  }
   revision(): number { return this.current.revision; }
   accountScope(): string | null { return this.current.state === 'connected' ? this.scope : null; }
   /** Refresh actual account entitlement without changing playback's account
    * revision. Eligibility expires while an ordinary session remains connected. */
   guestPremiumAvailable(): boolean {
-    const scope = this.accountScope();
-    if (!scope || !karaFunAccountReady(this.current)) return false;
+    if (!this.accountScope() || !karaFunAccountReady(this.current)) return false;
     const now = this.premiumNow();
     if (now >= this.guestPremiumUntil) this.setGuestPremium(false);
-    if (now >= this.guestPremiumCheckAt && !this.guestPremiumRefresh) {
-      const revision = this.revision();
-      const current = () => revision === this.revision() && scope === this.accountScope() && !this.current.reauthenticationRequired &&
-        this.guestPremiumRefresh === refresh;
-      const refresh = this.operation(({ material }) => this.read('session/info',
-        material.clientId ? { client: material.clientId } : {}, material.sessionKey, AbortSignal.timeout(6000)))
-        .then(response => {
-          if (current()) this.recordGuestPremium(karaFunSessionHasSubscription(response));
-        }, error => {
-          if (current()) {
-            if (error instanceof KaraFunAccountError && error.code === 'invalid-response') {
-              this.guestPremiumUntil = 0;
-              this.setGuestPremium(false);
-            }
-            this.guestPremiumCheckAt = this.premiumNow() + GUEST_PREMIUM_RETRY_MS;
-          }
-        }).finally(() => {
-          if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
-        });
-      this.guestPremiumRefresh = refresh;
-    }
+    if (now >= this.guestPremiumCheckAt) void this.checkSubscription();
     return this.guestPremiumStatus;
+  }
+  async refreshSubscription(): Promise<KaraFunAccountStatus> {
+    await this.checkSubscription();
+    return this.status();
+  }
+  private checkSubscription(): Promise<void> | undefined {
+    const scope = this.accountScope();
+    if (!scope) return;
+    if (this.guestPremiumRefresh) return this.guestPremiumRefresh;
+    const revision = this.revision();
+    const current = () => revision === this.revision() && scope === this.accountScope() && this.guestPremiumRefresh === refresh;
+    const refresh = this.operation(({ material }) => this.read('session/info',
+      material.clientId ? { client: material.clientId } : {}, material.sessionKey, AbortSignal.timeout(6000)))
+      .then(response => {
+        if (current()) this.recordSubscription(karaFunSessionSubscription(response));
+      }, error => {
+        if (!current()) return;
+        if (error instanceof KaraFunAccountError && error.code === 'invalid-response') {
+          this.guestPremiumUntil = 0;
+          this.setGuestPremium(false);
+        }
+        this.guestPremiumCheckAt = this.premiumNow() + GUEST_PREMIUM_RETRY_MS;
+        this.setSubscription('unknown');
+      }).finally(() => {
+        if (this.guestPremiumRefresh === refresh) this.guestPremiumRefresh = null;
+      });
+    this.guestPremiumRefresh = refresh;
+    return refresh;
   }
   guestPremiumGeneration(): number {
     this.guestPremiumAvailable();
@@ -96,7 +106,13 @@ export class KaraFunAccount {
       this.guestPremiumEpoch++;
     }
   }
-  private recordGuestPremium(premium: boolean): void {
+  private setSubscription(subscription: ProviderSubscriptionState): void {
+    if (this.subscription === subscription) return;
+    this.subscription = subscription;
+    if (this.current.state === 'connected') this.notify();
+  }
+  private recordSubscription(subscription: ProviderSubscriptionState): void {
+    const premium = subscription === 'active';
     const now = this.premiumNow();
     // A renewal that finishes after a gap must retire previously issued
     // guest selection receipts even when the replacement proof is positive.
@@ -104,6 +120,7 @@ export class KaraFunAccount {
     this.guestPremiumUntil = premium ? now + GUEST_PREMIUM_PROOF_MS : 0;
     this.guestPremiumCheckAt = now + (premium ? GUEST_PREMIUM_PROOF_MS - GUEST_PREMIUM_RETRY_MS : GUEST_PREMIUM_PROOF_MS);
     this.setGuestPremium(premium);
+    this.setSubscription(subscription);
   }
   private clearGuestPremium(): void {
     this.guestPremiumUntil = 0;
@@ -152,7 +169,7 @@ export class KaraFunAccount {
     this.current = rest;
     this.notify();
   }
-  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; this.playbackDownloadWarning = false; this.clearGuestPremium(); try { await material?.dispose?.(); } catch {} }
+  private async forget(): Promise<void> { const material = this.material; this.material = null; this.scope = null; this.playbackDownloadWarning = false; this.clearGuestPremium(); this.subscription = 'unknown'; try { await material?.dispose?.(); } catch {} }
   async disconnect(): Promise<KaraFunAccountStatus> {
     this.controller?.abort(); this.controller = null; this.signingIn = null;
     // Enqueue forgetting before any new connection can save its own session.
@@ -204,7 +221,7 @@ export class KaraFunAccount {
         if (combined.aborted || revision !== this.revision()) return this.status();
         this.material = { sessionKey: saved.sessionKey, ...(saved.clientId ? { clientId: saved.clientId } : {}) };
         this.scope = saved.accountScope; this.persistence = 'os-protected';
-        this.recordGuestPremium(karaFunSessionHasSubscription(response)); this.publish('connected');
+        this.recordSubscription(karaFunSessionSubscription(response)); this.publish('connected');
       } catch (error) {
         if (combined.aborted || revision !== this.revision()) return this.status();
         if (error instanceof KaraFunAccountError && error.code === 'expired') {
@@ -280,7 +297,7 @@ export class KaraFunAccount {
         await this.dependencies.reauthentication?.clear().catch(() => {});
         if (combined.aborted || revision !== this.revision()) throw failure('cancelled');
         this.material = material; material = null; this.scope = scope; this.persistence = remembered ? 'os-protected' : 'memory-only';
-        this.recordGuestPremium(karaFunSessionHasSubscription(response));
+        this.recordSubscription(karaFunSessionSubscription(response));
         this.publish('connected', selectedCredentials && !credentialsSaved ? 'Signed in. The selected credentials could not be remembered securely.' :
           this.dependencies.sessionStore && !remembered
             ? replacedPrevious ? 'Signed in for this launch. Secure storage is unavailable.' : 'Signed in for this launch. A previous saved sign-in could not be replaced.'
@@ -361,19 +378,21 @@ export class KaraFunAccount {
       if (error instanceof KaraFunRouteUnauthorized && context.scope === this.accountScope()) {
         // A route can deny a request while the account session is still valid.
         // Check the accepted session before deleting the encrypted sign-in.
-        let expired = false, sessionVerified = false;
+        let expired = false, sessionInfo: KaraFunXml | undefined;
         try {
           const { clientId, sessionKey } = context.material;
-          await this.read('session/info', clientId ? { client: clientId } : {}, sessionKey);
-          sessionVerified = true;
+          sessionInfo = await this.read('session/info', clientId ? { client: clientId } : {}, sessionKey);
         } catch (reason) { expired = reason instanceof KaraFunAccountError && reason.code === 'expired'; }
         this.assertCurrent(context);
         if (!expired) {
-          if (error.playback && sessionVerified && error.httpStatus === 401) {
+          if (sessionInfo) this.recordSubscription(karaFunSessionSubscription(sessionInfo));
+          else this.setSubscription('unknown');
+          this.assertCurrent(context);
+          if (error.playback && sessionInfo && error.httpStatus === 401) {
             this.requirePlaybackSignIn();
             throw failure('playback-authorization');
           }
-          if (error.playback && sessionVerified) {
+          if (error.playback && sessionInfo) {
             this.offerPlaybackReconnect();
             throw failure('not-entitled');
           }

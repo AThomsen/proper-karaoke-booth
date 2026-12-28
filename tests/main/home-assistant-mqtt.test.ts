@@ -98,6 +98,7 @@ function desktop(brokerPort: number, displayName: string, beforeBumper?: (signal
   const deviceId = randomUUID();
   const controlKey = randomBytes(32).toString('base64url');
   const calls: HomeAssistantRoomAction[] = [];
+  const hostCalls: string[] = [];
   const bumperCalls: string[] = [];
   let bumper: { state: 'stopped' | 'starting' | 'playing'; available: boolean; canStart: boolean } =
     { state: 'stopped', available: true, canStart: true };
@@ -110,12 +111,14 @@ function desktop(brokerPort: number, displayName: string, beforeBumper?: (signal
       version: '0.0.1-test',
       room: {
         state: 'online', available: true, suggestedSlug: 'test-room',
-        slug: 'test-room', joinUrl: 'https://queue.example.net/test-room', message: '',
+        slug: 'test-room', joinUrl: 'https://queue.example.net/test-room', message: '', recoveryAvailable: false, recoveryExpiresAt: null,
       },
       queue: { queued: 3, pending: 2, truncated: false },
       playback: 'playing',
       bumper,
     }),
+    hostAction: async (id, value) => { hostCalls.push(id + '=' + value); },
+    enabled: id => id !== 'playback_stop',
     roomAction: action => { calls.push(action); },
     bumperAction: async (action, signal) => {
       bumperCalls.push(action);
@@ -127,7 +130,7 @@ function desktop(brokerPort: number, displayName: string, beforeBumper?: (signal
     bumper = { ...bumper, state, canStart: state === 'stopped' };
     publisher.bumperChanged(bumper);
   }
-  return { deviceId, controlKey, settings, publisher, calls, bumperCalls, setBumper, topic: (suffix: string) => topic(deviceId, suffix) };
+  return { deviceId, controlKey, settings, publisher, calls, hostCalls, bumperCalls, setBumper, topic: (suffix: string) => topic(deviceId, suffix) };
 }
 
 function signedCommand(deviceId: string, key: string, action: HomeAssistantRoomAction, requestId = randomUUID()) {
@@ -377,3 +380,39 @@ for (const revoke of ['permission', 'disconnect'] as const) {
     assert.equal(actions[1].signal.aborted, false);
   });
 }
+
+test('signed host actions require a separate permission, exact parameters, non-retained delivery and enabled IDs', {timeout:15000}, async t => {
+  const broker = await loopbackBroker();
+  const host = desktop(broker.port,'Synthetic booth');
+  const observer = connect({protocol:'mqtt',hostname:'127.0.0.1',port:broker.port,protocolVersion:5,reconnectPeriod:0});
+  t.after(async () => { await Promise.all([host.publisher.stop(),observer.endAsync(true)]); await broker.close(); });
+  const packets: IPublishPacket[] = [];
+  observer.on('message',(_name,_bytes,p) => packets.push(p));
+  await new Promise<void>((resolve,reject) => {observer.once('connect',()=>resolve());observer.once('error',reject);});
+  await observer.subscribeAsync(['host/reply','status'].map(host.topic),{qos:1});
+  const replies = () => packets.filter(p=>p.topic===host.topic('host/reply')).map(payload);
+  const send = (message:object,retain=false) => observer.publishAsync(host.topic('host/command'),JSON.stringify(message),{qos:1,retain});
+  function sign(action:string,value:string) {
+    const request_id=randomUUID(),sent_at=Math.floor(Date.now()/1000);
+    return {request_id,sent_at,action,value,signature:digest(host.controlKey,[host.deviceId,request_id,sent_at,'host',action,value])};
+  }
+  await host.publisher.configure(host.settings);
+  await waitFor(()=>host.publisher.status().state==='connected','first connection');
+  await send(sign('tempo','110'));
+  assert.deepEqual(host.hostCalls,[]);
+  await host.publisher.configure({...host.settings,allowControl:false,allowHostControls:true});
+  await waitFor(()=>host.publisher.status().state==='connected','host controls');
+  const command=sign('tempo','110');
+  await send(sign('tempo','98'),true);
+  await send({...command,value:'95'});
+  await send({...command,slug:'ignored'});
+  await send(sign('playback_stop','press'));
+  await send(command);
+  await waitFor(()=>replies().length===2,'first reply');
+  assert.equal(replies()[0].accepted,false);
+  assert.equal(replies()[1].signature,digest(host.controlKey,[host.deviceId,command.request_id,'host',null]));
+  assert.equal(replies()[1].accepted,true);
+  await send(command);
+  await waitFor(()=>replies().length===3,'receipt replay');
+  assert.deepEqual(host.hostCalls,['tempo=110']);
+});

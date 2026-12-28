@@ -56,6 +56,8 @@ import { SingerHistory, useSingerHistory } from './SingerHistory';
 import { SingerNotificationInvitation, SingerNotificationSettings, useSingerNotifications } from './SingerNotifications';
 import { SingerNotificationBadge, SingerNotificationCenter, SingerNotificationToast, useSingerInbox } from './SingerInbox';
 import { playbackDeferralMessage } from '../remote/playback-deferral';
+import { RoomAppBanner } from '../remote/RoomAppBanner';
+import { GuestQueueManagement } from '../remote/GuestQueueManagement';
 import { SingerLiveActivitySetting, useSingerLiveActivity } from './SingerLiveActivity';
 import { SingerApplause, useSingerApplause } from './SingerApplause';
 import { SingerAccountProfile } from './SingerProfileDetailsEditor';
@@ -64,7 +66,8 @@ import { SingerVibeSetting, type SingerVibe, type SingerAppearance } from './Sin
 import { SingerSettingsDisclosure } from './SingerSettingsDisclosure';
 import { saveAccountName, type MobileAccount, type SignedInAccount } from './account';
 import { useAndroidSingerBack, useSingerNavigation, type SingerDrawer, type SingerScreen } from './singer-navigation';
-import { supportsSingerRequestAdjustments, TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
+import { TRACK_ADJUSTMENT_LIMITS } from '../shared/track-adjustments';
+import { roomSupportsRequestAdjustments } from '../remote/request-adjustments';
 import '@fontsource/nunito-sans/latin-400.css';
 import '@fontsource/nunito-sans/latin-500.css';
 import '@fontsource/nunito-sans/latin-700.css';
@@ -95,6 +98,7 @@ type WorkspaceProps = {
   onAccountSessionEnded?: (token: string) => void;
   onAccountUpdated?: (token: string, account: MobileAccount) => void;
   roomInvite?: RoomInviteRequest;
+  webInviteSlug?: string;
   vibe?: SingerVibe;
   onVibeChange?: (value: SingerVibe) => void;
   appearance?: SingerAppearance;
@@ -220,7 +224,7 @@ function useBrowseResults(sources: BrowseSource[], query: string, active: boolea
 
 export function SingerWorkspace({
   accountSession, accountDashboardRequest, accountStatus, onRetryAccount, onSignIn, onSignOut,
-  onAccountSessionEnded, onAccountUpdated, roomInvite, kioskRoom, onKioskDone,
+  onAccountSessionEnded, onAccountUpdated, roomInvite, webInviteSlug, kioskRoom, onKioskDone,
   vibe = 'blue', onVibeChange, appearance, onAppearanceChange, notificationInvitationBlocked, connectCohost,
 }: WorkspaceProps = {}) {
   const account = accountSession?.account;
@@ -327,7 +331,7 @@ export function SingerWorkspace({
   }, [cohostRoom, connectCohost, accountSession?.token]);
   const subscribeCohost = useCallback((listener: () => void) => cohost ? cohost.subscribe(listener) : () => {}, [cohost]);
   const cohostState = useSyncExternalStore(subscribeCohost, () => cohost?.getState() ?? cohostUnavailable);
-  const cohostEnabled = cohostState.kind !== 'unavailable';
+  const cohostEnabled = cohostState.kind !== 'unavailable' && !cohostState.snapshot.queueOnly;
   const cohostPreviouslyEnabled = useRef(false);
 
   useLayoutEffect(() => {
@@ -1089,16 +1093,16 @@ export function SingerWorkspace({
   const sheetCanQueue = !!sheetSong;
   const preferencesApplied = useRef<{ sheet: Sheet; songId: string; edited: boolean } | undefined>(undefined);
   const adjustmentWrite = useRef(0);
+  const supportsRequestAdjustments = roomSupportsRequestAdjustments(snapshot, sheetSong?.source, sheetSong?.metadata?.requestAdjustmentsUnavailable);
   useEffect(() => {
     if (sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
     if (preferencesApplied.current?.sheet !== sheet || preferencesApplied.current.songId !== sheetSong.id)
       preferencesApplied.current = { sheet, songId: sheetSong.id, edited: false };
-    if (preferencesApplied.current.edited || !snapshot?.requestAdjustments || !supportsSingerRequestAdjustments(sheetSong.source, sheetSong.metadata?.requestAdjustmentsUnavailable)) return;
+    if (preferencesApplied.current.edited || !supportsRequestAdjustments) return;
     const preference = findSongPreference(book.data, saveRecording(sheetSong));
     setRequestKey(preference?.key); setRequestTempo(preference?.tempo);
-  }, [sheet, sheetSong?.id, snapshot?.requestAdjustments, book.data.preferences, account, accountBook.ready]);
-  const canAdjustRequest = !kiosk && roomLive && !!snapshot?.requestAdjustments && sheetCanQueue &&
-    supportsSingerRequestAdjustments(sheetSong?.source, sheetSong?.metadata?.requestAdjustmentsUnavailable);
+  }, [sheet, sheetSong?.id, supportsRequestAdjustments, book.data.preferences, account, accountBook.ready]);
+  const canAdjustRequest = !kiosk && roomLive && sheetCanQueue && supportsRequestAdjustments;
   function rememberAdjustment(key: number | undefined, tempo: number | undefined) {
     if (!canAdjustRequest || !detailRecording || sheet?.kind !== 'song' || !sheetSong || account && !accountBook.ready) return;
     const nextKey = key === 0 ? undefined : key;
@@ -1183,6 +1187,8 @@ export function SingerWorkspace({
         {joined && room && guest ? <>
           <p className="mobile-quiet">{label}</p>
           {!drawerView && <SingerNotificationInvitation controller={notifications} />}
+          {!drawerView && cohost && cohostState.kind !== 'unavailable' && cohostState.snapshot.queueOnly &&
+            <GuestQueueManagement key={room.number} connection={cohost} state={cohostState} live={roomLive} />}
           {stage && <>
             {drawerView && playing && <><h2 className="singer-subheading">Now Playing</h2>
               <NowButton playing={playing} live={roomLive} onClick={openNowPlaying} onOpenSong={opener => openPlayingSong(playing, opener)} onOpenProfile={kiosk ? undefined : openRoomProfile} /></>}
@@ -1242,6 +1248,7 @@ export function SingerWorkspace({
 
   return <div ref={drawerHost} className={'mobile-app singer-workspace' + (tab === 'playing' ? ' singer-player-open' : '')}
     data-mode="singer" data-dock={showTabs} data-keyboard={softKeyboard} data-drawer-swipes={!drawerSwipeBlocked}>
+    {webInviteSlug && sheet?.kind !== 'join' && !softKeyboard && <RoomAppBanner slug={webInviteSlug} />}
     <main className={'singer-workspace-main' + (tab === 'profile' ? ' singer-account-main' : '') +
       (playlistDetail || tab === 'playback' ? ' ion-content-scroll-host' : '')} ref={workspace}
       onScroll={event => { if (scrollKey) scrollOffsets.current.set(scrollKey, event.currentTarget.scrollTop); }}>
@@ -1785,6 +1792,7 @@ export function SingerWorkspace({
       }}
       focusField={sheet.kind === 'name' ? 'select' : sheet.kind === 'playlist' ||
         (sheet.kind === 'join' && !sheet.automatic && !joinView?.joinUncertain && !joinUnavailable)}>
+      {sheet.kind === 'join' && sheet.slug === webInviteSlug && <RoomAppBanner slug={sheet.slug} />}
       {sheet.kind === 'notifications' ? <SingerNotificationCenter controller={inbox} onOpenProfile={openRoomProfile} onOpenQueue={joined ? () => changeTab('queue') : undefined} /> : sheet.kind === 'room-rules' ? roomRules?.acceptedAt === null && roomRules.version === ROOM_RULES_VERSION ? <form onSubmit={event => {
         event.preventDefault();
         if (!room || !rulesAgreed || !roomLive) return;

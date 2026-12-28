@@ -1,3 +1,4 @@
+import { TRACK_ADJUSTMENT_LIMITS, type SingerRequestAdjustments } from '../shared/track-adjustments';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Singer, Version } from '../domain/index';
 import type { SingerChoice } from './request-singer';
@@ -8,13 +9,15 @@ export type { SingerChoice } from './request-singer';
 export function SongRequestDialog({ version, singers, onSubmit, onClose }: {
   version: Version;
   singers: Singer[];
-  onSubmit: (singer: SingerChoice, singerCreated: (id: string) => void, partners: readonly string[]) => Promise<void>;
+  onSubmit: (singer: SingerChoice, singerCreated: (id: string) => void, partners: readonly string[], adjustments?: SingerRequestAdjustments) => Promise<void>;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [singerId, setSingerId] = useState('');
   const [newName, setNewName] = useState('');
   const [partners, setPartners] = useState<string[]>([]);
+  const [key, setKey] = useState('');
+  const [tempo, setTempo] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { dialog.current?.showModal(); return () => dialog.current?.close(); }, []);
@@ -24,7 +27,8 @@ export function SongRequestDialog({ version, singers, onSubmit, onClose }: {
     if (saving || (singerId === '__new__' && !name)) return;
     setSaving(true); setError('');
     try {
-      await onSubmit(singerId === '__new__' ? { newSingerName: name } : { singerId: singerId || null }, id => { setSingerId(id); setNewName(''); }, partners);
+      await onSubmit(singerId === '__new__' ? { newSingerName: name } : { singerId: singerId || null }, id => { setSingerId(id); setNewName(''); }, partners,
+        key || tempo ? { ...(key ? { key: Number(key) } : {}), ...(tempo ? { tempo: Number(tempo) } : {}) } : undefined);
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -47,6 +51,18 @@ export function SongRequestDialog({ version, singers, onSubmit, onClose }: {
         <input autoFocus required maxLength={100} autoComplete="off" value={newName} onChange={event => setNewName(event.target.value)} />
       </label>}
       <QueueSingerPartners singers={singers} primary={singerId} partners={partners} disabled={saving} onChange={setPartners} />
+      <fieldset className="request-adjustments" disabled={saving}>
+        <legend>Key &amp; Tempo</legend>
+        <label>Key (semitones)
+          <input type="number" min={TRACK_ADJUSTMENT_LIMITS.key.min} max={TRACK_ADJUSTMENT_LIMITS.key.max} step={1}
+            placeholder="Saved or 0" value={key} onChange={event => setKey(event.target.value)} />
+        </label>
+        <label>Tempo (%)
+          <input type="number" min={TRACK_ADJUSTMENT_LIMITS.tempo.min} max={TRACK_ADJUSTMENT_LIMITS.tempo.max} step={1}
+            placeholder="Saved or 100" value={tempo} onChange={event => setTempo(event.target.value)} />
+        </label>
+        <small>For this request only. Leave blank to use saved values.</small>
+      </fieldset>
       {error && <p role="alert">Could not add request: {error}</p>}
       <div className="settings-actions">
         <button type="button" onClick={onClose} disabled={saving}>Cancel</button>

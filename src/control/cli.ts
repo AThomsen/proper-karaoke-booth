@@ -11,7 +11,7 @@ import { formatControlCompletions, renderControlCompletion } from './cli-complet
 import { controlCompletionUpdateHint, installControlCompletion, resolveCompletionShell } from './cli-completion-install';
 import { formatCliOutput } from './cli-output';
 import type { DiscoveryAccess } from './discovery';
-import { CONTROL_QUIT_OPERATION } from './operations';
+import { CONTROL_QUIT_OPERATION, CONTROL_SHOW_END_OPERATION, CONTROL_SHOW_STATUS_OPERATION } from './operations';
 import { CONTROL_LIMITS, ControlError } from './protocol';
 import { parseControlQueueEnvelope } from './queue';
 import { parseControlRoomAction } from './room';
@@ -108,7 +108,11 @@ async function queueRequest(client: LocalControlClient, action: string, [id, ver
   if (!record(baseline)) throw invalidResponse();
   const { revision, showId, hostEpoch } = baseline;
   const singers = { singerId: flags['--singer'] ?? null, ...(additionalSingerIds ? { additionalSingerIds } : flags['--co-singer'] || action === 'edit' ? { coSingerId: flags['--co-singer'] ?? null } : {}) };
-  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers }
+  const adjustments = {
+    ...(flags['--key'] !== undefined ? { key: /^[+-]?\d+$/.test(flags['--key']) ? Number(flags['--key']) : NaN } : {}),
+    ...(flags['--tempo'] !== undefined ? { tempo: /^\d+$/.test(flags['--tempo']) ? Number(flags['--tempo']) : NaN } : {}),
+  };
+  const command = action === 'add' ? { type: 'request', requestId: randomUUID(), versionId: id, ...singers, ...(Object.keys(adjustments).length ? { adjustments } : {}) }
     : action === 'edit' ? { type: 'editRequest', requestId: id, versionId, ...singers }
     : action === 'reset-order' ? { type: 'resetQueueOrder' }
     : { type: queueTypes[action as keyof typeof queueTypes], requestId: id,
@@ -153,7 +157,9 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       return client.library(arg, flags['--cursor'] ?? second, flags['--limit']);
     case 'queue': return queueRequest(client, action, parsed.operands, flags, io.input);
     case 'room': return client.room(action === 'status' ? undefined : parseControlRoomAction({ action, ...(arg ? { slug: arg } : {}) }));
-    case 'home-assistant': return client.homeAssistant(Boolean(flags['--include-token']));
+    case 'controller': return client.operation({ operation: 'controller.' + action });
+    case 'home-assistant': return action === 'status' ? client.homeAssistant(Boolean(flags['--include-token']))
+      : client.operation({ operation: 'home-assistant.' + action });
     case 'settings': return settingsRequest(client, action, arg, second, Boolean(flags['--include-private-paths']));
     case 'open': return client.open(action as 'settings' | 'keybindings');
     case 'shortcuts': {
@@ -164,15 +170,31 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
       const value = await client.get('shortcuts');
       return action === 'list' ? value : { ...value, result: { action: arg, bindings: valueAt(value.result, arg) } };
     }
+    case 'show': {
+      if (action === 'status') return client.operation({ operation: CONTROL_SHOW_STATUS_OPERATION });
+      const baseline = (await client.get('queue')).result;
+      if (!record(baseline) || typeof baseline.showId !== 'string' || typeof baseline.hostEpoch !== 'string') throw invalidResponse();
+      return client.operation({ operation: CONTROL_SHOW_END_OPERATION, confirmed: true, showId: baseline.showId, hostEpoch: baseline.hostEpoch });
+    }
     case 'playback':
       return client.operation({ operation: 'playback.' + action,
         ...(action === 'play' && arg ? { versionId: arg } : {}),
-        ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}) });
+        ...(action === 'seek' ? { position: arg.trim().length ? Number(arg) : NaN } : {}),
+        ...(action === 'rewind' || action === 'forward' ? { seconds: arg ? Number(arg) : 10 } : {}) });
     case 'bumper': return client.operation({ operation: 'bumper.' + action });
     case 'quit': return client.operation({ operation: CONTROL_QUIT_OPERATION });
+    case 'incidents':
+    case 'invalid': {
+      const operation = group + '.' + action;
+      if (action === 'list') return client.operation({ operation, page: pageNumber(flags['--page']) });
+      if (group === 'invalid') return client.operation({ operation, versionId: arg });
+      if (action === 'add') return client.operation({ operation, name: arg, details: second });
+      return client.operation({ operation, id: Number(arg), ...(action === 'feedback' ? { feedback: second } : { issueId: Number(second) }) });
+    }
+    case 'key':
     case 'tempo':
-      return client.operation({ operation: 'tempo.' + action,
-        ...(action === 'set' ? { value: /^[0-9]+$/.test(arg) ? Number(arg) : NaN } : {}),
+      return client.operation({ operation: group + '.' + action,
+        ...(action === 'set' ? { value: (group === 'key' ? /^[+-]?[0-9]+$/ : /^[0-9]+$/).test(arg) ? Number(arg) : NaN } : {}),
         ...(action === 'save' ? { scope: flags['--scope'] ?? 'track' } : {}),
         ...(flags['--generation'] ? { generation: flags['--generation'] } : {}) });
     case 'singers':

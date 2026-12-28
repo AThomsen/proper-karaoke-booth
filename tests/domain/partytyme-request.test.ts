@@ -32,3 +32,14 @@ test('Party Tyme singer, age, identity and blacklist refusals leave no orphan re
     assert.equal(partyTymeRequest(state, song, null, 'r', DEFAULT_SETTINGS, ids, 0).result.ok, false);
     assert.equal(partyTymeRequest(state, { ...song, videoId: 'https://bad.test' }, null, 'r', DEFAULT_SETTINGS, ids, 0).result.ok, false);
 });
+
+test('Party Tyme carries both validated overrides and rejects an altered replay', () => {
+  const state = createInitialState('show', 'epoch');
+  const add = (base: typeof state, key: number) =>
+    partyTymeRequest(base, song, null, 'r', DEFAULT_SETTINGS, ids, 1000, undefined, [], { tempo: 80, key });
+  const queued = add(state, -4);
+  assert.deepEqual(queued.state.requests[0].adjustments, { tempo: 80, key: -4 });
+  assert.equal(add(queued.state, -4).result.ok, true);
+  assert.equal(add(queued.state, 1).result.ok, false);
+  assert.equal(add(state, 7).state, state);
+});

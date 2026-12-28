@@ -1,8 +1,9 @@
+import { scheduleShowTimer, type ShowTimer } from './show-timer';
 import { randomUUID } from 'node:crypto';
 import type { BumperOutput, BumperTrack } from './bumper-controller';
 
 export type BumperDisplayRequest = { id: string; action: 'start'; generation: string; src: string; volume: number; deviceId: string; fadeMs: number; position?: number } | { id: string; action: 'stop'; immediate?: boolean; fadeOutMs?: number };
-type Pending = { action: 'start' | 'stop'; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = { action: 'start' | 'stop'; resolve: () => void; reject: (error: Error) => void; timer: ShowTimer };
 
 /** Only pass acknowledgements from the currently authorised display renderer. */
 export class BumperDisplayOutput implements BumperOutput {
@@ -26,7 +27,7 @@ export class BumperDisplayOutput implements BumperOutput {
     if (typeof ack.id !== 'string' || typeof ack.ok !== 'boolean') return;
     const pending = this.pending.get(ack.id);
     if (!pending) return;
-    clearTimeout(pending.timer); this.pending.delete(ack.id);
+    pending.timer.cancel(); this.pending.delete(ack.id);
     if (ack.ok) pending.resolve();
     else pending.reject(new Error(typeof ack.error === 'string' ? ack.error.slice(0, 500) : 'Bumper playback failed.'));
   }
@@ -34,21 +35,21 @@ export class BumperDisplayOutput implements BumperOutput {
   displayDestroyed(): void {
     this.attached = false;
     for (const [id, pending] of this.pending) {
-      clearTimeout(pending.timer); this.pending.delete(id);
+      pending.timer.cancel(); this.pending.delete(id);
       if (pending.action === 'stop') pending.resolve();
       else pending.reject(new Error('The singer display closed.'));
     }
   }
   private request(request: BumperDisplayRequest): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = scheduleShowTimer(() => {
         this.pending.delete(request.id);
         reject(new Error('The singer display did not confirm that bumper audio stopped.'));
       }, this.timeoutMs);
       this.pending.set(request.id, { action: request.action, resolve, reject, timer });
       try { this.send(request); }
       catch (reason) {
-        clearTimeout(timer); this.pending.delete(request.id);
+        timer.cancel(); this.pending.delete(request.id);
         reject(reason instanceof Error ? reason : new Error(String(reason)));
       }
     });

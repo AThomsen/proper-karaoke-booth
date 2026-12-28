@@ -1,7 +1,7 @@
 /* global AudioWorkletProcessor, registerProcessor, sampleRate */
 class VideoPitchProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
-    return [{ name: 'semitones', defaultValue: 0, minValue: -6, maxValue: 6, automationRate: 'k-rate' }];
+    return [{ name: 'semitones', defaultValue: 0, minValue: -12, maxValue: 12, automationRate: 'k-rate' }];
   }
 
   constructor() {

@@ -35,7 +35,8 @@ export class QueuedMediaPreparation<Recording extends { versionId: string }, Val
     private readonly changed: () => void,
     private readonly failed: (recording: Recording, error: unknown) => void,
     private readonly keyFor: (recording: Recording) => string,
-    private readonly groupFor: (recording: Recording) => Group) {}
+    private readonly groupFor: (recording: Recording) => Group,
+    private readonly onFailure?: (recording: Recording, error: unknown) => void) {}
 
   reconcile(recordings: readonly Recording[], priorityId?: string): void {
     if (this.closed) return;
@@ -132,6 +133,7 @@ export class QueuedMediaPreparation<Recording extends { versionId: string }, Val
         // Preserve an existing readiness result during foreground verification.
         // A failed actual Play is returned to the transport with its own detail.
         if (background || result.phase === 'ready' || !this.results.has(key)) this.results.set(key, result);
+        if (result.phase === 'failed') this.onFailure?.(recording, result.error);
         if (background && result.phase === 'failed') this.failed(recording, result.error);
       }
       this.changed();
@@ -146,7 +148,7 @@ export class QueuedMediaPreparation<Recording extends { versionId: string }, Val
 
 export class QueuedCloudMedia extends QueuedMediaPreparation<CloudRecording, PreparedCloudMedia, CloudRecording['source']['provider']> {
   constructor(load: (recording: CloudRecording, signal: AbortSignal) => Promise<PreparedCloudMedia>,
-    changed: () => void, failed: (recording: CloudRecording, error: unknown) => void) {
-    super(load, changed, failed, recordingKey, recording => recording.source.provider);
+    changed: () => void, failed: (recording: CloudRecording, error: unknown) => void, onFailure?: (recording: CloudRecording, error: unknown) => void) {
+    super(load, changed, failed, recordingKey, recording => recording.source.provider, onFailure);
   }
 }

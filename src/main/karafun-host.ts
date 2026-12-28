@@ -1,3 +1,5 @@
+import { invalidRecording } from '../domain/invalid-tracks';
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
 import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '../domain';
@@ -27,7 +29,7 @@ export class KaraFunHost {
   private queue: QueuedVideoDownloads;
   constructor(private readonly account: Account, private readonly cache: KaraFunMediaCache, private readonly ports: {
     state(): ShowState; settings(): Settings; media(id: string): StoredMedia | undefined; songSeenBefore?(version: Version): boolean;
-    commit(state: ShowState, media?: StoredMedia[]): void; changed(): void;
+    commit(state: ShowState, media?: StoredMedia[]): void; changed(): void; failed?(versionId: string, reason: string): void;
     lookupCatalogDuets?(ids: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, boolean>>;
   }) {
     this.queue = new QueuedVideoDownloads(async id => { await this.prepare(id); return null; });
@@ -35,6 +37,8 @@ export class KaraFunHost {
   status(): KaraFunPreparation[] { return [...this.progress.values()]; }
   needsShutdownWait(): boolean { return this.operations.size > 0 || !!this.queue.snapshot().activeVersionId; }
   private report(value: KaraFunPreparation): void {
+    if (value.phase === 'failed' && this.progress.get(value.versionId)?.phase !== 'failed')
+      this.ports.failed?.(value.versionId, value.message ?? 'Preparation failed.');
     this.progress.delete(value.versionId); this.progress.set(value.versionId, value);
     while (this.progress.size > 100) this.progress.delete(this.progress.keys().next().value!);
     this.ports.changed();
@@ -85,7 +89,7 @@ export class KaraFunHost {
       const state = this.ports.state();
       if (state.policy.includeVersionIds !== null) return { status: 'ok', songs: [] };
       const blacklist = compileSongBlacklist(this.ports.settings());
-      const excludedIds = new Set(state.policy.excludeVersionIds);
+      const excludedIds = new Set([...state.policy.excludeVersionIds, ...state.versions.filter(v => invalidRecording(state, v)).map(v => v.id)]);
       const excludedSources = new Set(state.versions.flatMap(version => version.source?.provider === 'karafun' && excludedIds.has(version.id)
         ? [sourceKey(version.source)] : []));
       const songs = results.filter(song =>
@@ -113,7 +117,8 @@ export class KaraFunHost {
     if (status.reauthenticationRequired) return { ok: false, error: status.message ?? 'Re-authenticate KaraFun in Sources before requesting another recording.' };
     if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, error: 'Choose a current KaraFun search result.' };
     const input = value as Record<string, unknown>;
-    if (Object.keys(input).some(key => !['searchId', 'songId', 'catalog', 'singerId', 'coSingerId', 'additionalSingerIds', 'requestId'].includes(key)) ||
+    if ((input.adjustments !== undefined && !isSingerRequestAdjustments(input.adjustments)) ||
+        Object.keys(input).some(key => !['adjustments', 'searchId', 'songId', 'catalog', 'singerId', 'coSingerId', 'additionalSingerIds', 'requestId'].includes(key)) ||
         (input.singerId !== null && typeof input.singerId !== 'string') ||
         (input.coSingerId !== undefined && typeof input.coSingerId !== 'string') ||
         (input.additionalSingerIds !== undefined && (input.coSingerId !== undefined ||
@@ -122,7 +127,7 @@ export class KaraFunHost {
     if (!song) return { ok: false, error: 'Search KaraFun again before requesting this recording.' };
     const planned = karaFunRequest(this.ports.state(), { songId: song.songId, catalog: song.catalog, title: song.title, artist: song.artist, explicit: song.explicit, isDuet: song.isDuet, dateAdded: song.dateAdded },
       input.singerId, input.requestId, this.ports.settings(), { versionId: randomUUID(), commandId: randomUUID() }, Date.now(),
-      this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.coSingerId, input.additionalSingerIds);
+      this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.coSingerId, input.additionalSingerIds, input.adjustments);
     if (!planned.result.ok) return planned.result;
     this.ports.commit(planned.state); this.sync();
     return { ...planned.result, notice: 'Added to the TPV queue. KaraFun preparation runs in the background; press Play when ready.' };

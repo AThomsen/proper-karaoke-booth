@@ -1,3 +1,4 @@
+import { invalidRecording, type InvalidTrack } from './invalid-tracks';
 import { validStreamingSource, type StreamingSource } from './streaming-source';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import { futureRequestLimitMessage } from './future-request-limit';
@@ -14,7 +15,7 @@ import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFE
 import { validTrackDate } from './latest-tracks';
 import { sourceForVersion } from './source-visibility';
 import { availableSingerName } from './singer-names';
-import { isSingerRequestAdjustments, supportsSingerRequestAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
+import { isSingerRequestAdjustments, supportsPlaybackAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
 
 /** Pure show rules. Callers authenticate actors and must persist the returned state,
  * including receipt-only updates, before acknowledging a command. */
@@ -74,6 +75,7 @@ export type Envelope = { commandId: string; showId: string; hostEpoch: string; e
 export type Outcome = { ok: true; revision: number } | { ok: false; code: string; message: string; revision: number };
 type Receipt = { id: string; fingerprint: string; outcome: Outcome };
 export type ShowState = {
+  invalidTracks?: InvalidTrack[];
   showId: string; hostEpoch: string; revision: number;
   singers: Singer[]; versions: Version[]; requests: SongRequest[];
   policy: Policy; currentRound: number; finalTurnBegun: boolean; nextOrder: number;
@@ -147,7 +149,7 @@ export function versionAllowedByShowPolicy(policy: Policy, version: Pick<Version
     (!policy.ageRestricted || version.rating === 'clean');
 }
 function allowedVersion(state: ShowState, version: Version | undefined, blacklist: SongBlacklistMatcher): boolean {
-  return !!version && version.source?.provider !== 'singa' && !version.removedFromLibrary && versionAllowedByShowPolicy(state.policy, version) && !blacklist.isBlocked(version);
+  return !!version && !invalidRecording(state, version) && version.source?.provider !== 'singa' && !version.removedFromLibrary && versionAllowedByShowPolicy(state.policy, version) && !blacklist.isBlocked(version);
 }
 /** The same predicate must also guard catalog search and direct lookups. Host
  * blacklist rules remain in settings; they never become sticky show exclusions. */
@@ -416,7 +418,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           reject('INVALID', 'Choose whole-number key and tempo values within the supported ranges.'); break;
         }
         const version = state.versions.find(v => v.id === versionId)!;
-        if (cmd.adjustments && !supportsSingerRequestAdjustments(sourceForVersion(version), version.localFormat === 'tpvkit')) {
+        if (cmd.adjustments && !supportsPlaybackAdjustments(sourceForVersion(version))) {
           reject('NOT_AVAILABLE', 'Key and tempo changes are unavailable for this recording.'); break;
         }
         const request: SongRequest = { id: cmd.requestId, singerId: cmd.singerId,

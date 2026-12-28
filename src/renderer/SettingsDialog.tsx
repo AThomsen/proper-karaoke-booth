@@ -21,6 +21,7 @@ import { SingerBrandingSettings } from './SingerBrandingSettings';
 import { QueueDisplayActions, SingerDisplayActions, SingerIntermissionSettings, SingerQueueDisplaySettings } from './SingerQueueSettings';
 import { SettingsHelp } from './SettingsHelp';
 import { LiveQueuePreferenceActions } from './LiveQueuePreferenceActions';
+import { LiveQueueAdvancedOptions } from './LiveQueueAdvancedOptions';
 import { Tooltip } from './Tooltip';
 import { MetadataPreview } from './MetadataPreview';
 import { MediaToolSettings } from './MediaToolSettings';
@@ -333,9 +334,18 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
               <input id="future-requests-limit" type="number" min="0" max="50" step="1" required value={draft.maxFutureRequestsPerSinger} onChange={event => setDraft({ ...draft, maxFutureRequestsPerSinger: event.target.valueAsNumber })} />
             </div>
           </> },
-        { title: 'Live Queue', keywords: 'enable live queue remote queueing internet room discover nearby mobile guest invitation access QR code image', controls: <>
+        { title: 'Live Queue', keywords: 'enable live queue remote queueing internet room discover nearby mobile guest invitation access QR code image auto startup launch smart recovery reconnect crash restart advanced', controls: <>
           <LiveQueuePreferenceActions bridge={window.tpv.internetSessions} />
-          <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
+          <div className="settings-inline-help"><label className="settings-check">
+            <input type="checkbox" checked={draft.allowEveryoneQueueManagement}
+              onChange={event => setDraft({ ...draft, allowEveryoneQueueManagement: event.target.checked })} />
+            Let Guests Manage Queue
+          </label><SettingsHelp label="Guest queue management help"
+            text="Joined singers can reorder, approve, decline or remove waiting requests. Playback and room controls still require a co-host." /></div>
+          <label>Host handle<input value={draft.hostHandle} maxLength={48} placeholder="your-brand" autoCapitalize="none" spellCheck={false}
+            aria-describedby="host-handle-help" onChange={event => setDraft({ ...draft, hostHandle: event.target.value.toLowerCase() })} /></label>
+          <p id="host-handle-help" className="muted">Use this code for your next internet room. An open room keeps its current address. Availability is checked when the room opens. Your DJ or brand display name can be shared by multiple computers.</p>
+          <LiveQueueAdvancedOptions value={draft} onChange={patch => setDraft({ ...draft, ...patch })} />
           <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.showRoomQr} onChange={event => setDraft({ ...draft, showRoomQr: event.target.checked })} /> Show Live Queue QR code while online</label><SettingsHelp label="Room QR code help" text="Shows the join code while remote queueing is active. Guests can still use a copied link when this is off." /></div>
           <div className="settings-field">
             <div className="settings-control-help"><label htmlFor="room-qr-destination">Custom QR destination</label>
@@ -449,8 +459,13 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
         { keywords: 'available updates mechanism upgrade current version download install quit remind notify check now auto software', controls: <>
           <DesktopUpdateSettings mode={draft.desktopUpdateMode} onChange={desktopUpdateMode => setDraft({ ...draft, desktopUpdateMode })} />
           </> },
-        { id: 'analytics', title: 'Analytics', keywords: 'local show activity share report privacy consent telemetry private dashboard',
-          controls: <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} learnMore={() => window.tpv.showAnalyticsDocumentation()} /> },
+        { id: 'analytics', title: 'Analytics', keywords: 'incidents crash diagnostics local show activity share report privacy consent telemetry private dashboard',
+          controls: <>
+            <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} learnMore={() => window.tpv.showAnalyticsDocumentation()} />
+            <label className="settings-check"><input type="checkbox" checked={draft.shareIncidents}
+              onChange={event => setDraft({ ...draft, shareIncidents: event.target.checked })} /> Share incident summaries with the developer</label>
+            <p>Only category, app version and platform are sent for new incidents. Song, room, account, error details and feedback stay private. Open Window → Show Incident Logs to review them.</p>
+          </> },
     ] },
     { id: 'advanced', title: 'Advanced Settings', topics: [
         { id: 'api', title: 'API', keywords: 'local API and CLI control queue playback connection localhost authentication port', controls:

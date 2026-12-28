@@ -1,3 +1,4 @@
+import type { SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { Command } from '../domain/index';
 import type { CatalogRequestInput } from '../domain/catalog-request';
 import type { LibrarySearchVersion } from '../domain/unified-library';
@@ -7,8 +8,8 @@ type Result = { ok: boolean; error?: string; notice?: string; versionId?: string
 export function requestLibrarySong(version: LibrarySearchVersion, singerId: string | null, requestId: string, bridge: {
   requestCatalogTrack(input: CatalogRequestInput): Promise<Result>;
   command(command: Command): Promise<Result>;
-}, additionalSingerIds: readonly string[] = []): Promise<Result> {
-  const assignment = { singerId, requestId, ...(additionalSingerIds.length ? { additionalSingerIds } : {}) };
+}, additionalSingerIds: readonly string[] = [], adjustments?: SingerRequestAdjustments): Promise<Result> {
+  const assignment = { singerId, requestId, ...(adjustments ? { adjustments } : {}), ...(additionalSingerIds.length ? { additionalSingerIds } : {}) };
   return version.catalogTrack ? bridge.requestCatalogTrack({ track: version.catalogTrack, ...assignment }) :
     bridge.command({ type: 'request', versionId: version.id, ...assignment });
 }

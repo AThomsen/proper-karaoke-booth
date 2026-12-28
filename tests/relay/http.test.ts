@@ -12,6 +12,7 @@ import { MobileAccounts, SITE_ONLY_PASSWORD } from '../../src/relay/mobile-accou
 import { COHOST_EMAIL_GRANTS_HEADER, coHostEmailProof } from '../../src/relay/cohost-email-proof';
 import { RelayStore } from '../../src/relay/store';
 import { RelayBroker } from '../../src/relay/broker';
+import { HOST_ATTACHMENT_HEADER } from '../../src/relay/protocol';
 import { RelayRateLimits, startQueueRelayService } from '../../src/relay/http';
 import { version as appVersion } from '../../package.json';
 import { SINGER_INBOX_HEADER, SINGER_INBOX_HOST_HEADER } from '../../src/domain/singer-inbox';
@@ -24,6 +25,7 @@ import { ROOM_MODERATION_HOST_HEADER } from '../../src/domain/room-moderation';
 import { ROOM_RULES_ACCEPTED_HEADER, ROOM_RULES_CLIENT_HEADER, ROOM_RULES_HOST_HEADER, ROOM_RULES_VERSION } from '../../src/domain/room-rules';
 import { PHOTO_LIVE_HEADER, PHOTO_LIVE_HOST_HEADER, PHOTO_REVIEW_HEADER } from '../../src/domain/photo';
 import { createInitialState, type ShowState } from '../../src/domain';
+import { GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER, GUEST_REQUEST_ADJUSTMENTS_HEADER } from '../../src/shared/track-adjustments';
 import { DEFAULT_SETTINGS } from '../../src/domain/settings';
 import { dispatchInternetGuestCall, dispatchInternetGuestCallAsync, type InternetGuestCall } from '../../src/main/internet-queue-client';
 import { PermanentCoHosts } from '../../src/main/cohost-access';
@@ -36,11 +38,80 @@ const ownerId = randomUUID(), otherId = randomUUID();
 const owners = [{ id: ownerId, tokenSha256: createHash('sha256').update(token).digest('hex') },
   { id: otherId, tokenSha256: createHash('sha256').update(second).digest('hex') }];
 
+test('recovery host routes authenticate exact private capabilities and leave legacy callers unchanged', async () => fixture(async call => {
+  const recovery = { version: 1, secret: 'r'.repeat(43), attachment: 'h'.repeat(43) };
+  const opened = await call('/v1/relay/host/open', { slug: 'recovery-room', openId: randomUUID(), recovery }, { token });
+  assert.equal(opened.status, 200); const room = await opened.json(), identity = { roomId: room.roomId, generation: room.generation };
+  const headers = { [HOST_ATTACHMENT_HEADER]: recovery.attachment };
+  assert.equal(room.recovery.version, 1);
+  assert.equal((await call('/v1/relay/host/poll', identity, { token })).status, 403);
+  assert.equal((await call('/v1/relay/host/poll', identity, { token, headers: { [HOST_ATTACHMENT_HEADER]: [recovery.attachment, recovery.attachment] } })).status, 400);
+  const polled = await (await call('/v1/relay/host/poll', identity, { token, headers })).json();
+  assert.deepEqual(polled.requests, []); assert.equal(polled.recovery.version, 1);
+  const detached = await call('/v1/relay/host/detach', identity, { token, headers }); assert.equal(detached.status, 200);
+  assert.equal((await call('/v1/relay/lookup/recovery-room')).status, 200);
+  assert.equal((await (await call('/v1/relay/lookup/recovery-room')).json()).online, false);
+  assert.equal((await call('/v1/relay/host/poll', identity, { token, headers })).status, 409);
+  assert.equal((await call('/v1/relay/host/release', { ...identity, slug: room.slug }, { token })).status, 409);
+  const resume = { ...identity, secret: recovery.secret, attachment: 'n'.repeat(43), previousAttachment: recovery.attachment, operationId: randomUUID() };
+  assert.equal((await call('/v1/relay/host/recover', resume)).status, 401);
+  assert.equal((await call('/v1/relay/host/recover', { ...resume, actor: ownerId }, { token })).status, 400);
+  assert.equal((await call('/v1/relay/host/recover', resume, { token: second })).status, 403);
+  const resumed = await (await call('/v1/relay/host/recover', resume, { token })).json();
+  assert.equal(resumed.publicUrl, room.publicUrl); assert.equal(resumed.roomId, room.roomId);
+  assert.deepEqual(await (await call('/v1/relay/host/recover', resume, { token })).json(), resumed);
+  assert.equal((await call('/v1/relay/host/close', identity, { token, headers })).status, 403);
+  assert.equal((await call('/v1/relay/host/close', identity, { token, headers: { [HOST_ATTACHMENT_HEADER]: resume.attachment } })).status, 200);
+  assert.equal((await call('/v1/relay/host/recover', resume, { token })).status, 410);
+  assert.equal((await call('/v1/relay/host/release', { ...identity, slug: room.slug }, { token })).status, 200);
+  assert.equal((await call('/v1/relay/lookup/recovery-room')).status, 404);
+  const legacy = await (await call('/v1/relay/host/open', { slug: 'legacy-recovery', openId: randomUUID() }, { token })).json();
+  assert.equal(legacy.recovery, undefined);
+  const legacyIdentity = { roomId: legacy.roomId, generation: legacy.generation };
+  assert.equal((await call('/v1/relay/host/poll', legacyIdentity, { token })).status, 200);
+  assert.equal((await call('/v1/relay/host/close', legacyIdentity, { token })).status, 200);
+}));
+
 test('mobile endpoints remain disabled unless explicitly enabled', async () => fixture(async call => {
   assert.equal((await call('/v1/mobile/hosts', {}, { origin })).status, 404);
   assert.equal((await call('/v1/mobile/nearby')).status, 404);
   assert.equal((await call('/')).status, 200);
   assert.equal((await call('/join/legacy-room')).headers.get('location'), '/legacy-room');
+}));
+
+test('internet snapshots exchange all-source adjustments only between compatible peers', async () => fixture(async call => {
+  const { roomId, generation } = await (await call('/v1/relay/host/open', { slug: 'adjustment-room', openId: randomUUID() }, { token })).json();
+  const identity = { roomId, generation };
+  const guest = `/v1/relay/rooms/${roomId}/${generation}/guest/snapshot`;
+  const legacyHeaders = { 'x-tpv-guest-catalog': 'sources', 'x-tpv-guest-rotation': '1', 'x-tpv-song-offers': '1',
+    'x-tpv-guest-song-metadata': '1', 'x-tpv-guest-catalog-order': '1', 'x-tpv-guest-subscribed-catalog': '1',
+    [GUEST_REQUEST_ADJUSTMENTS_HEADER]: '1' };
+  const modernHeaders = { ...legacyHeaders, [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1' };
+  const poll = () => call('/v1/relay/host/poll', identity, { token });
+  assert.equal((await poll()).status, 200);
+  const snapshot = async (headers: Record<string, string>, flags: object) => {
+    const pending = call(guest, {}, { origin, token: second, headers });
+    const { requests } = await (await poll()).json();
+    assert.equal(requests.length, 1);
+    const body = { showId: 'show-00001', hostEpoch: 'epoch-0001', singerId: 'singer-0001', singerName: 'Guest',
+      revision: 0, catalog: [], catalogNextOffset: null, requests: [], ...flags };
+    assert.equal((await call('/v1/relay/host/reply', { ...identity, responses: [
+      { requestId: requests[0].requestId, status: 200, body },
+    ] }, { token })).status, 200);
+    const response = await pending;
+    assert.equal(response.status, 200);
+    return parseGuestSnapshot(await response.json());
+  };
+  const legacy = { requestAdjustments: true };
+  const modern = { ...legacy, requestAdjustmentsAllSources: true };
+  assert.equal((await snapshot(modernHeaders, modern)).requestAdjustmentsAllSources, true);
+  assert.equal((await snapshot(modernHeaders, legacy)).requestAdjustmentsAllSources, undefined);
+  const legacyClient = await snapshot(legacyHeaders, modern);
+  assert.equal(legacyClient.requestAdjustments, true);
+  assert.equal(legacyClient.requestAdjustmentsAllSources, undefined);
+  assert.equal((await snapshot({ [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1' }, modern)).requestAdjustments, undefined);
+  assert.equal((await snapshot({ ...modernHeaders, [GUEST_REQUEST_ADJUSTMENTS_ALL_SOURCES_HEADER]: '1, 1' }, modern)).requestAdjustmentsAllSources, undefined);
+  assert.equal((await snapshot(modernHeaders, { requestAdjustmentsAllSources: true })).requestAdjustmentsAllSources, undefined);
 }));
 
 test('room rules acknowledgements and screening capability are projected only to supported peers', async () => fixture(async call => {
@@ -384,6 +455,27 @@ test('co-host routing follows the authenticated desktop room mode and preserves 
   assert.deepEqual(await (await stillJoined).json(), { role: 'guest' });
   await poll('open');
   assert.equal((await call('/v1/relay/lookup/' + slug)).status, 200);
+}, false, true));
+test('queue management capability reaches only a desktop poll that negotiated support', async () => fixture(async call => {
+  const open = await call('/v1/relay/host/open', { slug: 'queue-management', openId: randomUUID() }, { token });
+  const { roomId, generation } = await open.json();
+  const identity = { roomId, generation };
+  const path = `/v1/relay/rooms/${roomId}/${generation}/guest/cohost`;
+  const poll = (supported: boolean) => call('/v1/relay/host/poll', identity, { token, headers: {
+    'x-tpv-cohost-mode': 'open', ...(supported && { 'x-tpv-guest-queue-management-host': '1' }),
+  } });
+  await poll(false);
+  const headers = { 'x-tpv-guest-queue-management': '1' };
+  assert.equal((await call(path, { guestQueueManagement: true }, { token: second, origin, headers })).status, 400);
+  for (const supports of [false, true, false]) {
+    const reply = call(path, {}, { token: second, origin, headers });
+    const { requests: [request] } = await (await poll(supports)).json();
+    assert.deepEqual(request.payload, supports ? { guestQueueManagement: true } : {});
+    const body = supports ? { role: 'queue', show: { showId: 'show-fixture', hostEpoch: 'host-fixture', revision: 0,
+      liveQueue: true, volume: 0, playback: null, singers: [], upcoming: [], pending: [] } } : { role: 'guest' };
+    await call('/v1/relay/host/reply', { ...identity, responses: [{ requestId: request.requestId, status: 200, body }] }, { token });
+    assert.deepEqual(await (await reply).json(), body);
+  }
 }, false, true));
 test('room contact forwards only the authorized account email and projects a boolean receipt', async () => {
   const email = 'singer@example.test';

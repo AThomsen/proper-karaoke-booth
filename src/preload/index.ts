@@ -12,8 +12,10 @@ import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/
 // reach unrelated main-process capabilities; main still validates every call.
 contextBridge.exposeInMainWorld('tpv', {
   applause: { trigger: () => ipcRenderer.invoke('host:applause-trigger') },
+  openProviderPlans: (provider: 'karafun' | 'partytyme') => ipcRenderer.invoke('host:provider-plans', provider),
   partyTyme: {
     status: () => ipcRenderer.invoke('host:partytyme-status'),
+    refreshSubscription: () => ipcRenderer.invoke('host:partytyme-refresh-subscription'),
     signIn: () => ipcRenderer.invoke('host:partytyme-connect'),
     retrySavedSignIn: () => ipcRenderer.invoke('host:partytyme-retry-sign-in'),
     signOut: () => ipcRenderer.invoke('host:partytyme-disconnect'),
@@ -55,6 +57,7 @@ contextBridge.exposeInMainWorld('tpv', {
   },
   karaFun: {
     status: () => ipcRenderer.invoke('host:karafun-status'),
+    refreshSubscription: () => ipcRenderer.invoke('host:karafun-refresh-subscription'),
     signIn: () => ipcRenderer.invoke('host:karafun-connect'),
     signInWithCredentials: () => ipcRenderer.invoke('host:karafun-connect-file'),
     retrySavedSignIn: () => ipcRenderer.invoke('host:karafun-retry-sign-in'),
@@ -66,12 +69,21 @@ contextBridge.exposeInMainWorld('tpv', {
     subscribe: (callback: (value: unknown) => void) => { const listener = (_event: unknown, value: unknown) => callback(value); ipcRenderer.on('host:karafun-account', listener); return () => ipcRenderer.removeListener('host:karafun-account', listener); },
   },
   getAppVersion: () => ipcRenderer.invoke('host:app-version'),
+  incidentAction: (input: unknown) => ipcRenderer.invoke('host:incident-action', input),
+  incidentDraft: (id: number) => ipcRenderer.invoke('host:incident-draft', id),
+  incidentWindow: (visible: boolean) => ipcRenderer.send('host:incident-window', visible),
+  onIncidentChange: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('host:incidents-changed', listener);
+    return () => ipcRenderer.removeListener('host:incidents-changed', listener);
+  },
   openEventLogs: (context: string) => ipcRenderer.invoke('host:open-event-logs', context),
   appReady: () => ipcRenderer.invoke('host:ui-ready'),
   refreshMenu: () => ipcRenderer.invoke('host:refresh-menu'),
   updateMenuContext: (value: WorkspaceMenuContext) => ipcRenderer.invoke('host:menu-context', value),
   toggleHostFullscreen: () => ipcRenderer.invoke('host:toggle-host-fullscreen'),
   getLocalControlStatus: () => ipcRenderer.invoke('host:control-status'),
+  editHomeAssistantEntities: (): Promise<void> => ipcRenderer.invoke('host:edit-home-assistant-entities'),
   getHomeAssistantMqttStatus: (): Promise<HomeAssistantMqttStatus> => ipcRenderer.invoke('host:home-assistant-mqtt-status'),
   saveHomeAssistantMqttSettings: (input: HomeAssistantMqttSettingsInput): Promise<HomeAssistantMqttStatus> =>
     ipcRenderer.invoke('host:home-assistant-mqtt-save', input),
@@ -80,10 +92,12 @@ contextBridge.exposeInMainWorld('tpv', {
   remoteHostController: {
     status: () => ipcRenderer.invoke('host:remote-controller-status'),
     setCredentials: (input: unknown) => ipcRenderer.invoke('host:remote-controller-credentials', input),
+    revealPassword: () => ipcRenderer.invoke('host:remote-controller-reveal-password'),
     chooseFile: (kind: unknown) => ipcRenderer.invoke('host:remote-controller-file', kind),
     start: (input: unknown) => ipcRenderer.invoke('host:remote-controller-start', input),
     stop: () => ipcRenderer.invoke('host:remote-controller-stop'),
     open: () => ipcRenderer.invoke('host:remote-controller-open'),
+    copyUrl: () => ipcRenderer.invoke('host:remote-controller-copy-url'),
   },
   showControlDocumentation: () => ipcRenderer.invoke('host:control-documentation'),
   installControlCli: () => ipcRenderer.invoke('host:install-control-cli'),
@@ -169,6 +183,8 @@ contextBridge.exposeInMainWorld('tpv', {
     check: input => ipcRenderer.invoke('host:check-track-adjustment', input),
   } satisfies TrackAdjustmentsBridge,
   getTimeline: () => ipcRenderer.invoke('host:get-timeline'),
+  seekRelative: (generation: string, offset: number) => ipcRenderer.invoke('host:seek-relative', generation, offset),
+  changePlaybackVolume: (action: string) => ipcRenderer.invoke('host:playback-volume', action),
   seek: (input: unknown) => ipcRenderer.invoke('host:seek', input),
   onTimeline: (callback: (value: unknown) => void) => {
     const listener = (_event: unknown, value: unknown) => callback(value);
@@ -241,6 +257,11 @@ contextBridge.exposeInMainWorld('tpv', {
   saveShortcuts: (value: unknown) => ipcRenderer.invoke('host:save-shortcuts', value),
   editShortcutsFile: () => ipcRenderer.invoke('host:edit-shortcuts-file'),
   playPause: () => ipcRenderer.invoke('host:play-pause'),
+  onIncidentNotice: (callback: (message: string) => void) => {
+    const listener = (_event: unknown, message: string) => callback(message);
+    ipcRenderer.on('host:incident-notice', listener);
+    return () => ipcRenderer.removeListener('host:incident-notice', listener);
+  },
   onShowNotice: (callback: (message: string, tone: 'info' | 'error', recovery?: import('../main/host-transport').MediaRecovery) => void) => {
     const listener = (_event: unknown, message: string, tone: 'info' | 'error', recovery?: import('../main/host-transport').MediaRecovery) =>
       callback(message, tone, recovery);
@@ -304,6 +325,7 @@ contextBridge.exposeInMainWorld('tpv', {
     status:()=>ipcRenderer.invoke('host:internet-status'),
     start:(input:unknown)=>ipcRenderer.invoke('host:internet-start',input),
     toggle:()=>ipcRenderer.invoke('host:internet-toggle'),
+    resume:()=>ipcRenderer.invoke('host:internet-resume'),
     chooseConnectionFile: () => ipcRenderer.invoke('host:internet-choose-connection'),
     stop:()=>ipcRenderer.invoke('host:internet-stop'),
     copyLink:()=>ipcRenderer.invoke('host:internet-copy'),
@@ -397,7 +419,8 @@ contextBridge.exposeInMainWorld('tpvDisplay', {
     ipcRenderer.on('display:seek', listener);
     return () => ipcRenderer.removeListener('display:seek', listener);
   },
-  shortcut: (action: string) => ipcRenderer.send('display:shortcut', action),
+  shortcut: (action: string, generation?: string) => ipcRenderer.send('display:shortcut', action, generation),
+  mediaSession: (action: string, generation: string) => ipcRenderer.send('display:media-session', action, generation),
   event: (event: unknown) => ipcRenderer.send('display:event', event),
   bumperAck: (value: unknown) => ipcRenderer.send('display:bumper-ack', value),
   bumperEvent: (value: unknown) => ipcRenderer.send('display:bumper-event', value),

@@ -136,3 +136,42 @@ test('status stays stopped during asynchronous protection and becomes ready only
     release();assert.equal((await starting).status,'ready');assert.equal(server.status().status,'ready');
   }finally{release();await server.stop();}
 }));
+
+test('End Show requires confirmation, authentication and both control permissions', async () => {
+  let queueEnabled = false, playbackEnabled = false, calls = 0;
+  const request = { operation: 'show.end', confirmed: true, showId: 'synthetic-show', hostEpoch: 'synthetic-epoch' };
+  await serverFixture(async (_server, discovery) => {
+    const post = (body: unknown, anonymous = false) => httpControl(discovery, '/v1/operations', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), anonymous,
+    });
+    assert.equal((await post(request, true)).status, 401);
+    assert.equal((await post({ ...request, confirmed: false })).status, 400);
+    assert.equal((await post({ ...request, hostEpoch: undefined })).status, 400);
+    assert.equal((await post(request)).status, 501);
+    queueEnabled = true;
+    assert.equal((await post(request)).status, 501);
+    queueEnabled = false;
+    playbackEnabled = true;
+    assert.equal((await post(request)).status, 501);
+    assert.equal(calls, 0);
+    assert.doesNotMatch(JSON.stringify((await httpControl(discovery, '/v1/capabilities')).body), /show\.end/);
+    queueEnabled = true;
+    assert.match(JSON.stringify((await httpControl(discovery, '/v1/capabilities')).body), /show\.end/);
+    const accepted = await post(request);
+    assert.equal(accepted.status, 200);
+    assert.match(JSON.stringify(accepted.body), /ending/);
+    assert.equal(calls, 1);
+    const status = await post({ operation: 'show.status' });
+    assert.equal(status.status, 200);
+    assert.match(JSON.stringify(status.body), /ended/);
+  }, { adapter: {
+    getState: () => ({}), getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
+    isQueueControlEnabled: () => queueEnabled, isPlaybackControlEnabled: () => playbackEnabled,
+    beginEndShow: input => {
+      calls++;
+      assert.deepEqual(input, request);
+      return { phase: 'ending', requestsCleared: 2, message: 'Closing live connections.' };
+    },
+    getEndShowStatus: () => ({ phase: 'ended', requestsCleared: 2, message: 'Show ended.' }),
+  } });
+});

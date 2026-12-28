@@ -14,6 +14,7 @@ const json = (value: unknown) => new Response(JSON.stringify(value), { headers: 
 function fixture(options: {
     premium?: boolean | (() => boolean);
     expired?: () => boolean;
+    configurationReply?: () => Response | undefined;
     configurationGate?: () => Promise<void> | undefined;
     searchGate?: () => Promise<void>;
     searchResponse?: (query: string) => unknown;
@@ -36,7 +37,8 @@ function fixture(options: {
         if (location === PARTY_TYME_API + '/getconfiguration') {
             const premium = typeof options.premium === 'function' ? options.premium() : options.premium !== false;
             await options.configurationGate?.();
-            return options.expired?.() ? json({ objects: [] }) : json({ objects: [{ type: 'user', user_permission: premium ? 'UR,PR' : 'UR' }] });
+            return options.configurationReply?.() ?? (options.expired?.()
+                ? json({ objects: [] }) : json({ objects: [{ type: 'user', user_permission: premium ? 'UR,PR' : 'UR' }] }));
         }
         if (location === PARTY_TYME_API + '/search') {
             await options.searchGate?.();
@@ -53,6 +55,7 @@ test('guest catalog requires fresh Premium confirmation and rechecks an older co
     const { account, calls } = fixture({ clock: () => now, premium: () => premium });
     assert.equal(account.guestPremiumAvailable(), false);
     await account.connect({ username: 'demo', password: 'secret' });
+    assert.equal(account.status().subscription, 'active');
     assert.equal(account.guestPremiumAvailable(), true);
     assert.equal(calls.filter(call => call.url.endsWith('/getconfiguration')).length, 1);
 
@@ -63,6 +66,7 @@ test('guest catalog requires fresh Premium confirmation and rechecks an older co
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(account.status().state, 'connected', 'a free account remains signed in for the host');
     assert.equal(account.status().premium, false);
+    assert.equal(account.status().subscription, 'inactive');
     assert.equal(calls.filter(call => call.url.endsWith('/getconfiguration')).length, 2);
     assert.equal(account.guestPremiumAvailable(), false);
 
@@ -71,8 +75,54 @@ test('guest catalog requires fresh Premium confirmation and rechecks an older co
     assert.equal(account.guestPremiumAvailable(), false);
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(account.guestPremiumAvailable(), true, 'a verified upgrade enables the guest catalog');
+    assert.equal(account.status().subscription, 'active');
     await account.disconnect();
+    assert.equal(account.status().subscription, undefined);
     assert.equal(account.guestPremiumAvailable(), false);
+});
+test('Party Tyme keeps confirmed non-Premium, unknown permissions and unavailable checks distinct', async () => {
+    const credentials = { username: 'demo', password: 'secret' };
+    for (const user_permission of [undefined, '', 'NEW_PLAN', 'UR,OTHER', 'PR,', 'PR,PR']) {
+        const { account, calls } = fixture({ configurationReply: () => json({ objects: [{ type: 'user', user_permission }] }) });
+        const connected = await account.connect(credentials);
+        assert.equal(connected.state, 'connected');
+        assert.equal(connected.subscription, 'unknown');
+        assert.equal(connected.premium, false);
+        await assert.rejects(account.requestMedia('34962'), (error: unknown) => error instanceof PartyTymeError && error.code === 'invalid-response');
+        assert.equal(calls.some(call => call.url.startsWith(PARTY_TYME_API + '/embeddedVideoPlayer')), false);
+        assert.doesNotMatch(JSON.stringify(account.status()), /user_permission|NEW_PLAN|PRIVATE_SESSION_TOKEN/);
+        account.close();
+    }
+    let premium = false;
+    let failureReply: (() => Response) | undefined;
+    const { account, calls } = fixture({ premium: () => premium,
+        configurationReply: () => failureReply?.() });
+    assert.equal((await account.refreshSubscription()).state, 'disconnected');
+    assert.equal(calls.length, 0);
+    assert.equal((await account.connect(credentials)).subscription, 'inactive');
+    const revision = account.revision();
+    premium = true;
+    const checks = await Promise.all([account.refreshSubscription(), account.refreshSubscription()]);
+    assert.deepEqual(checks.map(result => result.subscription), ['active', 'active']);
+    assert.equal(calls.filter(call => call.url.endsWith('/getconfiguration')).length, 2);
+    assert.equal(account.revision(), revision);
+    for (const failed of [() => new Response('', { status: 503 }), () => json({ error: { message: 'Fixture outage' } })]) {
+        failureReply = failed;
+        const status = await account.refreshSubscription();
+        assert.equal(status.state, 'connected');
+        assert.equal(status.subscription, 'unknown');
+        assert.equal(status.revision, revision);
+        assert.equal(status.premium, true, 'an unavailable check is not a revocation');
+        assert.doesNotMatch(JSON.stringify(status), /Fixture outage/);
+    }
+    failureReply = undefined;
+    premium = false;
+    const downgraded = await account.refreshSubscription();
+    assert.equal(downgraded.state, 'connected');
+    assert.equal(downgraded.subscription, 'inactive');
+    assert.equal(downgraded.premium, false);
+    assert.equal(downgraded.revision, revision);
+    account.close();
 });
 test('a delayed negative playback entitlement cannot revoke a replacement account', async () => {
     let premium = true, gate: Promise<void> | undefined, release!: () => void;

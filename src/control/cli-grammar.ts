@@ -46,7 +46,7 @@ export const grammar: Command = {
     } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
       list: leaf('List pending and upcoming requests with IDs.'),
-      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID]', [1, 1], singerFlags, 'queue add version-123'),
+      add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID] [--key SEMITONES] [--tempo PERCENT]', [1, 1], [...singerFlags, flag(['--key'], []), flag(['--tempo'], [])], 'queue add version-123'),
       edit: leaf('Replace a request’s recording and performers. Omit singer flags to clear the assignment.',
         'REQUEST_ID VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID]', [2, 2], singerFlags, 'queue edit request-123 version-123'),
       'reset-order': leaf('Return the waiting queue to automatic ordering.'),
@@ -62,10 +62,20 @@ export const grammar: Command = {
       start: leaf('Start Live Queue with the saved or supplied room code.', '[CODE]', [0, 1], undefined, 'room start my-room'),
       stop: leaf('Stop Live Queue.'),
       toggle: leaf('Toggle Live Queue. Run room status to confirm the transition.'),
+      resume: leaf('Resume the same recoverable Live Queue and admitted singers. Run room status to check availability.'),
+    } },
+    controller: { summary: 'Use the private-network controller on the desktop.', defaultAction: 'status', commands: {
+      status: leaf('Check whether the private controller URL is available.'),
+      settings: leaf('Open Remote Host Controller in desktop Preferences.'),
+      open: leaf('View the live controller in the desktop browser.'),
+      'copy-url': leaf('Copy the running controller URL to the desktop clipboard.'),
     } },
     'home-assistant': { summary: 'Inspect the registered Home Assistant bridge.', defaultAction: 'status', commands: {
       status: leaf('Show the bridge URL and device ID. Request the token only for trusted local pairing.',
         '[--include-token]', [0, 0], [flag(['--include-token'])], 'home-assistant status --json'),
+      entities: leaf('List control and sensor names and visibility.'),
+      edit: leaf('Open home-assistant.yaml in the desktop editor.'),
+      reload: leaf('Validate saved Home Assistant options and refresh entities.'),
     } },
     settings: { summary: 'Read and configure desktop preferences.', defaultAction: 'list', commands: {
       list: leaf('List the saved preferences.', '[--include-private-paths]', [0, 0], [flag(['--include-private-paths'])]),
@@ -81,6 +91,11 @@ export const grammar: Command = {
       reset: leaf('Reset one shortcut to its default.', 'ACTION', [1, 1], undefined, 'shortcuts reset playPause'),
       explain: leaf('List default accelerators or explain one shortcut.', '[ACTION]', [0, 1]),
     } },
+    show: { summary: 'End a show and check its shutdown progress.', defaultAction: 'status', commands: {
+      status: leaf('Read the last End Show status, including any remaining cleanup.'),
+      end: leaf('Stop playback and bumper music, clear unfinished requests, and close Live Queue and network screens.',
+        '--confirm', [0, 0], [flag(['--confirm'])], 'show end --confirm'),
+    } },
     playback: { summary: 'Control host playback.', defaultAction: 'status', commands: {
       status: leaf('Read the current player state.'),
       play: leaf('Start the next staged song, resume the active song, or play a saved version.', '[VERSION_ID]', [0, 1]),
@@ -89,6 +104,11 @@ export const grammar: Command = {
       skip: leaf('Skip the active song using the host queue rules.'),
       restart: leaf('Restart the active song.'),
       seek: leaf('Seek to a time in seconds in the active song.', 'SECONDS', [1, 1], undefined, 'playback seek 30'),
+      rewind: leaf('Seek backward by 10 seconds, or choose 60.', '[10|60]', [0, 1], undefined, 'playback rewind 60'),
+      forward: leaf('Seek forward by 10 seconds, or choose 60.', '[10|60]', [0, 1]),
+      mute: leaf('Toggle the KaraBooth playback mute.'),
+      'volume-up': leaf('Raise KaraBooth playback volume by five percentage points.'),
+      'volume-down': leaf('Lower KaraBooth playback volume by five percentage points.'),
     } },
     bumper: { summary: 'Control bumper music between songs.', defaultAction: 'status', commands: {
       status: leaf('Show whether bumper music is playing and which track is selected.'),
@@ -97,6 +117,24 @@ export const grammar: Command = {
       toggle: leaf('Start or stop bumper music.'),
     } },
     quit: leaf('Close the running desktop cleanly after active playback, rooms and imports end.'),
+    incidents: { summary: 'View local incidents, report a problem or update feedback.', defaultAction: 'list', commands: {
+      list: leaf('List ten recent incidents from a zero-based page.', '[--page N]', [0, 0], [readPage]),
+      add: leaf('Record an incident locally.', 'NAME DETAILS', [2, 2]),
+      feedback: leaf('Add or replace private feedback.', 'ID TEXT', [2, 2]),
+      issue: leaf('Link an existing GitHub issue number.', 'ID ISSUE_NUMBER', [2, 2]),
+    } },
+    invalid: { summary: 'Manage invalid recordings by exact version.', defaultAction: 'list', commands: {
+      list: leaf('List blocked recordings.', '[--page N]', [0, 0], [readPage]),
+      add: leaf('Exclude the recording and remove its queued turns.', 'VERSION_ID', [1, 1]),
+      restore: leaf('Return an exact recording to search.', 'VERSION_ID', [1, 1]),
+    } },
+    key: { summary: 'Transpose the current performance.', defaultAction: 'status', commands: {
+      status: leaf('Read key, tempo and the active generation.'),
+      set: leaf('Choose a whole number from -6 to +6 semitones.', 'SEMITONES [--generation ID]', [1, 1], [generation], 'key set -2'),
+      reset: leaf('Return to the original key.', '[--generation ID]', [0, 0], [generation]),
+      save: leaf('Save confirmed key for this recording or singer.', '[--scope track|singer] [--generation ID]', [0, 0], [scope, generation]),
+      check: leaf('Recheck unconfirmed key.', '[--generation ID]', [0, 0], [generation]),
+    } },
     tempo: { summary: 'Read and change tempo for the current performance.', defaultAction: 'status', commands: {
       status: leaf('Read tempo and key capability, confirmed values, and the generation ID.'),
       set: leaf('Apply a supported tempo. The original is 100 percent.', 'PERCENT [--generation ID]', [1, 1], [generation], 'tempo set 95'),
@@ -108,7 +146,7 @@ export const grammar: Command = {
       list: leaf('List active singers in the current show, 100 per page.', '[--page N]', [0, 0], [readPage]),
     } },
     cache: { summary: 'Inspect cached media.', defaultAction: 'status', commands: { status: leaf('Show cached video and lyric kit counts and total bytes.') } },
-    providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Check karaoke subscriptions and Dropbox, Google Drive and FTP/SFTP source status.') } },
+    providers: { summary: 'Inspect connected services.', defaultAction: 'status', commands: { status: leaf('Read karaoke sign-in and subscription status, and check Dropbox, Google Drive and FTP/SFTP source status.') } },
     reports: { summary: 'Read local show reports.', defaultAction: 'list', commands: {
       list: leaf('List local show metrics for a period.', '[--period all|30|90] [--page N]', [0, 0], [choice('--period', ['all', '30', '90']), readPage]),
       tracks: leaf('List played tracks in a show report.', 'SHOW_ID [--page N]', [1, 1], [readPage], 'reports tracks 96efad3d-b5e8-4d2e-9e71-a34abf89cb00'),
@@ -182,7 +220,7 @@ export function parseCli(args: string[]) {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (!endOfOptions && arg === '--') { endOfOptions = true; continue; }
-    if (!endOfOptions && arg.startsWith('-') && arg !== '-') {
+    if (!endOfOptions && arg.startsWith('-') && arg !== '-' && !(path[0] === 'key' && path[1] === 'set' && /^-\d+$/.test(arg))) {
       const at = arg.indexOf('=');
       const name = at < 0 ? arg : arg.slice(0, at);
       const defaultOptions = node.defaultAction ? node.commands?.[node.defaultAction]?.options ?? [] : [];
@@ -228,5 +266,7 @@ export function parseCli(args: string[]) {
     throw invalid(`Check the arguments with karabooth-cli ${path.join(' ')} --help.`);
   for (const key of Object.keys(values)) if (!global.some(option => option.names.includes(key)) && !node.options?.some(option => option.names.includes(key)))
     throw invalid(`${key} is unavailable for this command. See karabooth-cli ${path.join(' ')} --help.`);
+  if (path[0] === 'show' && path[1] === 'end' && !values['--confirm'])
+    throw invalid('End Show clears unfinished requests and closes live connections. Run karabooth-cli show end --confirm to proceed.');
   return { path, node, values, operands };
 }

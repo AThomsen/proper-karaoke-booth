@@ -53,6 +53,10 @@ export class VideoPitch {
     if (this.graph) this.graph.gate.gain.value = Number(!muted);
   }
 
+  // Once createMediaElementSource connects this element, Chromium routes
+  // sound exclusively through the context, even again at zero semitones.
+  get ownsOutput(): boolean { return !!this.graph; }
+
   setSinkId(id: string): Promise<void> {
     return this.graph ? selectSink(this.graph.context, id) : Promise.resolve();
   }

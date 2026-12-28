@@ -1,3 +1,5 @@
+import { invalidRecording } from '../domain/invalid-tracks';
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
 import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '../domain';
@@ -31,7 +33,7 @@ export class PartyTymeHost {
         media(id: string): StoredMedia | undefined;
         songSeenBefore?(version: Version): boolean;
         commit(state: ShowState, media?: StoredMedia[]): void;
-        changed(): void;
+        changed(): void; failed?(versionId: string, reason: string): void;
     }) {
         this.queue = new QueuedVideoDownloads(async (id) => {
             await this.prepare(id);
@@ -51,6 +53,8 @@ export class PartyTymeHost {
         return this.operations.size > 0 || !!this.queue.snapshot().activeVersionId;
     }
     private report(value: KaraFunPreparation): void {
+    if (value.phase === 'failed' && this.progress.get(value.versionId)?.phase !== 'failed')
+      this.ports.failed?.(value.versionId, value.message ?? 'Preparation failed.');
         this.progress.delete(value.versionId);
         this.progress.set(value.versionId, value);
         while (this.progress.size > 100)
@@ -107,7 +111,7 @@ export class PartyTymeHost {
             if (abort.signal.aborted || revision !== this.account.revision() || this.closed || state.policy.includeVersionIds !== null)
                 return { status: 'unavailable', songs: [] };
             const blacklist = compileSongBlacklist(this.ports.settings());
-            const excluded = new Set(state.versions.filter(v => state.policy.excludeVersionIds.includes(v.id)).flatMap(v => v.source?.provider === 'partytyme' ? [v.source.videoId] : []));
+            const excluded = new Set(state.versions.filter(v => invalidRecording(state, v) || state.policy.excludeVersionIds.includes(v.id)).flatMap(v => v.source?.provider === 'partytyme' ? [v.source.videoId] : []));
             const songs = results.filter(song => !state.policy.ageRestricted && !excluded.has(song.videoId) && !blacklist.isBlocked(song));
             const id = randomUUID();
             this.receipt = { id, revision, until: Date.now() + 600000, songs: new Map(songs.map(song => [song.videoId, song])) };
@@ -138,7 +142,8 @@ export class PartyTymeHost {
         if (!value || typeof value !== 'object' || Array.isArray(value))
             return { ok: false, error: 'Choose a current Party Tyme result.' };
         const input = value as Record<string, unknown>;
-        if (Object.keys(input).some(k => !['searchId', 'videoId', 'singerId', 'requestId', 'additionalSingerIds'].includes(k)) ||
+        if ((input.adjustments !== undefined && !isSingerRequestAdjustments(input.adjustments)) ||
+        Object.keys(input).some(k => !['adjustments', 'searchId', 'videoId', 'singerId', 'requestId', 'additionalSingerIds'].includes(k)) ||
             input.singerId !== null && typeof input.singerId !== 'string' || typeof input.requestId !== 'string' || (input.additionalSingerIds !== undefined &&
               !validAdditionalSingers(input.additionalSingerIds, (id): id is string => typeof id === 'string')))
             return { ok: false, error: 'Connect Party Tyme Premium and search again before queueing this recording.' };
@@ -146,7 +151,7 @@ export class PartyTymeHost {
         if (!song)
             return { ok: false, error: 'Connect Party Tyme Premium and search again before queueing this recording.' };
         const planned = partyTymeRequest(this.ports.state(), song, input.singerId as string | null, input.requestId, this.ports.settings(), { versionId: randomUUID(), commandId: randomUUID() }, Date.now(),
-          this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.additionalSingerIds);
+          this.ports.songSeenBefore ? { songSeenBefore: version => this.ports.songSeenBefore!(version) } : undefined, input.additionalSingerIds, input.adjustments);
         if (!planned.result.ok)
             return planned.result;
         this.ports.commit(planned.state);

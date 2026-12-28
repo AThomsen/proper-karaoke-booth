@@ -1,3 +1,5 @@
+import { isSingerRequestAdjustments, sameAdjustments } from '../shared/track-adjustments';
+import type { SingerRequestAdjustments } from '../shared/track-adjustments';
 import { partnerIds, samePartners, validAdditionalSingers } from './performers';
 import { applyCommand, isVersionAllowed, type LocalRecordingFor, type PointsHistoryContext, type ShowState, type Version } from './index';
 import type { Settings } from './settings';
@@ -6,7 +8,7 @@ import { compileSongBlacklist } from './song-blacklist';
 import { libraryDate } from './library-result-fields';
 
 export type CatalogRequestTrack = { youtubeId: string; title: string; artist: string; brandSlug?: string; brandCode?: string; brandName?: string; dateAdded?: string };
-export type CatalogRequestInput = { track: CatalogRequestTrack; singerId: string | null; requestId: string; additionalSingerIds?: readonly string[] };
+export type CatalogRequestInput = { track: CatalogRequestTrack; singerId: string | null; requestId: string; adjustments?: SingerRequestAdjustments; additionalSingerIds?: readonly string[] };
 export type CatalogRequestResult = { ok: boolean; error?: string; versionId?: string; notice?: string };
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown, empty = false): value is string => typeof value === 'string' && (empty || !!value.trim()) && value.length <= 500 && !/[\x00-\x1f\x7f]/.test(value);
@@ -37,7 +39,8 @@ export function catalogRecording(track: CatalogRequestTrack, id: string, discove
 export function catalogRequest(state: ShowState, value: unknown, settings: Settings & RecordingSelection, ids: { versionId: string; commandId: string }, now: number, history?: PointsHistoryContext,
   discoveryOrigin: 'karaokenerds' | 'youtube' = 'karaokenerds', localRecordingFor?: LocalRecordingFor): { state: ShowState; result: CatalogRequestResult } {
   const fail = (error: string) => ({state,result:{ok:false,error}});
-  if (!record(value) || Object.keys(value).some(key => !['track','singerId','requestId','additionalSingerIds'].includes(key)) || value.singerId !== null && !text(value.singerId) || !text(value.requestId) || !record(value.track) ||
+  if (!record(value) || Object.keys(value).some(key => !['adjustments','track','singerId','requestId','additionalSingerIds'].includes(key)) || value.singerId !== null && !text(value.singerId) || !text(value.requestId) || !record(value.track) ||
+      (value.adjustments !== undefined && !isSingerRequestAdjustments(value.adjustments)) ||
       !(value.additionalSingerIds === undefined || validAdditionalSingers(value.additionalSingerIds, text))) return fail('Choose a valid song and optional singer.');
   const track = value.track;
   if (!isCatalogRequestTrack(track)) return fail('The selected catalog recording is invalid.');
@@ -50,7 +53,7 @@ export function catalogRequest(state: ShowState, value: unknown, settings: Setti
   const repeated = state.requests.find(item => item.id === value.requestId);
   if (repeated) {
     const sameRecording = repeated.catalogRequestVideoId !== undefined ? repeated.catalogRequestVideoId === track.youtubeId : repeated.versionId === existing?.id;
-    return sameRecording && repeated.singerId === value.singerId && samePartners(partnerIds(repeated), value.additionalSingerIds ?? []) ?
+    return sameRecording && sameAdjustments(repeated.adjustments, value.adjustments) && repeated.singerId === value.singerId && samePartners(partnerIds(repeated), value.additionalSingerIds ?? []) ?
       { state, result: { ok: true, versionId: repeated.versionId } } : fail('That request identifier is already in use.');
   }
   const version = existing ?? catalogRecording(track, ids.versionId, discoveryOrigin);
@@ -66,7 +69,7 @@ export function catalogRequest(state: ShowState, value: unknown, settings: Setti
     if (!added.outcome.ok) return fail(added.outcome.message);
     next = added.state;
   }
-  const requested = command({type:'request',requestId:value.requestId,singerId:value.singerId,versionId:substitute?.id ?? version.id, additionalSingerIds: value.additionalSingerIds},':request');
+  const requested = command({type:'request',requestId:value.requestId,singerId:value.singerId,versionId:substitute?.id ?? version.id, additionalSingerIds: value.additionalSingerIds, adjustments: value.adjustments},':request');
   if (!requested.outcome.ok) return fail(requested.outcome.message);
   if (substitute) {
     const request = requested.state.requests.find(item => item.id === value.requestId)!;

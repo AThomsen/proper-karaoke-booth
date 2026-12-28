@@ -1,3 +1,4 @@
+import { scheduleShowTimer, type ShowTimer } from './show-timer';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import {
@@ -73,7 +74,7 @@ export class TrackAdjustmentDefaults {
 }
 
 const adjustmentKinds = ['tempo', 'key'] as const;
-type AdjustmentChannel = { value: TrackAdjustmentValue; command?: { revision: number; value: number }; timer?: ReturnType<typeof setTimeout> };
+type AdjustmentChannel = { value: TrackAdjustmentValue; command?: { revision: number; value: number }; timer?: ShowTimer };
 
 export class TrackAdjustments {
   private performance: Performance | null = null;
@@ -205,7 +206,7 @@ export class TrackAdjustments {
     channel.command = command;
     channel.value = { ...channel.value, state, target: value, reason: state === 'checking' ? 'Checking with the singer player.' : '' };
     if (!this.connected) return;
-    channel.timer = setTimeout(() => {
+    channel.timer = scheduleShowTimer(() => {
       if (channel.command !== command) return;
       channel.value = { ...channel.value, state: 'unconfirmed', reason: `Couldn’t confirm the ${kind} with the singer player.` };
       this.changed();
@@ -221,5 +222,5 @@ export class TrackAdjustments {
     this.changed();
   }
 
-  private clearTimer(channel: AdjustmentChannel): void { clearTimeout(channel.timer); channel.timer = undefined; }
+  private clearTimer(channel: AdjustmentChannel): void { channel.timer?.cancel(); channel.timer = undefined; }
 }

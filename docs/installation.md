@@ -42,7 +42,9 @@ Desktop installers bundle completion files in `control/completions` under their 
 
 Under **Local API** on the Setup Options page, Windows Setup selects **Enable the local API for new profiles** by default. Existing profile settings are preserved. Change the setting in **Preferences → Advanced Settings → API**. The API accepts authenticated requests from the same computer. [Local API and CLI guide](local-control-api.md)
 
-Under **Privacy**, **Share local show activity** is off by default. An interactive Setup can change this choice for the installing Windows account’s default profile when its existing preference can be read. Silent upgrades preserve the saved choice. The private TPV dashboard receives only an activity signal, without song or singer names. This is the same opt-in as **Preferences → Updates & Support → Analytics**. [Analytics and data processing](internet-sessions.md#analytics)
+Under **Photo Display**, **Bypass Photo Review** is off by default. Select it to start the installing Windows account’s new default profile with **Allow live photos**. Compatible guests can then choose live display. Existing profiles keep their saved choice. Change it in **Preferences → Queue & Rooms → Photo Display** or with `karabooth-cli settings set photoReviewRequired true` to require review again.
+
+Under **Privacy**, **Share local show activity** is off by default. An interactive Setup can change this choice for the installing Windows account’s default profile when its existing preference can be read. The private TPV dashboard receives an activity signal without song or singer names. Selecting the option also starts a new default profile with incident sharing enabled. Both controls are under **Preferences → Updates & Support → Analytics**. Upgrades preserve existing incident-sharing settings, and silent Setup preserves existing preferences. [Analytics and data processing](internet-sessions.md#analytics)
 
 ### Standalone CLI distribution
 

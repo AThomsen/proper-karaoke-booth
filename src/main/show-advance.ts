@@ -1,3 +1,4 @@
+import { scheduleShowTimer } from './show-timer';
 import type { MediaRecovery, PlaybackDeferral, TransportResult } from './host-transport';
 
 export type ShowAdvanceSnapshot = {
@@ -8,7 +9,7 @@ type Timer = { cancel(): void; unref?(): void };
 export type ShowAdvanceClock = { now(): number; schedule(callback: () => void, delay: number): Timer };
 const clock: ShowAdvanceClock = {
   now: () => Date.now(),
-  schedule(callback, delay) { const timer = setTimeout(callback, delay); return { cancel: () => clearTimeout(timer), unref: () => timer.unref() }; },
+  schedule: scheduleShowTimer,
 };
 
 type StartReason = 'advance' | 'queued';

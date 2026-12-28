@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readSettings, writeSettings } from '../../src/main/settings';
-import { nextAccentColor, SETTINGS_VERSION, parseSettings } from '../../src/domain/settings';
+import { readInstallerProfileDefaults, saveInstallerProfileDefaults } from '../../src/main/installer-profile-defaults';
+import { DEFAULT_SETTINGS, nextAccentColor, SETTINGS_VERSION, parseSettings } from '../../src/domain/settings';
 import { DEFAULT_LIBRARY_RESULT_FIELDS } from '../../src/domain/library-result-fields';
 
 test('the installer API default seeds a new profile without enabling queue writes or overriding an existing choice', () => {
@@ -17,6 +18,40 @@ test('the installer API default seeds a new profile without enabling queue write
     assert.equal(defaults.localPlaybackControlEnabled, false);
     writeSettings(path, { ...defaults, localControlEnabled: false });
     assert.equal(readSettings(path, true).localControlEnabled, false);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('first-run Windows Setup choices are used once and never replace saved preferences', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-installer-settings-'));
+  const path = join(directory, 'settings.json');
+  try {
+    assert.equal(readInstallerProfileDefaults(directory), undefined);
+    saveInstallerProfileDefaults(directory, { photoReviewRequired: false, shareIncidents: true });
+    const seeded = readSettings(path, true);
+    assert.equal(seeded.photoReviewRequired, false);
+    assert.equal(seeded.localControlEnabled, true);
+    if (Object.hasOwn(DEFAULT_SETTINGS, 'shareIncidents'))
+      assert.equal((seeded as unknown as Record<string, unknown>).shareIncidents, true);
+    assert.equal(existsSync(join(directory, 'windows-setup-defaults.json')), false);
+
+    writeSettings(path, { ...seeded, photoReviewRequired: true });
+    const existing = readFileSync(path, 'utf8');
+    saveInstallerProfileDefaults(directory, { photoReviewRequired: false, shareIncidents: true });
+    assert.equal(readInstallerProfileDefaults(directory), undefined);
+    assert.equal(readFileSync(path, 'utf8'), existing);
+    assert.equal(readSettings(path).photoReviewRequired, true);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('missing or malformed installer defaults leave review required and incident sharing off', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-installer-settings-'));
+  const path = join(directory, 'settings.json');
+  try {
+    writeFileSync(join(directory, 'windows-setup-defaults.json'), '{"version":1,"photoReviewRequired":false,"shareIncidents":"yes"}');
+    const seeded = readSettings(path);
+    assert.equal(seeded.photoReviewRequired, true);
+    if (Object.hasOwn(DEFAULT_SETTINGS, 'shareIncidents'))
+      assert.equal((seeded as unknown as Record<string, unknown>).shareIncidents, false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
@@ -40,6 +75,30 @@ test('the saved Live Queue code survives reopening preferences and keeps the ori
     assert.throws(() => writeSettings(path, { ...saved, liveQueueRoomCode: 'https://example.test' }), /Invalid saved Live Queue room code/);
     assert.equal(readSettings(path).liveQueueRoomCode, 'friday-karaoke');
     assert.equal(readSettings(path).hostHandle, 'my-karaoke');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Live Queue startup and recovery remain off for existing profiles and persist only explicit Boolean choices', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-room-recovery-settings-'));
+  const path = join(directory, 'settings.json');
+  try {
+    writeFileSync(path, JSON.stringify({ hostHandle: 'my-karaoke' }));
+    let current = readSettings(path);
+    assert.equal(current.autoEnableLiveQueue, false);
+    assert.equal(current.smartLiveQueueRecovery, false);
+    current = writeSettings(path, { ...current, autoEnableLiveQueue: true, smartLiveQueueRecovery: true });
+    assert.equal(readSettings(path).autoEnableLiveQueue, true);
+    assert.equal(readSettings(path).smartLiveQueueRecovery, true);
+    const before = readFileSync(path, 'utf8');
+    for (const key of ['autoEnableLiveQueue', 'smartLiveQueueRecovery']) {
+      for (const value of [null, 0, 1, 'true', [], {}]) {
+        assert.throws(() => writeSettings(path, { ...current, [key]: value }), /Live Queue startup and recovery/);
+        assert.equal(readFileSync(path, 'utf8'), before);
+      }
+    }
+    writeSettings(path, { ...current, autoEnableLiveQueue: false, smartLiveQueueRecovery: false });
+    assert.equal(readSettings(path).autoEnableLiveQueue, false);
+    assert.equal(readSettings(path).smartLiveQueueRecovery, false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 

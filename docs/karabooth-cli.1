@@ -83,15 +83,31 @@ Submit an exact revisioned queue envelope. Use
 .B \-
 to read the envelope from standard input.
 .TP
-.BR "room status" ", " "room start" ", " "room stop" ", " "room toggle"
+.BR "room status" ", " "room start" ", " "room resume" ", " "room stop" ", " "room toggle"
 Read or change Live Queue.
 .B room start
 accepts an optional room code. Check
 .B room status
 for the resulting connection state.
+.B room resume
+uses an eligible Smart Live Queue Recovery checkpoint for the same show.
+.B room stop
+cancels saved startup and recovery intent even when disconnected.
+The global settings
+.B autoEnableLiveQueue
+and
+.B smartLiveQueueRecovery
+are both off by default. Set or explain them with the settings commands.
 .B live-queue
 is an alias for
 .BR room .
+.TP
+.B controller status|settings|open|copy-url
+Check availability, open Remote Host Controller preferences, open the running controller in the host browser or copy its URL on the host.
+The command never prints a password or accepts a URL.
+.TP
+.B home-assistant entities|edit|reload
+List available names and visibility, open home-assistant.yaml, or validate and apply saved options.
 .TP
 .BI "home-assistant status " "[\-\-include-token]"
 Read the registered bridge endpoint and device ID. Request the token only for trusted local pairing.
@@ -121,6 +137,13 @@ Skip the active song, start it again, or seek to a nonnegative number of SECONDS
 .TP
 .BR "bumper status" ", " "bumper on" ", " "bumper off" ", " "bumper toggle"
 Show or control the selected bumper track. Bumper playback uses its own volume preference.
+.TP
+.BR "key status" ", " "key set" ", " "key reset" ", " "key check" ", " "key save"
+Read or change the key by up to six semitones in either direction. Both key and tempo support
+.B \-\-generation
+and save supports
+.B \-\-scope track|singer.
+Use queue add with \-\-key \-2 \-\-tempo 110 to override just one request.
 .TP
 .BR "tempo status" ", " "tempo set" ", " "tempo reset" ", " "tempo check" ", " "tempo save"
 Read, change, reset, confirm, or save supported tempo adjustments.
@@ -208,6 +231,12 @@ Temporary busy or stale state, or timeout.
 .TP
 .B 77
 Discovery or authorization failure.
+.SH INCIDENTS AND INVALID TRACKS
+.B incidents list|add|feedback|issue
+reads private reports, creates one with NAME and DETAILS, edits ID TEXT or links ID ISSUE_NUMBER locally.
+.B invalid list|add|restore
+lists exclusions or marks or restores VERSION_ID. Marking removes waiting turns for that recording.
+Both lists accept --page N starting at zero.
 .SH SEE ALSO
 The KaraBooth Help menu and the Local API and CLI guide at
 .UR https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/local-control-api.md

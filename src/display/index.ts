@@ -1,4 +1,5 @@
-import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
+import { DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, matchesShortcut, seekShortcutOffset, type ShortcutAction, type Shortcuts } from '../domain/shortcuts';
+import { playbackArrowIsReserved } from '../shared/desktop-playback-keys';
 import { AudioOutputRouter, describeAudioOutputs, isSystemOutput, type AudioRoute } from './audio-output';
 import { VideoPitch } from './video-pitch';
 import { createBumperPlayer, type BumperRequest } from './bumper-player';
@@ -24,7 +25,7 @@ type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { 
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
 type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
-declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
+declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction, generation?: string): void; mediaSession?(action: string, generation: string): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
 let firstLoadVideo: HTMLVideoElement | null = null;
@@ -249,9 +250,18 @@ function videoOutput(player: HTMLVideoElement) {
     set muted(value: boolean) { player.muted = value; graph?.mute(value); },
     pause() { player.pause(); graph?.clear(); },
     async setSinkId(id: string) {
-      if (player.setSinkId) await player.setSinkId(id);
-      else if (id) throw new Error('This platform cannot select an audio output.');
-      await graph?.setSinkId(id);
+      // Selecting the element after a queued pitch change has transferred
+      // its audio to Web Audio can abort playback before the first frame.
+      if (!graph?.ownsOutput) {
+        try {
+          if (player.setSinkId) await player.setSinkId(id);
+          else if (id) throw new Error('This platform cannot select an audio output.');
+        } catch (error) {
+          if (!graph?.ownsOutput) throw error;
+        }
+      }
+      // A live key change may also complete during element routing.
+      if (graph?.ownsOutput) await graph.setSinkId(id);
     },
   };
 }
@@ -330,6 +340,7 @@ navigator.mediaDevices?.addEventListener('devicechange', async () => {
   if (effective) announceAudioRoute(effective);
 });
 window.addEventListener('keydown', event => {
+  const target = event.target instanceof Element ? event.target : null;
   if (event.repeat || event.defaultPrevented || event.isComposing || (event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])')) return;
   if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
     const direction = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
@@ -337,7 +348,11 @@ window.addEventListener('keydown', event => {
   }
   const input = { code: event.code, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey };
   const action = SHORTCUT_ACTIONS.find(action => (action.scope === 'application' || action.scope === 'player') && matchesShortcut(shortcuts, action.id, input))?.id;
-  if (action) { event.preventDefault(); window.tpvDisplay.shortcut(action); }
+  if (!action) return;
+  if (seekShortcutOffset(action) !== undefined &&
+      (!current || outputRecoveryGeneration || ((event.code === 'ArrowLeft' || event.code === 'ArrowRight') && playbackArrowIsReserved(target)))) return;
+  event.preventDefault();
+  window.tpvDisplay.shortcut(action, current?.generation);
 });
 
 // A fresh element and generation-bound listeners prevent delayed events from an
@@ -371,6 +386,28 @@ function applyVideoTempo(player: HTMLVideoElement, tempo: number): boolean {
   try { player.preservesPitch = preservesPitch; } catch {}
   return false;
 }
+let nativeCommand: { generation: string; tempo: number; key: number; task: Promise<void> } | undefined;
+function updateNativeAdjustments(state: NativePlayback, adjustment?: DisplayTrackAdjustment) {
+  const { generation } = state;
+  if (!adjustment?.key || adjustment.generation !== generation) return;
+  const { revision, tempo, key } = adjustment;
+  if (nativeCommand?.generation === generation && nativeCommand.tempo === revision && nativeCommand.key === key.revision)
+    return nativeCommand.task;
+  const loading = nativeLoading;
+  const active = () => nativeLoading === loading && current?.generation === generation && nativeCommand?.task === task;
+  const task: Promise<void> = Promise.resolve(loading?.promise).then(async () => {
+    if (!active()) return;
+    const ok = await nativePlayer.adjust(generation, tempo, key.value).catch(() => false);
+    if (!active()) return;
+    if (ok && backdrop && state.kind === 'tpvkit') backdrop.playbackRate = tempo / 100;
+    window.tpvDisplay.event(ok ? { type: 'tempoApplied', generation, revision, tempo } : { type: 'tempoUnavailable', generation, revision });
+    window.tpvDisplay.event(ok ? { type: 'keyApplied', generation, revision: key.revision, key: key.value }
+      : { type: 'keyUnavailable', generation, revision: key.revision });
+  }, () => { /* The decoder reports the failure. */ });
+  nativeCommand = { generation, tempo: revision, key: key.revision, task };
+  return task;
+}
+
 function updateVideoTempo(player: HTMLVideoElement, generation: string, adjustment?: DisplayTrackAdjustment): void {
   const { min, max, step } = TRACK_ADJUSTMENT_LIMITS.tempo;
   if (!adjustment || generation !== adjustment.generation || !Number.isSafeInteger(adjustment.revision) || adjustment.revision < 0 ||
@@ -446,6 +483,27 @@ function playerFor(state: PlaybackState, keySupported: boolean, firstGenerationL
   }
   return player;
 }
+// Route OS-provided transport actions to the same generation-bound host
+// authority. The system retains ownership of volume keys it does not deliver.
+const mediaSessionActions = [
+  ['play', 'play'], ['pause', 'pause'], ['stop', 'stop'], ['nexttrack', 'next'], ['previoustrack', 'previous'],
+] as const;
+let mediaSessionGeneration: string | undefined;
+function syncMediaSession(state: PlaybackState | null): void {
+  const session = navigator.mediaSession;
+  if (!session) return;
+  const generation = state?.generation;
+  if (generation !== mediaSessionGeneration) {
+    mediaSessionGeneration = generation;
+    for (const [mediaAction, playbackAction] of mediaSessionActions) {
+      try {
+        session.setActionHandler(mediaAction, generation ? () => window.tpvDisplay.mediaSession?.(playbackAction, generation) : null);
+      } catch { /* The platform does not provide this media-session action. */ }
+    }
+  }
+  session.playbackState = state?.status ?? 'none';
+}
+
 // Caption, logo and volume updates reuse the current player. Only a transport
 // change may start/pause it; this renderer also stays alive for the host preview
 // when its native window is hidden.
@@ -460,6 +518,7 @@ window.tpvDisplay.subscribe(async (view) => {
     document.documentElement.style.setProperty('--booth-font-family', fontFamily ?? '');
   }
   const state = view.playback;
+  syncMediaSession(state);
   const intermission = state || !intermissionBoard ? undefined : view.queue;
   if (intermissionBoard) {
     document.body.classList.toggle('queue-intermission', Boolean(intermission));
@@ -507,6 +566,7 @@ window.tpvDisplay.subscribe(async (view) => {
       lastVideoTempo = null;
       pitch?.dispose(); pitch = null; lastVideoKey = null;
       output.invalidate(videoOutput(video)); video.removeAttribute('src'); video.load();
+      nativeCommand = undefined;
       nativeLoading = { generation: state.generation, promise: nativePlayer.load({ generation: state.generation, kind: state.kind,
         stems: state.karaFun.stems, durationSeconds: state.karaFun.durationSeconds, position: state.position,
         volume: state.volume, outputId: state.outputId, stemVolumes: state.karaFun.stemVolumes }) };
@@ -517,11 +577,12 @@ window.tpvDisplay.subscribe(async (view) => {
         nativePlayer.invalidateOutput('The audio output was changed in Preferences.', true);
     }
     nativeVisuals(state);
+    updateNativeAdjustments(state, view.adjustment);
     // Decode and routing can finish after Pause, Stop or another song. Only the
     // newest transport publication may start its prepared generation.
     if (!transportChanged && !rerouteRequested) return;
     const sequence = ++updateSequence;
-    try { await nativeLoading?.promise; }
+    try { await nativeLoading?.promise; await nativeCommand?.task; }
     catch { return; /* The player already emitted a generation-bound error. */ }
     if (nativeRecovery?.generation === state.generation) await nativeRecovery.promise;
     if (sequence !== updateSequence || !isNative(current) || current.generation !== state.generation) return;

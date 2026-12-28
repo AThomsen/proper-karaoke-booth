@@ -1,3 +1,4 @@
+import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { performerIds, validAdditionalSingers } from '../domain/performers';
 import { orderedFuture, type Command, type Envelope, type ShowState, type SongRequest } from '../domain';
 import type { Settings } from '../domain/settings';
@@ -30,11 +31,12 @@ function parseQueueCommand(command: unknown): ControlQueueCommand | null {
     case 'request':
     case 'editRequest': {
       const { versionId, singerId, coSingerId, additionalSingerIds } = command;
-      const fields = ['type', 'requestId', 'versionId', 'singerId', ...['coSingerId', 'additionalSingerIds'].filter(field => Object.hasOwn(command, field))];
+      const fields = ['type', 'requestId', 'versionId', 'singerId', ...['coSingerId', 'additionalSingerIds', 'adjustments'].filter(field => Object.hasOwn(command, field))];
+      if (command.adjustments !== undefined && (type !== 'request' || !isSingerRequestAdjustments(command.adjustments))) return null;
       if (!exact(command, fields) || !id(versionId) || (singerId !== null && !id(singerId)) ||
           (coSingerId !== undefined && coSingerId !== null && !id(coSingerId)) ||
           (additionalSingerIds !== undefined && (coSingerId !== undefined || !validAdditionalSingers(additionalSingerIds, id)))) return null;
-      return { type, requestId, versionId, singerId, ...(coSingerId === undefined ? {} : { coSingerId }),
+      return { type, requestId, versionId, singerId, ...(command.adjustments ? { adjustments: command.adjustments } : {}), ...(coSingerId === undefined ? {} : { coSingerId }),
         ...(additionalSingerIds === undefined ? {} : { additionalSingerIds }) };
     }
     case 'moveRequest':

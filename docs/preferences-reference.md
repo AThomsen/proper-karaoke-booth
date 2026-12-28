@@ -23,7 +23,17 @@ Choose singer rotation or request order. Set approval, automatic starting of idl
 
 Under **Photo Display**, choose **Review before display** (default) or **Allow live photos** for compatible guests. Your choice persists across shows and app restarts. The same setting is available in **Live Queue → Photos**. Pending photos still require review even after allowing live display.
 
-Set the host handle, Live Queue QR display, optional custom QR link and nearby room discovery. Open, pause or end the current room from **Live Queue**. Under **Remote Host Controller**, review the room link and manage permanent co-host grants. See [Queue Management](queue-management.md) and [Internet Sessions](internet-sessions.md#co-host-playback).
+The booth name is a display label and can be shared by several computers. The host handle suggests the room code for the next show. Changing it leaves the active room alone. A compatible relay can release an unused previous code after the room closes. See [room recovery and code changes](internet-sessions.md#advanced-queue-options).
+
+**Advanced Queue Options** are available here, in the Live Queue workspace and under **Show → Live Queue → Advanced**. Both start off. **Auto-Enable Live Queue** starts the queue on launch only if it was active at shutdown. **Smart Live Queue Recovery** lets a compatible server hold the session for up to 15 minutes. Use Resume manually or turn on both options for automatic recovery. End Show cancels both kinds of restart for that session. Recovery leaves playback paused.
+
+In **Remote Host Controller → Advanced private-network controller**, choose a password of at least four characters. Use the eye to check a new password or reveal one saved securely on this computer. Older passwords saved only as verifiers must be replaced before they can be revealed. After starting the controller, choose **Copy Controller URL** or **View Live Controller**.
+
+Set the Live Queue QR display, optional custom QR link and nearby room discovery. Open, pause or end the current room from **Live Queue**. Under **Remote Host Controller**, review the room link and manage permanent co-host grants. See [Queue Management](queue-management.md) and [Internet Sessions](internet-sessions.md#co-host-playback).
+
+**Let Guests Manage Queue** is off by default and stays saved across shows and app launches. Turn it on in the toolbar, on **Live Queue**, or under **Queue & Rooms → Live Queue**. Joined singers who accepted the Room Rules can manage waiting requests. Playback controls and room settings still require co-host access. Set the same preference from the CLI with `karabooth-cli settings set allowEveryoneQueueManagement true`.
+
+**Show → Private-Network Controller** opens the same controller preferences. Once the controller is running, choose **Copy Controller URL** or **View Live Controller**. The [controller CLI commands](local-control-api.md) act on the desktop clipboard and browser.
 
 ## Audio
 
@@ -41,6 +51,8 @@ Under **Queue Display**, choose Upcoming queue or All Singers, points and comple
 
 Under **Home Assistant**, connect KaraBooth to the same MQTT broker as Home Assistant. Enter the broker hostname, port and credentials, then give the discovered device a useful name. Enable TLS if the broker supports it. Choose **Save Home Assistant Settings** and check the connection status. In Home Assistant, look for the KaraBooth device under the MQTT integration.
 
+Select **Advanced Options** to edit the names and visibility of individual controls and sensors in home-assistant.yaml. Select **Edit → Reload Home Assistant Options** after saving. Additional host controls require a separate opt-in. The desktop still confirms End Show. See [Home Assistant settings](local-control-api.md#choose-home-assistant-controls).
+
 You can independently allow Home Assistant to open or close Live Queue and start or stop bumper music. Save with the desired controls enabled and copy the private control key to the KaraBooth integration options in Home Assistant. If discovery fails, check that both apps use the same broker and that their accounts can use the discovery and device topics. Changing the broker or username may require entering the password again.
 
 ## Keyboard Shortcuts
@@ -49,7 +61,7 @@ Open **Keyboard Shortcuts** to change, save or reset the mappings. The editor id
 
 ## Updates and Support
 
-Choose how KaraBooth checks for and applies desktop updates. Use **Check for Updates** for an immediate version check. **Analytics** controls opt-in reporting of local show activity. See [Installation and updates](installation.md#check-for-updates).
+Choose how KaraBooth checks for and applies desktop updates. Use **Check for Updates** for an immediate version check. **Analytics** has independent choices for sharing local show activity and incident summaries. Windows Setup initially checks **Share incident summaries with the developer** for a new profile when the host opts into sharing local show activity. Only the category, platform and app version accompany a new incident count. Check **Window → Show Incident Logs** for delivery status and to add feedback privately. A count marked unavailable has no confirmed delivery. See [Installation and updates](installation.md#check-for-updates).
 
 ## Advanced Settings
 

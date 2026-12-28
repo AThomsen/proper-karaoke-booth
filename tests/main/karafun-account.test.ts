@@ -12,7 +12,7 @@ const subscription = (paid: boolean) => envelope(`<session><key>fixture-only-key
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
 test('guest KaraFun search requires actual paid plan proof from session info, never login or media authorization alone', async () => {
-  for (const [info, expected] of [[subscription(false), false], [session(), false], [subscription(true), true]] as const) {
+  for (const [info, expected] of [[subscription(false), 'inactive'], [session(), 'unknown'], [subscription(true), 'active']] as const) {
     const calls: string[] = [];
     const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input => {
       const path = new URL(String(input)).pathname; calls.push(path);
@@ -25,16 +25,47 @@ test('guest KaraFun search requires actual paid plan proof from session info, ne
     assert.equal(account.guestPremiumAvailable(), false);
     await account.connect();
     assert.equal(account.status().state, 'connected');
+    assert.equal(account.status().subscription, expected);
     const available = account.guestPremiumAvailable();
-    assert.equal(available, expected);
+    assert.equal(available, expected === 'active');
     assert.equal((await account.guestSearch('Popular')).length, available ? 1 : 0);
     assert.equal(calls.includes('/search/top'), available);
     await account.requestMedia(source);
     assert.equal(account.guestPremiumAvailable(), available, 'individual media permission does not prove a paid plan');
     assert.doesNotMatch(JSON.stringify(account.status()), /Fixture Plan|user_id|123|fixture-key/);
     await account.disconnect();
+    assert.equal(account.status().subscription, undefined);
     assert.equal(account.guestPremiumAvailable(), false);
   }
+});
+
+test('an explicit KaraFun subscription check coalesces, refreshes an upgrade and leaves sign-in intact on outage', async () => {
+  let checks = 0;
+  let response = Promise.resolve(subscription(false));
+  const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input => {
+    assert.equal(new URL(String(input)).pathname, '/session/info');
+    checks++;
+    return response;
+  } });
+  assert.equal((await account.refreshSubscription()).state, 'disconnected');
+  assert.equal(checks, 0);
+  const initial = await account.connect();
+  assert.equal(initial.subscription, 'inactive');
+  const pending = deferred<Response>();
+  response = pending.promise;
+  const manual = account.refreshSubscription();
+  const concurrent = account.refreshSubscription();
+  pending.resolve(subscription(true));
+  assert.equal((await manual).subscription, 'active');
+  assert.equal((await concurrent).subscription, 'active');
+  assert.equal(checks, 2);
+  assert.equal(account.revision(), initial.revision);
+  response = Promise.resolve(new Response('', { status: 503 }));
+  const unavailable = await account.refreshSubscription();
+  assert.equal(unavailable.subscription, 'unknown');
+  assert.equal(unavailable.state, 'connected');
+  assert.equal(unavailable.revision, initial.revision);
+  await account.close();
 });
 
 test('guest proof refresh is single-flight, expires during stalled or transient renewal, and revokes old catalog receipts', async () => {
@@ -360,6 +391,21 @@ test('playback denial distinguishes expired session from recording-specific rest
     assert.equal(account.accountScope(), null);
     await account.disconnect();
   }
+});
+
+test('a KaraFun recording denial surfaces an inactive plan only when the accompanying session check confirms it', async () => {
+  let paid = true;
+  const account = new KaraFunAccount({ authenticate: async () => ({ sessionKey: 'fixture-key' }), fetch: async input =>
+    new URL(String(input)).pathname === '/session/info' ? subscription(paid) : new Response(null, { status: 403 }) });
+  const connected = await account.connect();
+  await assert.rejects(account.requestMedia(source), { code: 'not-entitled' });
+  assert.equal(account.status().subscription, 'active');
+  paid = false;
+  await assert.rejects(account.requestMedia(source), { code: 'not-entitled' });
+  assert.equal(account.status().subscription, 'inactive');
+  assert.equal(account.status().state, 'connected');
+  assert.equal(account.revision(), connected.revision);
+  await account.close();
 });
 
 test('cancelling reconnect before a replacement is accepted preserves the previous session and warning state', async () => {

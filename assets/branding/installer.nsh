@@ -12,6 +12,9 @@ Var boothEnableApi
 Var boothCliCheckbox
 Var boothApiCheckbox
 Var boothOptionsHeadingFont
+Var boothNewProfile
+Var boothBypassPhotoReview
+Var boothPhotoCheckbox
 Var boothPrivacyInitial
 Var boothPrivacyChoice
 Var boothPrivacyCheckbox
@@ -48,9 +51,14 @@ FunctionEnd
 ; An unreadable or unfamiliar existing record must be changed in Preferences.
 Function ReadBoothPrivacyChoice
   StrCpy $R0 "unavailable"
+  StrCpy $R5 "unavailable"
   ReadEnvStr $R1 "APPDATA"
   ${If} $R1 == ""
     Return
+  ${EndIf}
+  StrCpy $R5 "new"
+  ${If} ${FileExists} "$R1\proper-karaoke-booth\settings.json"
+    StrCpy $R5 "existing"
   ${EndIf}
   StrCpy $R1 "$R1\proper-karaoke-booth\local-show-presence.json"
   ${IfNot} ${FileExists} "$R1"
@@ -83,9 +91,15 @@ Function WriteBoothPrivacyChoice
   Pop $R0
 FunctionEnd
 
+Function WriteBoothFirstRunDefaults
+  nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\karabooth-cli.exe" --setup-profile-defaults $R1 $R2'
+  Pop $R0
+FunctionEnd
+
 Function ShowBoothSetupOptions
   Call LoadBoothSetupOptions
   StrCpy $R0 "unavailable"
+  StrCpy $R5 "unavailable"
   ${If} ${UAC_IsInnerInstance}
     !insertmacro UAC_AsUser_Call Function ReadBoothPrivacyChoice ${UAC_SYNCREGISTERS}
   ${Else}
@@ -93,7 +107,8 @@ Function ShowBoothSetupOptions
   ${EndIf}
   StrCpy $boothPrivacyInitial $R0
   StrCpy $boothPrivacyChoice $R0
-  !insertmacro MUI_HEADER_TEXT "KaraBooth Setup Options" "Choose how to access KaraBooth from this computer."
+  StrCpy $boothNewProfile $R5
+  !insertmacro MUI_HEADER_TEXT "KaraBooth Setup Options" "Choose initial settings for KaraBooth on this computer."
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error
@@ -105,30 +120,41 @@ Function ShowBoothSetupOptions
   ${NSD_CreateLabel} 0 0 100% 11u "Command Line Utility"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
-  ${NSD_CreateCheckbox} 0 13u 100% 13u "&Add karabooth-cli to PATH"
+  ${NSD_CreateCheckbox} 0 11u 100% 13u "&Add karabooth-cli to PATH"
   Pop $boothCliCheckbox
   ${NSD_SetState} $boothCliCheckbox $boothInstallCli
-  ${NSD_CreateLabel} 12u 28u 90% 11u "Run karabooth-cli from a new terminal after setup."
-  Pop $0
-  ${NSD_CreateLabel} 0 45u 100% 11u "Local API"
+  ${NSD_CreateLabel} 0 28u 100% 11u "Local API"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
-  ${NSD_CreateCheckbox} 0 58u 100% 13u "&Enable the local API for new profiles"
+  ${NSD_CreateCheckbox} 0 39u 100% 13u "&Enable the local API for new profiles"
   Pop $boothApiCheckbox
   ${NSD_SetState} $boothApiCheckbox $boothEnableApi
-  ${NSD_CreateLabel} 12u 73u 90% 18u "Allow authenticated commands from this computer. Existing profiles keep their settings."
-  Pop $0
-  ${NSD_CreateLabel} 0 97u 100% 11u "Privacy"
+  ${NSD_CreateLabel} 0 56u 100% 11u "Photo Display"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
-  ${NSD_CreateCheckbox} 0 110u 100% 13u "&Share local show activity"
+  ${NSD_CreateCheckbox} 0 67u 100% 13u "&Bypass Photo Review"
+  Pop $boothPhotoCheckbox
+  ${If} $boothNewProfile == "new"
+    ${If} $boothBypassPhotoReview != ""
+      ${NSD_SetState} $boothPhotoCheckbox $boothBypassPhotoReview
+    ${EndIf}
+    ${NSD_CreateLabel} 12u 81u 90% 11u "Allow guest photos to appear live on a new profile."
+  ${Else}
+    EnableWindow $boothPhotoCheckbox 0
+    ${NSD_CreateLabel} 12u 81u 90% 11u "Change guest photo approval in Preferences."
+  ${EndIf}
+  Pop $0
+  ${NSD_CreateLabel} 0 96u 100% 11u "Privacy"
+  Pop $0
+  SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
+  ${NSD_CreateCheckbox} 0 107u 100% 13u "&Share local show activity"
   Pop $boothPrivacyCheckbox
   ${If} $boothPrivacyInitial == "unavailable"
     EnableWindow $boothPrivacyCheckbox 0
-    ${NSD_CreateLabel} 12u 125u 90% 15u "Existing preference unavailable. Change it in Preferences."
+    ${NSD_CreateLabel} 12u 121u 90% 18u "Existing preference unavailable. Change it in Preferences."
   ${Else}
     ${NSD_SetState} $boothPrivacyCheckbox $boothPrivacyInitial
-    ${NSD_CreateLabel} 12u 125u 90% 15u "Send a private activity signal to TPV. No song or singer names."
+    ${NSD_CreateLabel} 12u 121u 90% 18u "Send a private activity signal to TPV.$\nAlso enables incident sharing on a new profile."
   ${EndIf}
   Pop $0
   nsDialogs::Show
@@ -137,6 +163,9 @@ FunctionEnd
 Function SaveBoothSetupOptions
   ${NSD_GetState} $boothCliCheckbox $boothInstallCli
   ${NSD_GetState} $boothApiCheckbox $boothEnableApi
+  ${If} $boothNewProfile == "new"
+    ${NSD_GetState} $boothPhotoCheckbox $boothBypassPhotoReview
+  ${EndIf}
   ${If} $boothPrivacyInitial != "unavailable"
     ${NSD_GetState} $boothPrivacyCheckbox $boothPrivacyChoice
   ${EndIf}
@@ -262,6 +291,25 @@ FunctionEnd
     ${EndIf}
     ${If} $R0 != "0"
       MessageBox MB_OK|MB_ICONEXCLAMATION "KaraBooth was installed, but your privacy choice could not be saved. Review Share local show activity in Preferences > Updates & Support > Analytics." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+  ; Scope first-run defaults to the installing Windows account, even for all-users Setup.
+  ${IfNot} ${Silent}
+  ${AndIf} $boothNewProfile == "new"
+  ${AndIf} $boothBypassPhotoReview != ""
+    StrCpy $R1 $boothBypassPhotoReview
+    StrCpy $R2 ${BST_UNCHECKED}
+    ${If} $boothPrivacyChoice == ${BST_CHECKED}
+      StrCpy $R2 ${BST_CHECKED}
+    ${EndIf}
+    StrCpy $R0 "not-run"
+    ${If} ${UAC_IsInnerInstance}
+      !insertmacro UAC_AsUser_Call Function WriteBoothFirstRunDefaults ${UAC_SYNCREGISTERS}|${UAC_SYNCINSTDIR}
+    ${Else}
+      Call WriteBoothFirstRunDefaults
+    ${EndIf}
+    ${If} $R0 != "0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "KaraBooth was installed, but your new profile choices could not be saved. Review Photo Display and Analytics in Preferences." /SD IDOK
     ${EndIf}
   ${EndIf}
 !macroend

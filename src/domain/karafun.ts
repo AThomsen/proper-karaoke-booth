@@ -1,3 +1,4 @@
+import type { SingerRequestAdjustments } from '../shared/track-adjustments';
 import type { LibraryResultMetadata } from './library-result-fields';
 import type { KaraFunSource } from './streaming-source';
 
@@ -9,10 +10,13 @@ export function karaFunCatalogNumber(source: KaraFunSource): string | undefined 
   return source.catalog === 'catalog' ? `KV-${source.songId}` : undefined;
 }
 
+export type ProviderSubscriptionState = 'active' | 'inactive' | 'unknown';
+
 /** Public account/search DTOs never contain account identity, sessions or media URLs. */
 export type KaraFunAccountStatus = {
   state: 'disconnected' | 'connecting' | 'connected' | 'expired';
   revision: number;
+  subscription?: ProviderSubscriptionState;
   message?: string;
   retrySavedSignIn?: boolean;
   reauthenticationRequired?: boolean;
@@ -32,12 +36,13 @@ export type KaraFunSearchReply = { status: 'ok' | 'disconnected' | 'unavailable'
 export type KaraFunPreparation = { versionId: string; phase: 'authorizing' | 'downloading' | 'checking' | 'ready' | 'failed'; received: number; total: number | null; message?: string };
 export type KaraFunBridge = {
   status(): Promise<KaraFunAccountStatus>;
+  refreshSubscription?(): Promise<KaraFunAccountStatus>;
   signIn(): Promise<KaraFunAccountStatus>;
   signInWithCredentials(): Promise<KaraFunAccountStatus>;
   retrySavedSignIn(): Promise<KaraFunAccountStatus>;
   signOut(): Promise<KaraFunAccountStatus>;
   search(query: string): Promise<KaraFunSearchReply>;
-  request(input: { searchId: string; songId: string; catalog: 'catalog' | 'community'; singerId: string | null; coSingerId?: string; additionalSingerIds?: readonly string[]; requestId: string }): Promise<{ ok: boolean; versionId?: string; error?: string; notice?: string }>;
+  request(input: { searchId: string; songId: string; catalog: 'catalog' | 'community'; singerId: string | null; coSingerId?: string; adjustments?: SingerRequestAdjustments; additionalSingerIds?: readonly string[]; requestId: string }): Promise<{ ok: boolean; versionId?: string; error?: string; notice?: string }>;
   preparations(): Promise<KaraFunPreparation[]>;
   retry(versionId: string): Promise<void>;
   subscribe(callback: (value: KaraFunAccountStatus) => void): () => void;

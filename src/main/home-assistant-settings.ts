@@ -43,6 +43,7 @@ function defaultSettings(): HomeAssistantMqttSettings {
     displayName: Buffer.byteLength(name) <= 128 && !unsafeText.test(name) ? name : 'KaraBooth',
     allowControl: false,
     allowBumperControl: false,
+    allowHostControls: false,
   };
 }
 
@@ -67,6 +68,7 @@ function normalizeHost(value: unknown): string {
 function parseSettings(value: unknown): HomeAssistantMqttSettings {
   const input = asRecord(value);
   if (typeof input.enabled !== 'boolean' || typeof input.useTls !== 'boolean' || typeof input.allowControl !== 'boolean' ||
+      (input.allowHostControls !== undefined && typeof input.allowHostControls !== 'boolean') ||
       (input.allowBumperControl !== undefined && typeof input.allowBumperControl !== 'boolean')) throw new Error('Invalid Home Assistant settings.');
   const host = normalizeHost(input.brokerHost);
   const brokerHost = !input.useTls && host === 'localhost' ? '127.0.0.1' : host;
@@ -86,11 +88,11 @@ function parseSettings(value: unknown): HomeAssistantMqttSettings {
     throw new Error('Enter a Home Assistant device name of up to 128 bytes without control characters.');
   }
   return { enabled: input.enabled, brokerHost, brokerPort: input.brokerPort, useTls: input.useTls, username, displayName,
-    allowControl: input.allowControl, allowBumperControl: input.allowBumperControl ?? false };
+    allowControl: input.allowControl, allowBumperControl: input.allowBumperControl ?? false, allowHostControls: input.allowHostControls === true };
 }
 
 function hasControl(settings: HomeAssistantMqttSettings): boolean {
-  return settings.allowControl || settings.allowBumperControl;
+  return settings.allowControl || settings.allowBumperControl || settings.allowHostControls === true;
 }
 
 function validPassword(value: unknown): value is string {

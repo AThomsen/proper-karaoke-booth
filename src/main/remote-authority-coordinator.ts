@@ -28,17 +28,29 @@ export class RemoteAuthorityCoordinator {
 
   usesStore(store: Store<ShowState>): boolean { return store === this.store; }
   getAuthority(): RemoteQueue {
+    return this.authority(false);
+  }
+  /** Main-only exact-scope revocation; the Store guest shutdown gate stays closed. */
+  revokeRecoveryScope(scopeId: string, showId: string): void {
+    this.authority(true).revokeRecoveryScope(scopeId, showId);
+  }
+  private authority(cleanupOnly: boolean): RemoteQueue {
     if (this.failed) throw new Error('Show authority needs recovery. Restart the application before making further changes.');
-    this.store.assertRemoteQueueAvailable();
+    if (!cleanupOnly) this.store.assertRemoteQueueAvailable();
     if (!this.queue) this.queue = this.store.openRemoteQueue(this.settings, this.installCommitted, Date.now, () => {
         // Store has latched the write gate before any callback can reenter.
         this.failed = true;
         for (const callback of [...this.failures]) this.notify(callback);
-    }, this.onApplause, this.onPhoto, this.remoteCatalog, this.stageTelemetry, this.localRecordingFor);
+    }, this.onApplause, this.onPhoto, this.remoteCatalog, this.stageTelemetry, this.localRecordingFor, cleanupOnly);
     return this.queue;
   }
   connectedSingers() {
     return !this.failed && this.queue ? this.queue.connectedSingers() : [];
+  }
+  notifyFailedRequest(showId: string, hostEpoch: string, requestId: string): void {
+    // The show change has committed. A notice cannot turn it into a failure.
+    const queue = this.failed ? undefined : this.queue;
+    if (queue) this.notify(() => queue.notifyFailedRequest(showId, hostEpoch, requestId));
   }
   /** Failure callbacks must synchronously deny their transport before starting cleanup. */
   onFailure(callback: () => void): () => void {

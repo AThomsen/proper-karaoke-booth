@@ -12,11 +12,15 @@ In **Preferences → Audio → Audio Controls**, use **Applause Volume** to set 
 
 The host's bottom transport includes a playback-position slider, elapsed and remaining time, and Rewind/Forward 10 seconds. Drag the slider or use its arrow, Page Up/Down, Home and End keys. Controls are disabled until the active player reports a finite duration and seekable media.
 
+When focus is outside another keyboard control, **Left** and **Right** seek by 10 seconds. Add **Ctrl** to seek by 60 seconds. The host and singer player share these shortcuts. Text fields, sliders, menus, queue navigation, separators and display paging keep their own arrow behavior. The **Playback** menu exposes the same seek intervals.
+
+Delivered media keys control play/pause, stop, restart, skip, mute and volume. Next Track skips the active turn immediately. The transport button, menu and configured Skip shortcut still require confirmation. Play/Pause, Previous and Next use the running show. Mute and volume apply to the karaoke and applause level. If your desktop reserves volume buttons, use the Global Volume slider or **Playback** menu. The local CLI offers `playback rewind [10|60]`, `playback forward [10|60]`, `playback mute`, `playback volume-up` and `playback volume-down`. [Keyboard shortcuts](keyboard-shortcuts.md) · [Local control CLI](local-control-api.md)
+
 Seeking a paused performance keeps it paused. Only the current generation may acknowledge a seek; stale events from an earlier performance cannot update the current position. An acknowledged position is saved through the existing authority and is restored paused after restart. Seeking very near the endpoint can still lead naturally to the song ending when it plays.
 
 A legacy Singa song already active when updating has a recovery panel with **Complete Turn**, **Skip Turn** and **Return to Queue**. Confirm that the browser is silent before resolving that interrupted performance. New Singa turns cannot start; normal playback resumes with the next eligible song. [Singa browser turns](host-workspace.md#singa-browser-turns)
 
-Native TPV Kits use the same transport and timeline. Open **Vocal Mix** while playing a kit to control separate named audio stems and restore the authored levels. Synchronized lyrics, CD+G graphics and supported backgrounds follow playback and seeking. Key and tempo controls indicate that adjustments are unavailable for native kits. [Import TPV Kits](host-workspace.md#karastudio-tpv-kits)
+Native TPV Kits use the same transport and timeline. Open **Vocal Mix** while playing a kit to control separate named audio stems and restore the authored levels. Synchronized lyrics, CD+G graphics and supported backgrounds follow playback and seeking. All stems follow one tempo clock, with a single key change applied to the mix. [Import TPV Kits](host-workspace.md#karastudio-tpv-kits)
 
 Imported MP4s and permanently downloaded YouTube videos use the same local player and host timeline. The separate embedded preview remains outside the show transport. Output routing, real-device audio/lyric synchronization and recovery on physical show hardware still require verification.
 
@@ -42,6 +46,14 @@ For the primary **Singer Display**, enable **Show the full queue between songs**
 
 ## Key & Tempo
 
-Open **Key & Tempo** in the bottom transport during a loaded performance, including while paused. Imported and converted videos, CD+G/LRC conversions, and prepared YouTube and Karaoke Nerds videos support key changes from −6 to +6 semitones and tempo from 75% to 125% in 1% steps. Key leaves playback speed alone, and tempo preserves the selected pitch. The singer player confirms each adjustment independently. KaraFun and Party Tyme use separate playback paths and still show their adjustment availability in the panel.
+Use **Add to Queue → Key & Tempo** to set either value just for that request. Blank fields inherit the saved recording or singer default. Enter 0 and 100 to override both with the original sound.
+
+![Request settings in Add to Queue](qa/screenshots/add-to-queue-key-tempo.png)
+
+During a song, use **Playback → Key & Tempo** or the transport button, even while paused. Choose −6 to +6 semitones and 75–125% speed in whole steps. Press Enter or move focus away to apply. All playable sources use these controls, including Party Tyme, KaraFun, TPV Kits, local and converted CD+G/LRC video, Dropbox, Google Drive, FTP, YouTube and Karaoke Nerds. Audio and lyrics follow the same clock. Source authorization and preparation still have to succeed.
+
+![Live adjustments on a native kit](qa/screenshots/live-key-tempo.png)
+
+The same controls are available through `karabooth-cli queue add VERSION_ID --key -2 --tempo 110`, `karabooth-cli key set -2` and `karabooth-cli tempo set 110`. Use `key status` to confirm the value and generation before saving.
 
 Changes apply to the current performance. Pause, resume, seeking, and restarting the same turn preserve them. Stop or Skip releases them. **Reset** restores the original key or tempo, and the arrow beside it opens two save options. **Save Globally** sets a default for this exact recording on this installation. **Save for User** sets a default for the assigned solo singer and recording. A singer-specific value takes precedence. The defaults file lives in KaraBooth's local data folder and is separate from show archives and configuration exports.

@@ -22,7 +22,7 @@ export type KaraFunPlayerEvent =
 type DecodedAudio = Pick<AudioBuffer, 'duration' | 'length' | 'numberOfChannels'>;
 // These narrow ports also let the timing tests run without a physical audio device.
 type Gain = { gain: { value: number; cancelAndHoldAtTime?(time: number): unknown; linearRampToValueAtTime?(value: number, time: number): unknown }; connect(destination: any): unknown; disconnect(): void };
-type Source = { buffer: DecodedAudio | null; onended: (() => void) | null; connect(destination: any): unknown; start(when: number, offset: number): void; stop(): void; disconnect(): void };
+type Source = { playbackRate?: { value: number }; buffer: DecodedAudio | null; onended: (() => void) | null; connect(destination: any): unknown; start(when: number, offset: number): void; stop(): void; disconnect(): void };
 export type KaraFunAudioContext = {
   readonly currentTime: number; readonly state: string; readonly destination: unknown;
   createGain(): Gain; createBufferSource(): Source; decodeAudioData(data: ArrayBuffer): Promise<DecodedAudio>;
@@ -80,6 +80,11 @@ async function fetchAudio(src: string, signal: AbortSignal): Promise<ArrayBuffer
 export class KaraFunPlayer {
   private context: KaraFunAudioContext | null = null;
   private master: Gain | null = null;
+  private rate = 1;
+  private clockSample?: { audio: number; lastTick: number; since: number };
+  private pitch: AudioWorkletNode | null = null;
+  private pitchLoading: Promise<void> | undefined;
+  private adjustmentId = 0;
   private current: Current | null = null;
   private nodes: { source: Source; gain: Gain; role: KaraFunStemRole; id: number }[] = [];
   private controller: AbortController | null = null;
@@ -127,8 +132,49 @@ export class KaraFunPlayer {
   private matches(generation: string): Current | null { return this.current?.generation === generation ? this.current : null; }
   private position(current: Current): number {
     return Math.min(current.duration, Math.max(0, current.savedPosition +
-      (current.status === 'playing' ? Math.max(0, (this.context?.currentTime ?? current.anchor) - current.anchor) : 0)));
+      (current.status === 'playing' ? Math.max(0, (this.context?.currentTime ?? current.anchor) - current.anchor) * this.rate : 0)));
   }
+  // All channels share one clock and one pitch shifter AFTER the mix. Buffer
+  // playbackRate also changes pitch, so cancel that shift before transposing.
+  async adjust(generation: string, tempo: number, key: number): Promise<boolean> {
+    const current = this.matches(generation), context = this.context, master = this.master;
+    if (!current || !context || !master || !Number.isInteger(tempo) || tempo < 75 || tempo > 125 ||
+        !Number.isInteger(key) || Math.abs(key) > 6) return false;
+    const id = ++this.adjustmentId;
+    const rate = tempo / 100;
+    const shift = key - 12 * Math.log2(rate);
+    if (shift && !this.pitch) {
+      const audio = context as unknown as AudioContext;
+      try {
+        this.pitchLoading ??= audio.audioWorklet.addModule(new URL('../../video-pitch-worklet.js', document.baseURI).href);
+        await this.pitchLoading;
+        if (current !== this.current || id !== this.adjustmentId) return false;
+        const node = new AudioWorkletNode(audio, 'karabooth-video-pitch', {
+          outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', parameterData: { semitones: shift },
+        });
+        node.connect(audio.destination);
+        master.disconnect();
+        try { master.connect(node); }
+        catch (error) { node.disconnect(); master.connect(context.destination); throw error; }
+        this.pitch = node;
+      } catch { this.pitchLoading = undefined; return false; }
+    }
+    if (current !== this.current || id !== this.adjustmentId) return false;
+    const pitch = this.pitch?.parameters.get('semitones');
+    if (shift && !pitch || rate !== 1 && this.nodes.some(n => !n.source.playbackRate)) return false;
+    if (pitch) pitch.value = shift;
+    if (this.rate !== rate) {
+      // Don't move a future scheduled start backwards, or count paused time.
+      if (current.status === 'playing') {
+        current.savedPosition = this.position(current);
+        current.anchor = Math.max(current.anchor, context.currentTime);
+      }
+      for (const { source } of this.nodes) if (source.playbackRate) source.playbackRate.value = rate;
+      this.rate = rate;
+    }
+    return true;
+  }
+
   private applyVolume(): void { if (this.master) this.master.gain.value = this.muted ? 0 : this.volume; }
   private report(): void {
     const current = this.current;
@@ -136,6 +182,7 @@ export class KaraFunPlayer {
       position: this.position(current), duration: current.duration, seekable: true });
   }
   private stopNodes(): void {
+    this.pitch?.port.postMessage('reset');
     const nodes = this.nodes; this.nodes = [];
     for (const { source, gain } of nodes) {
       source.onended = null;
@@ -241,6 +288,7 @@ export class KaraFunPlayer {
     // Schedule every source at the same future instant on ONE AudioContext.
     // Starting independent HTML audio elements would let duet voices drift.
     const when = context.currentTime + .025;
+    this.clockSample = undefined;
     current.anchor = when; current.status = 'playing';
     this.muted = false; this.applyVolume();
     try {
@@ -248,6 +296,7 @@ export class KaraFunPlayer {
         if (stem.buffer.duration <= current.savedPosition) continue;
         const gain = context.createGain(), source = context.createBufferSource();
         gain.gain.value = this.stemVolumes[stem.input.id] ?? this.mix[stem.input.role]; source.buffer = stem.buffer;
+        if (source.playbackRate) source.playbackRate.value = this.rate;
         source.connect(gain); gain.connect(this.master);
         const node = { source, gain, role: stem.input.role, id: stem.input.id }; this.nodes.push(node);
         source.onended = () => { if (this.current === current && this.nodes.includes(node)) this.tick(); };
@@ -351,9 +400,21 @@ export class KaraFunPlayer {
     return current ? { generation: current.generation, status: current.status, position: this.position(current), duration: current.duration,
       ready: current.ready, outputBlocked: current.outputBlocked, outputRevision: current.outputRevision } : null;
   }
-  tick(): void {
+  tick(now = performance.now()): void {
     const current = this.current;
     if (!current) return;
+    // The decoded stems all use one device clock. A frozen output can still
+    // report "running". Pause before the host blames the file for a stall.
+    // A suspended renderer or a wake from sleep starts a new observation.
+    if (current.status === 'playing' && this.context && !current.outputBlocked) {
+      const previous = this.clockSample, audio = this.context.currentTime;
+      const since = previous && now - previous.lastTick < 2000 && previous.audio === audio ? previous.since : now;
+      this.clockSample = { audio, lastTick: now, since };
+      if (now - since >= 5000) {
+        this.invalidateOutput('The audio output clock stopped. Check the output and press Play to resume.');
+        return;
+      }
+    }
     if (current.status === 'playing' && this.position(current) >= current.duration) {
       current.savedPosition = current.duration; current.status = 'ended'; ++this.action;
       this.muted = true; this.applyVolume(); this.stopNodes(); this.report();
@@ -362,6 +423,9 @@ export class KaraFunPlayer {
   }
   stop(generation?: string): boolean {
     if (generation !== undefined && !this.matches(generation)) return false;
+    ++this.adjustmentId; this.rate = 1;
+    const pitch = this.pitch?.parameters.get('semitones');
+    if (pitch) pitch.value = 0;
     ++this.epoch; ++this.action; this.controller?.abort(); this.controller = null;
     this.muted = true; this.applyVolume(); this.stopNodes(); this.current = null;
     if (this.timer) clearInterval(this.timer); this.timer = null;
@@ -370,6 +434,7 @@ export class KaraFunPlayer {
   async dispose(): Promise<void> {
     this.stop(); const context = this.context; this.context = null;
     try { this.master?.disconnect(); } catch { /* Already disconnected. */ }
+    this.pitch?.disconnect(); this.pitch = null; this.pitchLoading = undefined;
     this.master = null; if (context) await context.close();
   }
 }

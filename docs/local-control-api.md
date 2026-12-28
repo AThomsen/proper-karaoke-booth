@@ -1,6 +1,6 @@
 # KaraBooth local control API and CLI
 
-The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Advanced Settings → API → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers bumper music and tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
+The CLI controls a running KaraBooth desktop profile through an authenticated loopback API. Start the desktop, enable **Preferences → Advanced Settings → API → Enable Local API and CLI**, and save. The same section has separate opt-ins for **Allow Local API to change the queue** and **Allow Local API to control playback**. Both default off. Playback permission also covers bumper music, key and tempo changes. The installer can offer the API for new Windows profiles. [Install the CLI](installation.md#install-the-cli)
 
 The desktop bundles a launcher. A separately installed CLI can also talk to a compatible running desktop on the same computer. Both clients use the same profile discovery, permissions, and command contract. [Standalone distribution](installation.md#standalone-cli-distribution)
 
@@ -17,6 +17,36 @@ The built-in MQTT connection uses the broker details above. The **Bridge URL** a
 To start and stop Live Queue from Home Assistant, enable **Allow Home Assistant to start and stop Live Queue**. To start and stop the selected bumper track, enable **Allow Home Assistant to control Bumper Music**. Each permission is independent. Save and select **Copy Control Key**. Paste the key into that KaraBooth integration entry's options in Home Assistant. The key is specific to the installation and separate from the MQTT account. [Install the Home Assistant extension](https://github.com/thepropervolume/ha-karabooth#install-and-pair-in-home-assistant)
 
 The built-in MQTT connection publishes while KaraBooth is open. Use the separate companion for direct HTTPS pairing or Singer Screen snapshots. The CLI's **home-assistant status** command reports the companion's registered endpoint and device ID.
+
+### Choose Home Assistant controls
+
+Use **Preferences → Integrations → Home Assistant → Advanced Options** or **Edit → Home Assistant Options**. The first use creates `home-assistant.yaml` in this profile. It lists the control and sensor IDs for this build, each enabled by default. Change the name or set `enabled` to `false`. Leave IDs in place. Names are visible to the MQTT broker. Keep names short and free of personal data.
+
+```yaml
+entities:
+  controls:
+    live_queue:
+      - name: "Live Queue"
+        enabled: true
+    playback_play:
+      - name: "Start song"
+        enabled: true
+    playback_skip:
+      - name: "Skip song"
+        enabled: false
+  sensors:
+    device_name:
+      - name: "Booth name"
+        enabled: true
+```
+
+Choose **Edit → Reload Home Assistant Options**, save the connection settings or restart the host. Missing IDs use their defaults. Unknown keys, duplicate keys, aliases and invalid types are rejected. A failed manual reload keeps the previous valid choices. If the configuration is invalid at startup, MQTT stays offline until corrected. You can also use `karabooth-cli home-assistant edit`, `home-assistant reload` and `home-assistant entities`.
+
+Install the matching [Home Assistant integration](https://github.com/thepropervolume/ha-karabooth). Device playback, configuration entities and diagnostic sensors share the installation's existing device ID. Make sure the device account can subscribe to `host/command` and publish `host/reply` under the same device topic prefix. The Home Assistant account needs the opposite permissions. Keep the broker and ACLs private.
+
+Visibility alone grants no access. Save **Allow Home Assistant to use additional host controls** and pair the existing private key before using playback, key, tempo, display, queue selection or settings controls. Room and bumper controls keep their own permissions. Live Queue recovery and the three room link buttons require room control too. **Open Live Queue URL on host**, **Copy Live Queue URL on host** and **Copy Live Queue QR image on host** use the current share link on the desktop. They cannot supply a different URL or read the clipboard. The controller buttons can copy or open the URL of an already running controller on the desktop. Neither the URL nor the controller password is returned to Home Assistant. **Seek to second** moves the active song to an absolute position. Rewind and Forward work in steps of 10 or 60 seconds. A disabled action is rejected at the desktop. Disabling a specific start or stop direction also blocks that direction on the combined room switch. Current-song controls act on the track playing at command time. Use a separate automation for each direction.
+
+Ordinary scalar preferences are switches, numbers or selects. Volume uses 0–100 percent. The settings shortcuts open the matching desktop panel, including the controller, audio, cache, updates and Home Assistant settings. Complete complex edits, credentials, consent and file pickers on the host. Operating-system editing, quitting the app, installing updates and reloading automation permissions stay local. End Show opens the desktop confirmation. Broker messages never contain an arbitrary CLI command, path, private incident, password or singer roster.
 
 ## CLI usage
 
@@ -38,21 +68,25 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
 | `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
 | `singers [list] [--page N]` | Find current show singer IDs, 100 per page. The first page is zero. |
-| `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
+| `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID] [--key SEMITONES] [--tempo PERCENT]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
 | `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
 | `queue (accept \| reject \| remove \| promote) REQUEST_ID`, `queue move REQUEST_ID [--before REQUEST_ID]`, `queue reset-order` | Change an existing request or return the queue to automatic order. Omit `--before` to move a request to the end. |
 | `queue command (JSON \| -)` | Send an exact revisioned queue envelope and retain the original command ID for receipt recovery. `-` reads UTF-8 JSON from standard input. |
-| `room [status]`, `room start [CODE]`, `room (stop \| toggle)` | Manage Live Queue. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
+| `controller [status]`, `controller settings`, `controller open`, `controller copy-url` | Check availability, open controller preferences, view the live controller in the desktop browser or copy its URL on the desktop. Set and reveal passwords only in Preferences. |
+| `room [status]`, `room start [CODE]`, `room (resume \| stop \| toggle)` | Manage Live Queue. `resume` uses an eligible private Smart Recovery checkpoint. `live-queue` is an alias. Poll `room status` for `online` or `stopped` after a transition is accepted. |
 | `home-assistant [status] [--include-token]` | Read the registered bridge URL and device ID. Explicit token export uses JSON on stdout. |
 | `settings [list]`, `settings get KEY`, `settings explain [KEY]` | Read saved settings and see types, defaults, choices, and restrictions. List and get accept `--include-private-paths` as an explicit owner request. |
 | `settings set KEY VALUE`, `settings toggle KEY` | Save a validated preference or invert a writable Boolean. Use literal text for strings and JSON for numbers, booleans, arrays, and objects. |
 | `shortcuts [list]`, `shortcuts get ACTION`, `shortcuts explain [ACTION]` | Inspect effective bindings and defaults. Shortcut explanations are available offline. |
 | `shortcuts set ACTION (BINDINGS \| none)`, `shortcuts reset ACTION` | Replace a shortcut with comma-separated bindings, disable it with `none`, or restore its defaults. |
 | `playback [status]`, `playback play [VERSION_ID]`, `playback (pause \| stop \| skip \| restart)`, `playback seek SECONDS` | Read playback or use the existing host transport. Play without an ID starts or resumes. Seek uses a nonnegative position on the current track. |
+| `playback (rewind \| forward) [10\|60]`, `playback (mute \| volume-up \| volume-down)` | Seek relative to the current confirmed position or adjust KaraBooth volume. Relative seek defaults to ten seconds. |
+| `show end --confirm`, `show status` | End the current show or check its most recent shutdown status. Ending clears unfinished requests, stops playback and closes live connections. It requires both queue and playback control. |
 | `bumper [status]`, `bumper (on \| off \| toggle)` | Read the current bumper status, play the configured bumper track, or stop bumper music. Uses the independent bumper music volume. |
 | `quit` | Request a clean desktop shutdown. Finish active songs, rooms, or imports first. |
+| `key [status]`, `key set SEMITONES [--generation ID]`, `key (reset \| check) [--generation ID]`, `key save [--scope track\|singer] [--generation ID]` | Inspect, change or save the pitch for a performance. |
 | `tempo [status]`, `tempo set PERCENT [--generation ID]`, `tempo (reset \| check) [--generation ID]`, `tempo save [--scope track\|singer] [--generation ID]` | Inspect playback adjustments, change or check the current performance’s tempo, or save the confirmed tempo as a default for the track or its singer. |
-| `cache [status]`, `providers [status]` | Read cache counts and bytes or provider connection state. Provider status covers KaraFun, Party Tyme, retired Singa saved song count, Dropbox, Google Drive and FTP/SFTP. These results omit filesystem paths and credentials. |
+| `cache [status]`, `providers [status]` | Read cache counts and bytes or the desktop's provider status. KaraFun and Party Tyme report sign-in and subscription separately. The response also covers retired Singa's saved tracks, Dropbox, Google Drive and FTP/SFTP. These results omit filesystem paths and credentials. |
 | `reports [list] [--period all\|30\|90] [--page N]`, `reports tracks SHOW_ID [--page N]` | Read reports and tracks stored on the desktop. Pages start at zero. |
 | `update [status]`, `update (check \| download)`, `update install`, `upgrade` | Inspect, check, download, or install a signed desktop update. `upgrade` is an alias for `update install` and updates the CLI bundled with the desktop. |
 | `open (settings \| keybindings)` | Open the requested desktop view. The legacy `--settings` and `--keybindings` shortcuts remain available. |
@@ -66,8 +100,9 @@ Update independently installed CLI packages through their package manager or arc
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
 karabooth-cli singers list --page 0
-karabooth-cli queue add VERSION_ID --singer SINGER_ID
+karabooth-cli queue add VERSION_ID --singer SINGER_ID --key -2 --tempo 110
 karabooth-cli settings get hostZoom
+karabooth-cli settings set allowEveryoneQueueManagement true
 karabooth-cli settings explain sourceVisibility.karaokenerds
 karabooth-cli settings toggle sourceVisibility.karaokenerds
 karabooth-cli settings set hostZoom 120
@@ -76,18 +111,28 @@ karabooth-cli settings set librarySourceFilters '["local","karaokenerds"]'
 karabooth-cli providers status --json
 karabooth-cli room start my-room
 karabooth-cli room status
+karabooth-cli show end --confirm
+karabooth-cli show status
+karabooth-cli key status
+karabooth-cli key set -2 --generation GENERATION_ID
 karabooth-cli tempo status
 karabooth-cli tempo set 95 --generation GENERATION_ID
 karabooth-cli reports list --period 30 --page 0 --json
 ```
 
+**End Show** requires explicit confirmation and both local queue and playback control. The desktop commits the cleared queue and stopped playback before reporting `ending`. Check `show status` for `ended` or `incomplete` with the remaining cleanup. Library, singers, and completed history are retained. The authenticated `show.end` operation takes `confirmed: true`, `showId`, and `hostEpoch` from the current queue. `show.status` is read-only and reports the last attempt in this launch. Retry after checking the current state if a connection did not confirm shutdown.
+
 Set `photoReviewRequired` to `true` to require review (default), or `false` to allow compatible guests to choose live photo display. The setting persists across shows and restarts.
 
 Use IDs from `library search`, `singers list`, `queue list`, and `reports list` for the corresponding commands. An explicit room code must be 3–48 lowercase letters, digits, or internal hyphens. Reserved codes are rejected. Live Queue returns its public singer URL, which can differ from the desktop’s custom QR destination.
 
-Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Independent key adjustment is unavailable through the CLI.
+`settings get|set|toggle|explain` exposes the global `autoEnableLiveQueue` and `smartLiveQueueRecovery` preferences, both off by default, plus `boothName` and `hostHandle`. Duplicate booth names are allowed. Changing the handle selects the next room code without renaming an active room. `room status` includes `recoveryAvailable` and `recoveryExpiresAt`; it excludes private recovery proofs and participant details. `room stop` cancels a saved startup/recovery intent even when the host is currently disconnected. See [recovery behavior and limits](internet-sessions.md#advanced-queue-options).
 
-Use `settings explain` for the running desktop's full list of preference keys and write restrictions. `providers status` reports connection state, whether a Dropbox folder is selected, and the indexed track counts for Google Drive and FTP/SFTP. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop. Singa reports retired mode and its legacy saved song count. Only recovery of an interrupted active turn remains available in the local desktop host controls.
+Tempo uses 75–125 percent in one-percentage-point increments. The original is 100. The current recording must support tempo adjustment. A generation from `tempo status` guards changes against the next song. `tempo save` defaults to `--scope track`. Use `--scope singer` when the current performance has an eligible singer. `tempo status` also reports key capability. Key uses whole semitones from −6 to +6. Use `key set -2` to lower the pitch two semitones or `key reset` to return to the original key. The same generation and save options apply. Omitted queue fields inherit the saved defaults. Explicit values of 0 and 100 override them.
+
+Use `settings explain` for the running desktop's full list of preference keys and write restrictions. Refresh folders, change provider sign-in, approve photos, and manage permanent co-hosts in the desktop.
+
+`providers status` reads the running desktop's latest status without requesting a fresh provider check. For KaraFun and Party Tyme, `state` reports sign-in and `subscription` reports `active`, `inactive`, or `unknown`. An inactive result requires an explicit account response. Missing evidence and unavailable checks report `unknown`. The legacy Party Tyme `premium` flag remains available for existing callers. Use `subscription` to distinguish confirmed inactive from unknown. Dropbox reports connection and folder selection. Google Drive and FTP/SFTP report connection and indexed track counts. Singa reports retired mode and its legacy saved song count. Recovery of an interrupted active Singa turn remains available in the desktop host controls.
 
 The desktop prepares queued cloud tracks from its workspace, the CLI, and Live Queue. `queue list --json` includes `playbackDeferred: true` on requests held after a playback failure. The desktop's Event Logs show the reason. After fixing the issue, run `queue promote REQUEST_ID` to return the request to the front. Use `queue edit REQUEST_ID VERSION_ID` with the appropriate singer flags to replace the recording.
 
@@ -212,19 +257,20 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `bumper.status` | No arguments. Returns `state`, `available`, `canStart`, `trackId`, and `trackName`. |
 | `bumper.on`, `bumper.off`, `bumper.toggle` | No arguments. Control bumper music and return its status. A bumper can start between songs. |
 | `app.quit` | No arguments. Returns `quit-requested` before clean desktop shutdown. Active playback, rooms, or imports can block the request. |
-| `tempo.status` | No arguments. Returns current generation, track/singer context, and confirmed key/tempo capability and values. |
+| `key.set`, `key.reset`, `key.check`, `key.save` | Use the same generation and scope fields as the corresponding tempo operations. Set requires a whole-number `value` between −6 and +6. Reset selects 0. |
+| `key.status`, `tempo.status` | No arguments. Returns current generation, track/singer context, and confirmed key/tempo capability and values. |
 | `tempo.set`, `tempo.reset`, `tempo.check` | `tempo.set` requires a `value` from 75–125 in steps of 1. Each accepts an optional `generation`. Reset requests 100 and check asks the singer player to confirm its state. |
 | `tempo.save` | Requires `scope` of `track` or `singer`. Accepts an optional `generation`. Saves the last confirmed supported tempo as a default for the recording or its singer. |
 | `singers.list` | Zero-based `page`. Returns the current show’s unarchived singers as `{singers,total,nextPage}`, 100 per page. |
 | `shortcuts.set`, `shortcuts.reset` | `action` naming a registered shortcut. Set also accepts a `bindings` array of up to 16 canonical accelerators. An empty array disables it. |
 | `cache.status` | No arguments. Returns `bytes`, `videos`, `lyricKits`, and a `partial` Boolean that indicates incomplete measurement. |
-| `providers.status` | No arguments. Returns provider status, including retired Singa saved song count, and enabled library sources. |
+| `providers.status` | No arguments. Returns the sign-in and subscription status reported for KaraFun and Party Tyme, storage source status, retired Singa's saved track count, and enabled library sources. |
 | `reports.list` | `period` of `all`, `30` or `90`, and zero-based `page`. Returns totals and up to 25 summaries per page with duration, track count, singers, photos, applause, and active state. |
 | `reports.tracks` | `reportId` and zero-based `page`. Returns up to 50 tracks per page. Both report operations accept page numbers through 1,000,000. |
 | `update.status`, `update.check`, `update.download` | No arguments. Check/download schedule the operation and immediately return current status with `phase` and optional `version`, `message`, and `installable`. Poll `update.status` to confirm the outcome. |
 | `update.install` | Requires the exact `version` from an installable `downloaded` status. Returns `install-requested` before the desktop closes for installer handoff. Confirm the installed version separately. |
 
-For example, `{"operation":"playback.seek","position":30}` is a valid body for `POST /v1/operations`. These routes accept only their listed fields. Playback, bumper, and tempo changes require the playback opt-in. Settings fields can include dotted keys such as `hostVisiblePanels.queue`. Read the setting definition before writing. The desktop manages private config paths, arbitrary downloader executables, and API authorization preferences. The app maintains its first-run and migration flags.
+For example, `{"operation":"playback.seek","position":30}` is a valid body for `POST /v1/operations`. These routes accept only their listed fields. Playback, bumper, key and tempo changes require the playback opt-in. Settings fields can include dotted keys such as `hostVisiblePanels.queue`. Read the setting definition before writing. The desktop manages private config paths, arbitrary downloader executables, and API authorization preferences. The app maintains its first-run and migration flags.
 
 The success envelope is `{"ok":true,"instance":{"pid":123,"instanceId":"…","profileId":"…"},"result":…}`. HTTP transport errors use `{"ok":false,"error":{"code":"…","message":"…"}}`. A syntactically valid show request can return HTTP 200 with `result.ok:false` when domain rules refuse it. The CLI sends that failure to standard error and exits with the appropriate nonzero code.
 
@@ -257,3 +303,18 @@ Provider sign-in, credential selection, media import and relink, cache cleanup, 
 ## Historical verification
 
 The original loopback contract passed 29 focused Windows tests with one POSIX symlink skip. A Windows desktop rehearsal exercised authenticated discovery, reads, navigation, token rotation, and cleanup with a private profile. The Windows and Linux 0.4.0 packaged launchers passed the same original flow, and the macOS 0.4.4 Apple silicon launcher passed offline help. These runs apply to the versions and checks named. Current distribution and platform checks are recorded in the installation and CLI distribution guides.
+
+## Private diagnostics and invalid recordings
+
+Authenticated desktop operations `incidents.list` and `invalid.list` take a zero-based integer `page` and return up to ten entries. `incidents.add` takes a `name` and `details`. Use `incidents.feedback` with `id` and `feedback`, or `incidents.issue` with `id` and `issueId`. The latter links a number and never publishes. `invalid.add` and `invalid.restore` require local queue control and a saved `versionId`. Adding removes that recording's waiting requests. It cannot interrupt an active performance. Incident details can contain local file paths. Keep output private.
+
+```sh
+karabooth-cli incidents list --page 0
+karabooth-cli incidents add "Display stopped" "At the second chorus"
+karabooth-cli incidents feedback 1 "Reopening the window worked"
+karabooth-cli incidents issue 1 123
+karabooth-cli invalid list
+karabooth-cli invalid add VERSION_ID
+karabooth-cli invalid restore VERSION_ID
+karabooth-cli settings set shareIncidents false
+```

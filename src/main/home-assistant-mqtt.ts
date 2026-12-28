@@ -1,3 +1,4 @@
+import type { EntityProjection } from './home-assistant-entities';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createConnection, isIP } from 'node:net';
 import { getCACertificates, type ConnectionOptions } from 'node:tls';
@@ -21,9 +22,10 @@ export type HomeAssistantRoomAction = { action: 'start'; slug?: string } | { act
 type CommandError = 'busy' | 'invalid-request' | 'room-unavailable' | 'unavailable';
 type BumperAction = 'on' | 'off';
 type BumperStatus = { state: 'stopped' | 'starting' | 'playing'; available: boolean; canStart: boolean };
-type CommandKind = 'room' | 'bumper';
+type CommandKind = 'room' | 'bumper' | 'host';
 type Command = { requestId: string; sentAt: number; signature: string } & (
   { kind: 'room'; room: HomeAssistantRoomAction } | { kind: 'bumper'; action: BumperAction }
+  | { kind: 'host'; action: string; value: string }
 );
 type Receipt = { sentAt: number; signature: string; error: CommandError | null };
 type ActiveCommand = { connection: Connection; command: Command; cancellation: AbortController };
@@ -38,6 +40,9 @@ type HostSnapshot = {
 
 type Host = {
   snapshot(): HostSnapshot;
+  entities?(displayName: string, allowHostControls: boolean, allowRoom: boolean): EntityProjection;
+  enabled?(id: string): boolean;
+  hostAction?(action: string, value: string, signal: AbortSignal, allowRoom: boolean): Promise<void>;
   roomAction(action: HomeAssistantRoomAction): Promise<void> | void;
   bumperAction(action: BumperAction, signal: AbortSignal): Promise<void> | void;
 };
@@ -64,14 +69,19 @@ function readCommand(payload: Buffer, deviceId: string, key: string, kind: Comma
   try {
     const value: unknown = JSON.parse(payload.toString('utf8'));
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    const { request_id: requestId, sent_at: sentAt, action, slug, signature: digest } = value as Record<string, unknown>;
+    const { request_id: requestId, sent_at: sentAt, action, slug, value: parameter, signature: digest } = value as Record<string, unknown>;
     if (typeof requestId !== 'string' || !COMMAND_ID.test(requestId) || typeof sentAt !== 'number' ||
         !Number.isSafeInteger(sentAt) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
-        !Object.keys(value).every(field => ['request_id', 'sent_at', 'action', 'slug', 'signature'].includes(field))) return null;
+        !Object.keys(value).every(field => ['request_id', 'sent_at', 'action', kind === 'host' ? 'value' : 'slug', 'signature'].includes(field))) return null;
     const header = { requestId, sentAt, signature: digest };
     let command: Command;
     let actionFields: readonly (string | null)[];
-    if (kind === 'bumper') {
+    if (kind === 'host') {
+      if (typeof action !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(action) ||
+          typeof parameter !== 'string' || !/^[\x20-\x7e]{1,64}$/.test(parameter)) return null;
+      command = { ...header, kind, action, value:parameter };
+      actionFields = [kind,action,parameter];
+    } else if (kind === 'bumper') {
       if ((action !== 'on' && action !== 'off') || slug !== undefined) return null;
       command = { ...header, kind, action };
       actionFields = ['bumper', action];
@@ -165,7 +175,7 @@ export class HomeAssistantMqtt {
       current.generation++;
       current.ready = false;
       clearInterval(current.timer);
-      this.cancelPendingBumper(current);
+      this.cancelPendingControl(current);
       if (this.active === current && this.connection.state === 'connected') this.connection = { state: 'connecting' };
     };
     client.on('close', disconnected);
@@ -183,12 +193,18 @@ export class HomeAssistantMqtt {
         return;
       }
       const kind = path === topic('room/command') && settings.allowControl ? 'room'
+        : path === topic('host/command') && settings.allowHostControls ? 'host'
         : path === topic('bumper/command') && settings.allowBumperControl ? 'bumper' : null;
       if (kind && settings.controlKey) {
         const command = readCommand(body, settings.deviceId, settings.controlKey, kind);
         if (command) void this.apply(current, settings.controlKey, command);
       }
     });
+  }
+
+  refresh(): void {
+    const current = this.active;
+    if (current && this.isReady(current)) this.publishStatus(current);
   }
 
   bumperChanged(status: BumperStatus): void {
@@ -211,7 +227,7 @@ export class HomeAssistantMqtt {
     if (!current) return this.stopping ?? Promise.resolve();
     current.ready = false;
     clearInterval(current.timer);
-    this.cancelPendingBumper(current);
+    this.cancelPendingControl(current);
     this.stopping = this.disconnect(current).finally(() => { this.stopping = undefined; });
     return this.stopping;
   }
@@ -246,6 +262,7 @@ export class HomeAssistantMqtt {
     const generation = ++current.generation;
     const subscriptions = [topic('request/status')];
     if (settings.allowControl && settings.controlKey) subscriptions.push(topic('room/command'));
+    if (settings.allowHostControls && settings.controlKey) subscriptions.push(topic('host/command'));
     if (settings.allowBumperControl && settings.controlKey) subscriptions.push(topic('bumper/command'));
     const granted = await client.subscribeAsync(subscriptions, { qos: 1, rap: true, rh: 2 });
     if (this.active !== current || generation !== current.generation || !client.connected) return;
@@ -269,8 +286,11 @@ export class HomeAssistantMqtt {
     const { version, room, queue, playback, bumper } = this.host.snapshot();
     current.lastBumper = bumper;
     current.lastPublishedAt = Math.max(Date.now(), current.lastPublishedAt + 1);
-    const controls = settings.allowControl && Boolean(settings.controlKey);
-    const bumperControl = settings.allowBumperControl && Boolean(settings.controlKey) && bumper.available;
+    const hostControl = settings.allowHostControls === true && !!settings.controlKey;
+    const enabled = (id: string) => this.host.enabled?.(id) !== false;
+    const controls = settings.allowControl && Boolean(settings.controlKey) &&
+      (enabled('live_queue') || enabled('start_live_queue') || enabled('stop_live_queue'));
+    const bumperControl = settings.allowBumperControl && Boolean(settings.controlKey) && bumper.available && enabled('bumper_music');
     const payload = {
       api_version: 1,
       device_id: settings.deviceId,
@@ -289,6 +309,7 @@ export class HomeAssistantMqtt {
       bumper: { state: bumper.state, available: bumperControl, can_start: bumperControl && bumper.canStart },
       screen_configured: false,
       control_key_required: true,
+      ...(this.host.entities && {host_control:hostControl, ...this.host.entities(settings.displayName, hostControl, controls)}),
     };
     this.publish(client, topic('status'), payload, {
       ...RETAINED, properties: { messageExpiryInterval: STATUS_EXPIRY_SECONDS },
@@ -301,9 +322,9 @@ export class HomeAssistantMqtt {
     });
   }
 
-  private cancelPendingBumper(connection: Connection): void {
+  private cancelPendingControl(connection: Connection): void {
     const active = this.activeCommand;
-    if (active?.connection !== connection || active.command.kind !== 'bumper') return;
+    if (active?.connection !== connection || active.command.kind === 'room') return;
     const { requestId, sentAt, signature } = active.command;
     this.activeCommand = undefined;
     // A reconnect may redeliver a QoS 1 request. A revoked start must stay revoked.
@@ -318,7 +339,7 @@ export class HomeAssistantMqtt {
       if (!this.isReady(current) || generation !== current.generation) return;
       this.publish(current.client, current.topic(`${kind}/reply`), {
         request_id: requestId, accepted: error === null, ...(error !== null && { error }),
-        signature: signature(key, [current.settings.deviceId, requestId, ...(kind === 'bumper' ? [kind] : []), error]),
+        signature: signature(key, [current.settings.deviceId, requestId, ...(kind === 'room' ? [] : [kind]), error]),
       }, { qos: 1, retain: false, properties: { messageExpiryInterval: COMMAND_EXPIRY_SECONDS } }, current);
     };
     const now = Date.now() / 1_000;
@@ -343,8 +364,18 @@ export class HomeAssistantMqtt {
     this.activeCommand = active;
     let error: CommandError | null = null;
     try {
-      if (command.kind === 'room') await this.host.roomAction(command.room);
-      else await this.host.bumperAction(command.action, active.cancellation.signal);
+      if (command.kind === 'room') {
+        if (this.host.enabled?.(command.room.action + '_live_queue') === false)
+          throw new ControlError('unsupported','Room control disabled.');
+        await this.host.roomAction(command.room);
+      } else if (command.kind === 'host') {
+        if (!this.host.hostAction || this.host.enabled?.(command.action) === false)
+          throw new ControlError('unsupported','Host control disabled.');
+        await this.host.hostAction(command.action, command.value, active.cancellation.signal, current.settings.allowControl);
+      } else {
+        if (this.host.enabled?.('bumper_music') === false) throw new ControlError('unsupported','Bumper control disabled.');
+        await this.host.bumperAction(command.action, active.cancellation.signal);
+      }
     } catch (failure) {
       error = failure instanceof ControlError && (failure.code === 'busy' || failure.code === 'invalid-request')
         ? failure.code : 'unavailable';
