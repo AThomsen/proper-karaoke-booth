@@ -30,7 +30,7 @@ Use **File → Import Songs** and select `.tpvkit` files, or import their contai
 
 When a kit enters the queue, KaraBooth prepares its individual audio channels in the background using FFmpeg and FFprobe. Start the turn through the usual playback controls. Use **Vocal Mix** to adjust each named channel or reset to the kit's original levels. Play, pause, seek and restart use one synchronized audio clock. The singer display follows the kit's timed lyrics and words, or its CD+G graphics when included without editable lyrics. Supported image and video backgrounds are also shown.
 
-Keep the original kit accessible. If a cloud folder has only an online copy, allow it to sync. If you replaced the kit, choose **Relink File** and explicitly confirm the revised recording. The original files stay in your library folder. Prepared audio is temporary profile-owned cache data. A kit supports up to 24 channels subject to the audio memory limits, and key/tempo adjustments are unavailable for this playback format. KaraStudio custom fonts and title animations are not reproduced by the native player.
+Keep the original kit accessible. If a cloud folder has only an online copy, allow it to sync. If you replaced the kit, choose **Relink File** and explicitly confirm the revised recording. The original files stay in your library folder. Prepared audio is temporary profile-owned cache data. A kit supports up to 24 channels subject to the audio memory limits, and [Key & Tempo](playback-controls.md#key--tempo) applies to the whole mix while preserving the individual channel levels. KaraStudio custom fonts and title animations are not reproduced by the native player.
 
 ## App Updates
 

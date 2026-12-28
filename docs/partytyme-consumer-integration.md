@@ -12,7 +12,7 @@ Use the global search, right-click a Party Tyme result and choose **Add to Queue
 
 The host prepares an account-scoped MP4 in private app storage. This is playback preparation, not a permanent library export or licensed offline feature. Every start and resume checks the current account and recording again; cached bytes do not grant access. A disconnected, expired, non-Premium, blocked or unsupported recording cannot start. Other local and online sources continue to work independently.
 
-Consumer recordings are mixed videos with embedded lyrics. This path does not supply KaraFun-style separate vocal stems, key/tempo processing, Pro account support or mobile paid-provider playback. No DRM is removed. The current path accepts only provider-returned non-DRM progressive MP4 content after a real Premium check. Provider contracts, platform coverage and commercial permissions still need confirmation before representing this as an approved distribution partnership.
+Consumer recordings are mixed videos with embedded lyrics. Use [Key & Tempo](playback-controls.md#key--tempo) for the complete mix. The desktop keeps embedded lyrics synchronized with the video. Separate vocal stems, Pro account playback and playback on a phone remain unavailable. No DRM is removed. The current path accepts only provider-returned non-DRM progressive MP4 content after a real Premium check. Provider contracts, platform coverage and commercial permissions still need confirmation before representing this as an approved distribution partnership.
 
 ## Verified on 17 November 2026
 
