@@ -263,3 +263,18 @@ Provider sign-in, credential selection, media import and relink, cache cleanup, 
 ## Historical verification
 
 The original loopback contract passed 29 focused Windows tests with one POSIX symlink skip. A Windows desktop rehearsal exercised authenticated discovery, reads, navigation, token rotation, and cleanup with a private profile. The Windows and Linux 0.4.0 packaged launchers passed the same original flow, and the macOS 0.4.4 Apple silicon launcher passed offline help. These runs apply to the versions and checks named. Current distribution and platform checks are recorded in the installation and CLI distribution guides.
+
+## Private diagnostics and invalid recordings
+
+Authenticated desktop operations `incidents.list` and `invalid.list` take a zero-based integer `page` and return up to ten entries. `incidents.add` takes a `name` and `details`. Use `incidents.feedback` with `id` and `feedback`, or `incidents.issue` with `id` and `issueId`. The latter links a number and never publishes. `invalid.add` and `invalid.restore` require a saved `versionId`. Adding removes that recording's waiting requests. It cannot interrupt an active performance. Incident details can contain local file paths. Keep output private.
+
+```sh
+karabooth-cli incidents list --page 0
+karabooth-cli incidents add "Display stopped" "At the second chorus"
+karabooth-cli incidents feedback 1 "Reopening the window worked"
+karabooth-cli incidents issue 1 123
+karabooth-cli invalid list
+karabooth-cli invalid add VERSION_ID
+karabooth-cli invalid restore VERSION_ID
+karabooth-cli settings set shareIncidents false
+```

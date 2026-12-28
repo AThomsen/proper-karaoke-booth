@@ -1,3 +1,4 @@
+import { invalidRecording } from '../domain/invalid-tracks';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +29,7 @@ export class KaraFunHost {
   private queue: QueuedVideoDownloads;
   constructor(private readonly account: Account, private readonly cache: KaraFunMediaCache, private readonly ports: {
     state(): ShowState; settings(): Settings; media(id: string): StoredMedia | undefined; songSeenBefore?(version: Version): boolean;
-    commit(state: ShowState, media?: StoredMedia[]): void; changed(): void;
+    commit(state: ShowState, media?: StoredMedia[]): void; changed(): void; failed?(versionId: string, reason: string): void;
     lookupCatalogDuets?(ids: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, boolean>>;
   }) {
     this.queue = new QueuedVideoDownloads(async id => { await this.prepare(id); return null; });
@@ -36,6 +37,8 @@ export class KaraFunHost {
   status(): KaraFunPreparation[] { return [...this.progress.values()]; }
   needsShutdownWait(): boolean { return this.operations.size > 0 || !!this.queue.snapshot().activeVersionId; }
   private report(value: KaraFunPreparation): void {
+    if (value.phase === 'failed' && this.progress.get(value.versionId)?.phase !== 'failed')
+      this.ports.failed?.(value.versionId, value.message ?? 'Preparation failed.');
     this.progress.delete(value.versionId); this.progress.set(value.versionId, value);
     while (this.progress.size > 100) this.progress.delete(this.progress.keys().next().value!);
     this.ports.changed();
@@ -86,7 +89,7 @@ export class KaraFunHost {
       const state = this.ports.state();
       if (state.policy.includeVersionIds !== null) return { status: 'ok', songs: [] };
       const blacklist = compileSongBlacklist(this.ports.settings());
-      const excludedIds = new Set(state.policy.excludeVersionIds);
+      const excludedIds = new Set([...state.policy.excludeVersionIds, ...state.versions.filter(v => invalidRecording(state, v)).map(v => v.id)]);
       const excludedSources = new Set(state.versions.flatMap(version => version.source?.provider === 'karafun' && excludedIds.has(version.id)
         ? [sourceKey(version.source)] : []));
       const songs = results.filter(song =>

@@ -181,6 +181,14 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
         ...(action === 'rewind' || action === 'forward' ? { seconds: arg ? Number(arg) : 10 } : {}) });
     case 'bumper': return client.operation({ operation: 'bumper.' + action });
     case 'quit': return client.operation({ operation: CONTROL_QUIT_OPERATION });
+    case 'incidents':
+    case 'invalid': {
+      const operation = group + '.' + action;
+      if (action === 'list') return client.operation({ operation, page: pageNumber(flags['--page']) });
+      if (group === 'invalid') return client.operation({ operation, versionId: arg });
+      if (action === 'add') return client.operation({ operation, name: arg, details: second });
+      return client.operation({ operation, id: Number(arg), ...(action === 'feedback' ? { feedback: second } : { issueId: Number(second) }) });
+    }
     case 'key':
     case 'tempo':
       return client.operation({ operation: group + '.' + action,

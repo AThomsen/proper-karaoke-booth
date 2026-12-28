@@ -107,6 +107,17 @@ export const grammar: Command = {
       toggle: leaf('Start or stop bumper music.'),
     } },
     quit: leaf('Close the running desktop cleanly after active playback, rooms and imports end.'),
+    incidents: { summary: 'View local incidents, report a problem or update feedback.', defaultAction: 'list', commands: {
+      list: leaf('List ten recent incidents from a zero-based page.', '[--page N]', [0, 0], [readPage]),
+      add: leaf('Record an incident locally.', 'NAME DETAILS', [2, 2]),
+      feedback: leaf('Add or replace private feedback.', 'ID TEXT', [2, 2]),
+      issue: leaf('Link an existing GitHub issue number.', 'ID ISSUE_NUMBER', [2, 2]),
+    } },
+    invalid: { summary: 'Manage invalid recordings by exact version.', defaultAction: 'list', commands: {
+      list: leaf('List blocked recordings.', '[--page N]', [0, 0], [readPage]),
+      add: leaf('Exclude the recording and remove its queued turns.', 'VERSION_ID', [1, 1]),
+      restore: leaf('Return an exact recording to search.', 'VERSION_ID', [1, 1]),
+    } },
     key: { summary: 'Transpose the current performance.', defaultAction: 'status', commands: {
       status: leaf('Read key, tempo and the active generation.'),
       set: leaf('Choose a whole number from -6 to +6 semitones.', 'SEMITONES [--generation ID]', [1, 1], [generation], 'key set -2'),

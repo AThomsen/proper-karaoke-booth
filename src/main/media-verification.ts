@@ -11,7 +11,7 @@ function cancelled(signal?: AbortSignal): void { if (signal?.aborted) throw new 
 const changed = () => Object.assign(new Error('The video file changed while it was being checked.'), { code: 'ERR_MEDIA_CHANGED_DURING_READ' });
 
 /** Hash from an open handle and reject changes or path replacement observed during the read. */
-export async function fingerprintMedia(path: string, signal?: AbortSignal): Promise<{ fingerprint: string; identity: MediaIdentity }> {
+export async function fingerprintMedia(path: string, signal?: AbortSignal, progress?: () => void): Promise<{ fingerprint: string; identity: MediaIdentity }> {
   cancelled(signal);
   let handle: FileHandle | undefined;
   try {
@@ -21,7 +21,7 @@ export async function fingerprintMedia(path: string, signal?: AbortSignal): Prom
     const opened = await handle.stat();
     if (!opened.isFile() || !same(identity(before), identity(opened))) throw changed();
     const hash = createHash('sha256');
-    for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk as Buffer);
+    for await (const chunk of handle.createReadStream({ autoClose: false, signal })) { hash.update(chunk as Buffer); progress?.(); }
     cancelled(signal);
     const after = await handle.stat(), current = await lstat(path);
     if (!current.isFile() || current.isSymbolicLink() || !same(identity(opened), identity(after)) || !same(identity(opened), identity(current))) throw changed();
@@ -29,15 +29,47 @@ export async function fingerprintMedia(path: string, signal?: AbortSignal): Prom
   } finally { await handle?.close(); }
 }
 
+// A hung filesystem request can outlive an AbortSignal. Stop waiting, abort any
+// outstanding stream and discard a late result before it can authorize playback.
+export class MediaStalled extends Error {
+  constructor() { super('The recording stopped responding during preparation.'); }
+}
+export async function withMediaProgress<T>(
+  work: (signal: AbortSignal, progress: () => void) => Promise<T>,
+  signal: AbortSignal, timeout = 30_000,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  let reject!: (reason: Error) => void;
+  const stopped = new Promise<never>((_, fail) => { reject = fail; });
+  const stop = (error: Error) => { reject(error); controller.abort(); };
+  const abort = () => stop(new Error('Media verification was cancelled.'));
+  let changed = performance.now(), last = changed;
+  const progress = () => { changed = performance.now(); };
+  const check = () => {
+    const now = performance.now();
+    if (now - last > timeout + 5000) changed = now;
+    last = now;
+    if (now - changed >= timeout) stop(new MediaStalled());
+    else timer = setTimeout(check, Math.min(2000, timeout - (now - changed)));
+  };
+  cancelled(signal);
+  signal.addEventListener('abort', abort, { once: true });
+  timer = setTimeout(check, Math.min(timeout, 2000));
+  try { return await Promise.race([work(controller.signal, progress), stopped]); }
+  finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
+}
+
 /** A cloud placeholder, media metadata change, or temporarily busy file may
  * settle after the first open. Retry once and still verify the complete hash. */
 export async function fingerprintPlaybackMedia(path: string, signal: AbortSignal, read = fingerprintMedia): ReturnType<typeof fingerprintMedia> {
-  try { return await read(path, signal); }
+  const attempt = () => withMediaProgress((active, progress) => read(path, active, progress), signal);
+  try { return await attempt(); }
   catch (reason) {
     const code = (reason as NodeJS.ErrnoException | null)?.code;
     if (signal.aborted || !['ERR_MEDIA_CHANGED_DURING_READ', 'ERR_STREAM_PREMATURE_CLOSE', 'EBUSY', 'EAGAIN', 'EIO'].includes(code ?? '')) throw reason;
     await delay(200, undefined, { signal });
-    return read(path, signal);
+    return attempt();
   }
 }
 

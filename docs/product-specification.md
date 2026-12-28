@@ -1461,3 +1461,7 @@ The 0.4.0 workspace and keyboard behavior is documented in `docs/host-workspace.
   "detail": "Only native launch uses the offset blocks. iOS adds the homepage stage haze; Android uses a solid navy system launch. Account creation verifies email ownership. Distribution and physical-device checks are tracked separately."
 }
 ```
+
+## Show reliability
+
+Invalid Tracks identifies a provider recording by service and source identity or a local library recording by saved version. Exclude it from catalog results and requests, keep other versions and preserve completed history. Count real preparation failures in memory for this show, never status reads. On three failures or detected playback failure, remove affected turns, log an incident, alert the host and notify applicable singers privately. Monitor active playback only. Unclean quits are detected at next launch. Local incident details, optional feedback and issue references stay in a separate SQLite database. The optional developer counter receives only category, app version and platform with no automatic retries.

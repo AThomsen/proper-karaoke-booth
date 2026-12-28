@@ -36,3 +36,13 @@ Choose **Help → Get KaraBooth for Mobile…** to open the mobile download and 
 ## Get unstuck
 
 - [Troubleshooting](troubleshooting.md) walks through playback, downloads, account sign-in, internet rooms, installation and show recovery.
+
+## When a track stops the show
+
+Open **Show → Invalid Tracks** to hide a recording from search. Find it by title or artist, verify its source and choose **Mark Invalid**. This removes waiting turns for that recording. Stop an active song first. Another provider's copy remains available. **Restore to Search** brings the recording back without restoring old turns. Files and performance history are preserved.
+
+KaraBooth tracks failed preparations during the show. Three failed loads for the same recording remove it. A decoder failure or 30 seconds without playback progress also triggers a skip and a red alert. Pausing, seeking, changing outputs and sleeping do not count as stalls. A connected singer with a compatible inbox can see a private message about a removed request. Check your drive, file and subscription before restoring the recording.
+
+Open **Window → Show Incident Logs** to inspect the recording, room and affected performers when known. Use **Add Incident** to describe a problem, or expand an existing item to add private feedback and link a GitHub issue number. **Draft GitHub Issue** opens a public draft with the app version and platform. Review it before submitting. Private feedback stays on this computer.
+
+In **Preferences → Updates & Support → Analytics**, you can share a count for new incidents. Windows Setup initially enables this for new profiles that choose **Share local show activity**. Each attempt includes only category, version and platform. The receiving service can see the network address. Unavailable means delivery could not be confirmed. KaraBooth never retries an old report. The incident database stays in the desktop profile, outside portable show files.

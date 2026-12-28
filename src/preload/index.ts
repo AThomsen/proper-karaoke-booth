@@ -66,6 +66,14 @@ contextBridge.exposeInMainWorld('tpv', {
     subscribe: (callback: (value: unknown) => void) => { const listener = (_event: unknown, value: unknown) => callback(value); ipcRenderer.on('host:karafun-account', listener); return () => ipcRenderer.removeListener('host:karafun-account', listener); },
   },
   getAppVersion: () => ipcRenderer.invoke('host:app-version'),
+  incidentAction: (input: unknown) => ipcRenderer.invoke('host:incident-action', input),
+  incidentDraft: (id: number) => ipcRenderer.invoke('host:incident-draft', id),
+  incidentWindow: (visible: boolean) => ipcRenderer.send('host:incident-window', visible),
+  onIncidentChange: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('host:incidents-changed', listener);
+    return () => ipcRenderer.removeListener('host:incidents-changed', listener);
+  },
   openEventLogs: (context: string) => ipcRenderer.invoke('host:open-event-logs', context),
   appReady: () => ipcRenderer.invoke('host:ui-ready'),
   refreshMenu: () => ipcRenderer.invoke('host:refresh-menu'),

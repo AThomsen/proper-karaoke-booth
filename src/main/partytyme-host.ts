@@ -1,3 +1,4 @@
+import { invalidRecording } from '../domain/invalid-tracks';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { validAdditionalSingers } from '../domain/performers';
 import { randomUUID } from 'node:crypto';
@@ -32,7 +33,7 @@ export class PartyTymeHost {
         media(id: string): StoredMedia | undefined;
         songSeenBefore?(version: Version): boolean;
         commit(state: ShowState, media?: StoredMedia[]): void;
-        changed(): void;
+        changed(): void; failed?(versionId: string, reason: string): void;
     }) {
         this.queue = new QueuedVideoDownloads(async (id) => {
             await this.prepare(id);
@@ -52,6 +53,8 @@ export class PartyTymeHost {
         return this.operations.size > 0 || !!this.queue.snapshot().activeVersionId;
     }
     private report(value: KaraFunPreparation): void {
+    if (value.phase === 'failed' && this.progress.get(value.versionId)?.phase !== 'failed')
+      this.ports.failed?.(value.versionId, value.message ?? 'Preparation failed.');
         this.progress.delete(value.versionId);
         this.progress.set(value.versionId, value);
         while (this.progress.size > 100)
@@ -108,7 +111,7 @@ export class PartyTymeHost {
             if (abort.signal.aborted || revision !== this.account.revision() || this.closed || state.policy.includeVersionIds !== null)
                 return { status: 'unavailable', songs: [] };
             const blacklist = compileSongBlacklist(this.ports.settings());
-            const excluded = new Set(state.versions.filter(v => state.policy.excludeVersionIds.includes(v.id)).flatMap(v => v.source?.provider === 'partytyme' ? [v.source.videoId] : []));
+            const excluded = new Set(state.versions.filter(v => invalidRecording(state, v) || state.policy.excludeVersionIds.includes(v.id)).flatMap(v => v.source?.provider === 'partytyme' ? [v.source.videoId] : []));
             const songs = results.filter(song => !state.policy.ageRestricted && !excluded.has(song.videoId) && !blacklist.isBlocked(song));
             const id = randomUUID();
             this.receipt = { id, revision, until: Date.now() + 600000, songs: new Map(songs.map(song => [song.videoId, song])) };

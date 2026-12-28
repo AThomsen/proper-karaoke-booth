@@ -215,6 +215,12 @@ Temporary busy or stale state, or timeout.
 .TP
 .B 77
 Discovery or authorization failure.
+.SH INCIDENTS AND INVALID TRACKS
+.B incidents list|add|feedback|issue
+reads private reports, creates one with NAME and DETAILS, edits ID TEXT or links ID ISSUE_NUMBER locally.
+.B invalid list|add|restore
+lists exclusions or marks or restores VERSION_ID. Marking removes waiting turns for that recording.
+Both lists accept --page N starting at zero.
 .SH SEE ALSO
 The KaraBooth Help menu and the Local API and CLI guide at
 .UR https://github.com/thepropervolume/proper-karaoke-booth/blob/main/docs/local-control-api.md

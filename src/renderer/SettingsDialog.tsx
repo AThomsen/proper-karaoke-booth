@@ -449,8 +449,13 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
         { keywords: 'available updates mechanism upgrade current version download install quit remind notify check now auto software', controls: <>
           <DesktopUpdateSettings mode={draft.desktopUpdateMode} onChange={desktopUpdateMode => setDraft({ ...draft, desktopUpdateMode })} />
           </> },
-        { id: 'analytics', title: 'Analytics', keywords: 'local show activity share report privacy consent telemetry private dashboard',
-          controls: <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} learnMore={() => window.tpv.showAnalyticsDocumentation()} /> },
+        { id: 'analytics', title: 'Analytics', keywords: 'incidents crash diagnostics local show activity share report privacy consent telemetry private dashboard',
+          controls: <>
+            <LocalShowPresenceSettings bridge={window.tpv.localShowPresence} learnMore={() => window.tpv.showAnalyticsDocumentation()} />
+            <label className="settings-check"><input type="checkbox" checked={draft.shareIncidents}
+              onChange={event => setDraft({ ...draft, shareIncidents: event.target.checked })} /> Share incident summaries with the developer</label>
+            <p>Only category, app version and platform are sent for new incidents. Song, room, account, error details and feedback stay private. Open Window → Show Incident Logs to review them.</p>
+          </> },
     ] },
     { id: 'advanced', title: 'Advanced Settings', topics: [
         { id: 'api', title: 'API', keywords: 'local API and CLI control queue playback connection localhost authentication port', controls:

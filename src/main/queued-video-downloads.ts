@@ -19,7 +19,8 @@ export class QueuedVideoDownloads {
   private processing: Promise<void> | null = null;
   private closed = false;
   private background: BackgroundDownload | null = null;
-  constructor(private readonly acquire: (versionId: string, signal: AbortSignal) => Promise<YouTubeDownloadProgress | null>, private readonly changed: () => void = () => {}) {}
+  constructor(private readonly acquire: (versionId: string, signal: AbortSignal) => Promise<YouTubeDownloadProgress | null>, private readonly changed: () => void = () => {},
+    private readonly failed?: (id: string, detail: string) => void) {}
   snapshot() {
     return { pendingVersionIds: [...this.pending], activeVersionId: this.running,
       activeBackground: this.running !== null && this.isBackground(this.running),
@@ -114,7 +115,11 @@ export class QueuedVideoDownloads {
       const acquisition = this.acquisition = new AbortController();
       this.attempted.add(id);
       this.publish();
-      const recordFailure = (message: string) => this.failures.set(id, { message, foreground: this.runningForeground || this.wanted.has(id) });
+      const recordFailure = (message: string) => {
+        if (acquisition.signal.aborted) return;
+        this.failures.set(id, { message, foreground: this.runningForeground || this.wanted.has(id) });
+        this.failed?.(id, message);
+      };
       let result: YouTubeDownloadProgress | null = null;
       try {
         result = await this.acquire(id, acquisition.signal);

@@ -74,6 +74,7 @@ const descriptions = {
   desktopUpdateMode: { description: 'Automatic desktop update behavior.', choices: DESKTOP_UPDATE_MODES },
   includeBuiltInBumpers: { description: 'Make bundled bumper music available.' },
   mobileRoomDiscovery: { description: 'Allow phones to discover the host’s active Live Queue room.' },
+  shareIncidents: { description: 'Offer anonymous incident counts to the developer. Never includes song, room, identity or feedback.' },
   photoReviewRequired: { description: 'Require review before guest photos appear on the singer display. False allows compatible guests to choose live display.' },
   applauseEnabled: { description: 'Enable applause effects in the show.' },
   applauseVolume: { description: 'Applause volume as a fraction from 0 to 1.', minimum: 0, maximum: 1 },

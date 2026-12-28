@@ -20,7 +20,7 @@ const profile = join(temp, 'profile');
 await mkdir(profile);
 const canonicalProfile = await realpath(profile);
 const bootstrap = join(temp, 'bootstrap.cjs');
-await writeFile(bootstrap, `const { app, session } = require('electron');\nconst fs = require('node:fs');\napp.setPath('userData', process.env.TPV_QA_PROFILE);\nif (fs.realpathSync(app.getPath('userData')) !== fs.realpathSync(process.env.TPV_QA_PROFILE)) throw new Error('Unsafe profile');\nglobalThis.fetch = async () => { throw new Error('External networking is disabled for the queue rehearsal.'); };\napp.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_details, done) => done({ cancel: true })));\nrequire(process.env.TPV_QA_ENTRY);\n`);
+await writeFile(bootstrap, `const { app, session } = require('electron');\nconst fs = require('node:fs');\napp.setPath('userData', process.env.TPV_QA_PROFILE);\napp.getVersion = () => ${JSON.stringify(requireFromRepo('./package.json').version)};\nif (fs.realpathSync(app.getPath('userData')) !== fs.realpathSync(process.env.TPV_QA_PROFILE)) throw new Error('Unsafe profile');\nglobalThis.fetch = async () => { throw new Error('External networking is disabled for the queue rehearsal.'); };\napp.whenReady().then(() => session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_details, done) => done({ cancel: true })));\nrequire(process.env.TPV_QA_ENTRY);\n`);
 await writeFile(join(profile, 'settings.json'), JSON.stringify({ librarySourceFilters: ['local'], bumperOnLaunch: false, sharedCatalogEnabled: false,
   providerCatalogEnabled: false, youtubeSearchEnabled: false, singerScreenEnabled: false }));
 const env = { ...process.env, TPV_QA_PROFILE: canonicalProfile, TPV_QA_ENTRY: await realpath(join(repo, 'dist/main/index.cjs')),
@@ -69,6 +69,71 @@ try {
   let queue = host.locator('[data-queue-list]');
   await waitForHostCondition(host, async () => (await window.tpv.getState()).stagedRequestId === 'a1');
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'Preparing the queue at launch must never start a performance.');
+  if (process.env.KARABOOTH_SUPPORT_QA) {
+    const output = join(repo, 'release/party');
+    await mkdir(output, { recursive: true });
+    const menu = async label => app.evaluate(({ Menu }, label) => {
+      function find(items) {
+        for (const item of items) {
+          if (item.label === label) return item;
+          if (item.submenu) { const result = find(item.submenu.items); if (result) return result; }
+        }
+      }
+      const item = find(Menu.getApplicationMenu().items);
+      if (!item?.enabled) throw new Error(label + ' unavailable');
+      item.click();
+    }, label);
+    const compact = async (panel, name) => {
+      const window = await app.browserWindow(host);
+      const [w,h] = await window.evaluate(win => win.getContentSize());
+      await window.evaluate(win => { win.setContentSize(780, 600); win.webContents.setZoomFactor(1.4); });
+      const button = panel.getByRole('button', { name: 'Close', exact: true });
+      await button.click({ trial: true });
+      await panel.locator('.support-body').evaluate(element => { element.scrollTop = element.scrollHeight; });
+      const bounds = await panel.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return [box.left, box.top, innerWidth - box.right, innerHeight - box.bottom];
+      });
+      assert.ok(bounds.every(value => value >= -1), JSON.stringify(bounds));
+      const data = await window.evaluate(async win => (await win.capturePage()).toPNG().toString('base64'));
+      await writeFile(join(output, name + '-compact.png'),Buffer.from(data,'base64'));
+      await button.click({ trial: true });
+      await window.evaluate((win, [w,h]) => { win.webContents.setZoomFactor(1); win.setContentSize(w,h); }, [w,h]);
+      await window.dispose();
+    };
+    await menu('Show Incident Logs');
+    const incident = host.getByRole('dialog', { name: 'Incident Logs' });
+    await incident.getByRole('button', { name: 'Add Incident' }).click();
+    await incident.getByLabel('Incident name').fill('Singer display paused');
+    await incident.getByLabel('What happened?').fill('The stage display froze during the sound check.');
+    await incident.getByRole('button', { name: 'Save Incident' }).click();
+    await incident.getByText('Details and feedback').first().click();
+    await incident.getByLabel('Private feedback').fill('The preview recovered after reopening the display.');
+    await incident.getByText('Save Feedback').click();
+    await host.screenshot({ path: join(output, 'incident-logs-night.png') });
+    await compact(incident, 'incident-logs');
+    await incident.getByRole('button', { name: 'Close', exact: true }).click();
+    await menu('Invalid Tracks');
+    const invalid = host.getByRole('dialog', { name: 'Invalid Tracks' });
+    await invalid.getByLabel('Recording and source').selectOption('v1');
+    await invalid.getByText('Mark Invalid', { exact: true }).click();
+    await invalid.getByText('Restore to Search').waitFor();
+    await host.screenshot({ path: join(output, 'invalid-tracks-night.png') });
+    await compact(invalid, 'invalid-tracks');
+    const after = await host.evaluate(() => window.tpv.getState());
+    assert.ok(after.requests.every(r => r.status === 'removed'));
+    assert.equal(after.invalidTracks?.length, 1);
+    await invalid.getByText('Restore to Search').click();
+    await waitForHostCondition(host, async () => (await window.tpv.getState()).invalidTracks?.length === 0);
+    await invalid.getByRole('button', { name: 'Close', exact: true }).click();
+    await app.close(); app = undefined;
+    const audit = new DatabaseSync(join(profile, 'incidents.sqlite'), { readOnly: true });
+    try {
+      assert.equal(audit.prepare('SELECT user_feedback FROM incidents WHERE category=?').get('manual').user_feedback,
+        'The preview recovered after reopening the display.');
+    } finally { audit.close(); }
+    console.log('PASS: native menu, manual incident, persistent feedback, invalid recording, three removals and restore.');
+  } else {
   await host.waitForFunction(() => Array.from(document.querySelectorAll('[data-queue-list] strong')).map(e => e.textContent).join(',') === 'Alex,Ben,Casey');
   assert.equal(await queue.getByText('Next in queue', { exact: true }).count(), 1);
   assert.equal(await queue.getByText(/locked/i).count(), 0);
@@ -209,6 +274,7 @@ try {
   await remove.click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).requests.find(r => r.id === 'a1').status === 'removed');
   console.log('Queue reorder, confirmed removal, file recovery, 1% tempo, measured video pitch shifts, and next-song reset passed with isolated media.');
+  }
 } finally {
   if (app) await app.close();
   if (temp.startsWith(tempRoot + sep) && (await realpath(temp)) === temp) await rm(temp, { recursive: true, force: true });

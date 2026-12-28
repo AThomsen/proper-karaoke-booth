@@ -1,3 +1,6 @@
+import { IncidentDialog, type SupportPanel } from './IncidentDialog';
+import type { IncidentAction } from '../shared/incidents';
+import { invalidRecording } from '../domain/invalid-tracks';
 import { performerIds } from '../domain/performers';
 import { knownTracks, recentTrackDay } from '../domain/latest-tracks';
 import { recordingKeyFor } from '../domain/song-rating';
@@ -167,6 +170,10 @@ declare global {
       getLocalControlStatus: () => Promise<LocalControlUiStatus>;
       showControlDocumentation: () => Promise<void>;
       showControlCli: () => Promise<void>;
+      incidentAction(input: IncidentAction): Promise<unknown>;
+      incidentDraft(id: number): Promise<void>;
+      incidentWindow(visible: boolean): void;
+      onIncidentChange(callback: () => void): () => void;
       onAppAction: (callback: (action: AppAction) => void) => () => void;
       onSettings: (callback: (value: Settings) => void) => () => void;
       onSystemDarkMode: (callback: (prefersDark: boolean) => void) => () => void;
@@ -494,6 +501,7 @@ function App() {
   const [hostSetup, setHostSetup] = useState(false);
   const [shortcuts, setShortcuts] = useState<Shortcuts>(DEFAULT_SHORTCUTS);
   const [shortcutsPath, setShortcutsPath] = useState('');
+  const [support, setSupport] = useState<SupportPanel>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const pendingCoHostFocus = useRef(false);
   const focusCoHosts = () => {
@@ -766,7 +774,7 @@ function App() {
     youtube: youtubeSearch.result,
     karaFunConnected: karaFunPlayable, sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters, sourceOrder: settings.librarySourceOrder,
     filenames: libraryFilenames, missingMedia: missingLocalMedia,
-    matches: row => !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
+    matches: row => !(state && invalidRecording(state, row)) && !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
   }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymePlayable, youtubeSearch.result,
     retained, karaFunPlayable, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
@@ -1249,7 +1257,9 @@ function App() {
     }
   };
   actionHandler.current = action => {
-    if (String(action) === 'showTrackAdjustments') {
+    if (action === 'showInvalidTracks') { setSupport('invalid'); return; }
+    if (action === 'toggleIncidentLogs') { setSupport(current => current === 'incidents' ? undefined : 'incidents'); return; }
+    if (action === 'showTrackAdjustments') {
       const control = document.querySelector<HTMLButtonElement>('.track-adjust-trigger');
       if (control?.getAttribute('aria-expanded') !== 'true') control?.click();
       return;
@@ -1677,6 +1687,7 @@ function App() {
       <button role="menuitem" disabled={queueMenu.request.singerId === null} onClick={() => { navigateWorkspace('singers'); setQueueMenu(null); }}>Singer availability…</button>
       <button role="menuitem" disabled={busy} onClick={() => removeQueuedSong(queueMenu.request)}>Remove request</button>
     </div>}
+    {support && state && <IncidentDialog panel={support} state={state} selected={selectedVersionId} close={() => setSupport(undefined)} />}
     {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, additionalSingerIds) => {
       const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, additionalSingerIds });
       if (!result.ok) throw new Error(result.error || 'The request could not be updated.');
@@ -1699,6 +1710,8 @@ function App() {
     }} />}
     {contextMenu && <div className="song-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y, maxHeight: `calc(100vh - ${contextMenu.y + 8}px)` }}>
       <button role="menuitem" disabled={busy || missingLocalMedia.has(contextMenu.version.id)} onClick={() => { setQueueVersion(contextMenu.version); setContextMenu(null); }}>Add to Queue</button>
+      {state?.versions.some(item => item.id === contextMenu.version.id) &&
+        <button role="menuitem" disabled={busy} onClick={() => { setSelectedVersionId(contextMenu.version.id); setContextMenu(null); setSupport('invalid'); }}>Mark Invalid…</button>}
       <button role="menuitem" disabled={busy || transportBusy || activeSinga || contextMenu.version.source?.provider === 'singa' || !contextPlayback || missingLocalMedia.has(contextMenu.version.id)} onClick={() => {
         if (!contextPlayback) return;
         setContextMenu(null);

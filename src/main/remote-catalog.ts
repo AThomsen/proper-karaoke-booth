@@ -1,3 +1,4 @@
+import { invalidRecording } from '../domain/invalid-tracks';
 import { randomUUID } from 'node:crypto';
 import { visibleVersions, type BlacklistSettings, type ShowState, type Version } from '../domain';
 import type { SourceId } from '../domain/settings';
@@ -217,7 +218,7 @@ export class RemoteCatalog {
     const visible = new Set(visibleVersions(state, blacklist).map(version => version.id));
     const blocked = compileSongBlacklist({ songBlacklist: blacklist.songBlacklist ?? [], artistBlacklist: blacklist.artistBlacklist ?? [] });
     return candidates.filter(({ track, source, generation }) => {
-      if (!enabled.has(source) || this.providers.generation(source) !== generation || blocked.isBlocked(track) ||
+      if (invalidRecording(state, { id: '', source: track.source }) || !enabled.has(source) || this.providers.generation(source) !== generation || blocked.isBlocked(track) ||
           state.policy.ageRestricted && track.rating !== 'clean') return false;
       const key = recordingKeyFor(track.source)!;
       const existing = exact.get(key);

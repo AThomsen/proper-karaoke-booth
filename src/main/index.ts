@@ -1,3 +1,7 @@
+import { IncidentStore, PlaybackWatchdog, PreparationFailures } from './incident-store';
+import { recordIncident } from './show-incidents';
+import { parseIncidentAction, type IncidentCategory, type IncidentAction } from '../shared/incidents';
+import { invalidRecording, invalidateTrack, recordingIdentity, restoreTrack, type InvalidTrack } from '../domain/invalid-tracks';
 import { isSingerRequestAdjustments } from '../shared/track-adjustments';
 import { partnerIds, performerIds, validAdditionalSingers } from '../domain/performers';
 import { libraryDate, libraryDuration } from '../domain/library-result-fields';
@@ -93,7 +97,7 @@ import { loadOrCreateRoomDeviceKey } from './room-device-key';
 import { createRemoteHostStaticHandler, createSingerStaticHandler } from './remote-static';
 import { RemoteHostController } from './remote-host-controller';
 import { projectHostControllerShow } from '../domain/remote-host-controller';
-import { fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
+import { MediaStalled, withMediaProgress, fingerprintMedia, fingerprintPlaybackMedia, mediaIdentityMatches, type MediaIdentity } from './media-verification';
 import { inspectMediaLocation, MediaReview } from './media-review';
 import { startPolicyError } from './playback-policy';
 import { hasMp4MediaBoxes, openVerifiedMediaFile, VerifiedMediaFileError } from './verified-media-file';
@@ -194,6 +198,12 @@ let hostWindowPainted = false;
 let desktopUpdates: BoothDesktopUpdates | undefined;
 let diagnostics: DiagnosticLog | undefined;
 let eventLog: EventLog | undefined;
+let incidents: IncidentStore | undefined;
+let incidentLogsVisible = false;
+const preparationFailures = new PreparationFailures();
+const watchdog = new PlaybackWatchdog();
+let watchdogTimer: ReturnType<typeof setInterval> | undefined;
+let hostRecoveryAt = 0;
 let display: BrowserWindow | null = null;
 const applauseOutput = new ApplauseOutput(request => {
   if (!display || display.isDestroyed() || !displayReady) throw new Error('The singer player is unavailable.');
@@ -277,7 +287,8 @@ const queuedTpvKits = new QueuedMediaPreparation<KitRecording, KitPlayback>(
     eventLog?.record('error', 'Playback', `Could not prepare TPV Kit${version ? ` “${version.title}”` : ''}. ${detail}`, undefined, 'TPV Kit');
     if (host && !host.isDestroyed()) host.webContents.send('host:show-notice', `TPV Kit · ${detail}`, 'error', recoveryForMedia(recording.versionId));
   },
-  recording => JSON.stringify([recording.versionId, recording.path, recording.fingerprint]), () => 'tpvkit');
+  recording => JSON.stringify([recording.versionId, recording.path, recording.fingerprint]), () => 'tpvkit',
+  (recording, error) => failedPreparation(recording.versionId, kitPreparationError(error)));
 let hostRatings: HostSongRatings;
 let dropboxCloud: DropboxCloud | undefined;
 let managedLibrary: ManagedLibrary | undefined;
@@ -324,7 +335,7 @@ const queuedCloudMedia = new QueuedCloudMedia(async (recording, signal) => {
   if (!playbackTransition) {
     try { broadcast(); } catch { /* Preparation is still available to the playback path. */ }
   } else showAdvance.changed();
-}, reportCloudPreparationFailure);
+}, reportCloudPreparationFailure, (recording, error) => failedPreparation(recording.versionId, cloudPreparationError(error)));
 function cloudRecording(version: Version | undefined): CloudRecording | undefined {
   const source = version?.source;
   if (version && (source?.provider === 'dropbox' || isManagedLibrarySource(source))) return { versionId: version.id, source };
@@ -445,7 +456,7 @@ let queueDisplayResetKey = 0;
 function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'desktop'): void {
   const previous = state;
   const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
-  if (!sameShow) { queueDisplayResetKey++; photoReview.reset(settings?.photoReviewRequired ?? true); }
+  if (!sameShow) { preparationFailures.reset(); queueDisplayResetKey++; photoReview.reset(settings?.photoReviewRequired ?? true); }
   state = next;
   if (settings) startIntentFence.observe(state, settings, Date.now());
   if (!sameShow || previous === next) return;
@@ -952,8 +963,8 @@ function mediaIsBeingTrashed(path: string): boolean {
 }
 function queueMediaReady(versionId: string): boolean {
   const media = store.media(versionId);
-  if (media) return !mediaIsBeingTrashed(media.path) && existsSync(media.path);
   const version = state.versions.find(item => item.id === versionId);
+  if (media) return !mediaIsBeingTrashed(media.path) && (!version?.source || existsSync(media.path));
   return !!version && !version.removedFromLibrary &&
     (version.source?.provider === 'dropbox' || isManagedLibrarySource(version.source)) && connectedRecordingAvailable(version);
 }
@@ -1007,7 +1018,7 @@ const queuedDownloads = new QueuedVideoDownloads(async (versionId, signal) => {
     if (signal.aborted) stop();
     return await downloader.wait();
   } finally { signal.removeEventListener('abort', stop); }
-});
+}, undefined, failedPreparation);
 const desktopBulkCache = new DesktopBulkCache({
   record: (level, message, context) => eventLog?.record(level, 'Karaoke Nerds Cache', message, context),
   async openSearch() {
@@ -1122,7 +1133,9 @@ const showAdvance = new ShowAdvance(reason => {
   const version = state?.versions.find(item => item.id === request?.versionId);
   const recording = cloudRecording(version);
   const media = request && store?.media(request.versionId);
-  const mediaPresent = !!media && existsSync(media.path);
+  // A network or cloud-backed local file can block the main thread for minutes.
+  // Check these asynchronously at request and load time, never in the display loop.
+  const mediaPresent = !!media && (!version?.source || existsSync(media.path));
   let ready = mediaPresent;
   let error: string | undefined, recovery: MediaRecovery | undefined, recordingFailed: true | undefined;
   const unavailable = version && queuedSourceProblem(version);
@@ -1204,9 +1217,145 @@ function reportQueuedStartProblem(message: string, preparing?: true, recovery?: 
   }
   if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:show-notice', notice, preparing ? 'info' : 'error', recovery);
 }
+function saveIncident(category: IncidentCategory, name: string, detail: string, requestId = state?.playback?.requestId, version?: Version) {
+  if (!incidents) return;
+  try {
+    const song = version ?? state?.versions.find(v => v.id === state?.requests.find(r => r.id === requestId)?.versionId);
+    const id = recordIncident(incidents, name, detail, category, { state, requestId, song,
+      media: song ? playbackMedia(song.id) : undefined, slug: internetQueue?.status().slug, share: settings?.shareIncidents === true });
+    if (incidentLogsVisible && host && !host.isDestroyed()) host.webContents.send('host:incidents-changed');
+    return id;
+  } catch { eventLog?.record('error', 'Diagnostics', 'An incident could not be saved. Check available disk space.'); }
+}
+
+function notifyRemovedSingers(previous: ShowState, next: ShowState) {
+  const removed = new Set(next.requests.filter(r => r.status === 'removed').map(r => r.id));
+  for (const r of previous.requests) {
+    if (r.status !== 'removed' && removed.has(r.id)) remoteAuthority?.notifyFailedRequest(next.showId, next.hostEpoch, r.id);
+  }
+}
+
+function blockRecording(version: Version, reason: InvalidTrack['reason'], message: string, generation?: string) {
+  if (shuttingDown || restorePending || restoreRequest || endShowActive() || invalidRecording(state, version)) return false;
+  const previous = state;
+  const request = previous.requests.find(r => r.versionId === version.id && ['staged','accepted','pending','playing'].includes(r.status));
+  const now = Date.now();
+  const next = stageNextApproved(invalidateTrack(previous, version, reason, now, generation), settings, now, queueStageReady);
+  store.save(next);
+  if (generation) {
+    queuedVideoStart = null; verifiedPlayback = null; refreshedPlaybackFile = null;
+    activeKaraFun = null; activePartyTyme = null; activeTpvKit = null;
+    showAdvance.cancel(); automaticBumper.cancel(); bumper?.karaokeEnded();
+  }
+  installShowState(next);
+  if (reason !== 'manual') saveIncident(reason, reason === 'preparation' ? 'Three failed preparations' :
+    reason === 'decoder' ? 'Playback decoder stopped' : 'Playback stopped advancing', message, previous.playback && generation ? previous.playback.requestId : request?.id, version);
+  notifyRemovedSingers(previous, next);
+  const text = version.title + ' · ' + streamingSourceLabel(version.source) + ' was marked invalid. ' + message;
+  eventLog?.record(reason === 'manual' ? 'info' : 'error', 'Playback', text, undefined, streamingSourceLabel(version.source));
+  broadcast();
+  if (host && !host.isDestroyed()) host.webContents.send('host:show-notice', text, reason === 'manual' ? 'info' : 'error');
+  return true;
+}
+
+function failedPreparation(id: string, detail: string) {
+  if (!state || shuttingDown || endShowActive() || restorePending || restoreRequest) return;
+  const song = state.versions.find(item => item.id === id);
+  if (!song || invalidRecording(state, song) || !state.requests.some(r => r.versionId === id && ['accepted','staged'].includes(r.status))) return;
+  // A provider-wide loss of access is not a bad recording.
+  if (/sign[ -]?in|subscription|re-?auth|session expired|cancelled|canceled|superseded|account changed/i.test(detail)) return;
+  if (!preparationFailures.failed(recordingIdentity(song))) return;
+  deferInvalidation(song, 'preparation', safePlaybackError(detail));
+}
+
+function deferInvalidation(song: Version, reason: 'stall' | 'preparation', detail: string) {
+  const id = song.id;
+  const pending = new Set(state.requests.filter(r => r.versionId === id && ['accepted','staged'].includes(r.status)).map(r => r.id));
+  const show = state.showId, epoch = state.hostEpoch;
+  // Leave the adapter callback before changing the queue it is reconciling.
+  setImmediate(() => {
+    if (show !== state.showId || epoch !== state.hostEpoch || !state.requests.some(r => pending.has(r.id) && r.versionId === id && ['accepted','staged'].includes(r.status))) return;
+    const latest = state.versions.find(item => item.id === id);
+    if (!latest || recordingIdentity(song) !== recordingIdentity(latest)) return;
+    try { blockRecording(latest, reason, detail); }
+    catch { eventLog?.record('error', 'Playback', 'Could not remove an unavailable recording. Check the queue.'); }
+  });
+}
+
+function playbackFault(generation: string, category: 'stall' | 'decoder', detail: string) {
+  if (state.playback?.generationId !== generation || state.playback.status !== 'playing' || outputRecovery ||
+      playbackTransition || playbackTimeline.snapshot().seeking || hostTransport.busy()) return false;
+  const request = state.requests.find(r => r.id === state.playback?.requestId);
+  const version = state.versions.find(v => v.id === request?.versionId);
+  if (!version || isSingaSource(version.source)) return false;
+  try {
+    if (!blockRecording(version, category, detail, generation)) return false;
+    const { showId, hostEpoch, stagedRequestId } = state;
+    if (stagedRequestId) {
+      const current = () => !shuttingDown && !endShowActive() && state.showId === showId && state.hostEpoch === hostEpoch &&
+        !state.playback && state.stagedRequestId === stagedRequestId;
+      if (current()) void hostPlayPause(() => !shuttingDown && !endShowActive() && state.showId === showId && state.hostEpoch === hostEpoch)
+        .then(result => { if (!result.ok && !result.preparing && !result.noticeReported) reportQueuedStartProblem(result.error || 'The next song could not start.'); })
+        .catch(() => reportQueuedStartProblem('The next song could not start.'));
+    } else showAdvance.arm();
+    return true;
+  } catch {
+    pauseForOutputLoss();
+    reportQueuedStartProblem('Playback stopped. The failed recording could not be removed safely.');
+    return false;
+  }
+}
+
+function checkPlaybackProgress() {
+  const playing = state?.playback;
+  const clock = playbackTimeline.snapshot();
+  const generation = !shuttingDown && !restorePending && !endShowActive() && !outputRecovery && !playbackTransition &&
+    displayReady && !clock.seeking && playing?.status === 'playing' && clock.generation === playing.generationId ? playing.generationId : undefined;
+  if (watchdog.observe(generation, clock.position, Date.now()) && generation)
+    playbackFault(generation, 'stall', 'No playback progress for 30 seconds. Check the recording before restoring it.');
+}
+
+function incidentOperation(command: IncidentAction) {
+  if (shuttingDown || restorePending || endShowActive()) throw new ControlError('busy', 'Wait for the current show operation.');
+  if (command.operation === 'invalid.list') return (state.invalidTracks ?? []).slice().reverse()
+    .slice(command.page * 10, command.page * 10 + 10).map(({ identity, ...item }) => item);
+  if (command.operation === 'invalid.add' || command.operation === 'invalid.restore') {
+    if (playbackTransition || hostTransport.busy()) throw new ControlError('busy', 'Wait for the current playback operation.');
+    if (command.operation === 'invalid.add') {
+      const version = state.versions.find(v => v.id === command.versionId);
+      if (!version || isSingaSource(version.source)) throw new ControlError('invalid-request', 'Select a saved recording.');
+      blockRecording(version, 'manual', 'Restore it under Show → Invalid Tracks.');
+    } else {
+      const entry = state.invalidTracks?.find(v => v.id === command.versionId);
+      const next = restoreTrack(state, command.versionId);
+      store.save(next); installShowState(next);
+      if (entry) preparationFailures.reset(entry.identity);
+      broadcast();
+    }
+    return { ok: true };
+  }
+  if (!incidents) throw new ControlError('unsupported', 'The local incident database is unavailable.');
+  if (command.operation === 'incidents.list') return incidents.list(command.page);
+  if (command.operation === 'incidents.add') {
+    const id = saveIncident('manual', command.name, command.details);
+    if (!id) throw new ControlError('adapter-failed', 'Unable to store this incident.');
+    return { id };
+  }
+  if (command.operation === 'incidents.issue' || command.operation === 'incidents.feedback') {
+    if (!(command.operation === 'incidents.issue' ? incidents.update(command.id, 'issue_id', command.issueId)
+      : incidents.update(command.id, 'user_feedback', command.feedback))) throw new ControlError('invalid-request', 'Incident not found.');
+    return { id: command.id };
+  }
+  throw new ControlError('invalid-request', 'Unknown incident operation.');
+}
+
 function deferStagedPlayback(requestId: string, generationId?: string): PlaybackDeferral | undefined {
   if (shuttingDown || restorePending || restoreRequest || outputRecovery) return;
   const now = Date.now();
+  const request = state.requests.find(r => r.id === requestId);
+  const track = state.versions.find(v => v.id === request?.versionId);
+  if (!generationId && track && !track.source && track.localFormat !== 'tpvkit' && state.stagedRequestId === requestId)
+    failedPreparation(track.id, 'The local recording could not be opened.');
   const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch,
     expectedRevision: state.revision, actor: { role: 'host', id: 'playback-recovery' },
     command: { type: 'deferPlayback', requestId, ...(generationId ? { generationId } : {}) } }, settings, now);
@@ -1975,10 +2124,10 @@ function refreshApplicationMenu(): void {
   const context = endShowBusy ? { ...workspaceMenuContext, busy: true } : workspaceMenuContext;
   const signature = JSON.stringify([settings.appearance, settings.accentColor, settings.fontFamily, settings.layout, settings.hostVisiblePanels,
     context, singerDisplayVisible, liveQueue, queueDisplayContext, settings.autoApprove, eventLogWindow.visible(),
-    SHOW_MENU_SETTING_KEYS.map(key => showSettings[key]), shortcuts, endShowBusy]);
+    SHOW_MENU_SETTING_KEYS.map(key => showSettings[key]), shortcuts, endShowBusy, incidentLogsVisible]);
   if (signature === lastMenuSignature) return;
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(settings, dispatchApplicationMenuAction, process.platform,
-    context, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible(), { shortcuts, macMenuSublabels, endShowBusy })));
+    context, singerDisplayVisible, liveQueue, queueDisplayContext, eventLogWindow.visible(), { shortcuts, macMenuSublabels, endShowBusy, incidentLogsVisible, invalidTracksAvailable: true })));
   lastMenuSignature = signature;
   if (host && !host.isDestroyed()) host.webContents.send('host:queue-display-status', queueDisplayContext);
 }
@@ -2155,6 +2304,7 @@ function beginEndShow(expected: Pick<ShowState, 'showId' | 'hostEpoch'>): ShowEn
   try { store.save(ended.state); }
   catch { throw new ControlError('adapter-failed', 'The show could not be saved. End Show made no changes.'); }
 
+  preparationFailures.reset();
   lastEndShow = { phase: 'ending', requestsCleared: ended.requestsCleared,
     message: 'Playback and queue cleared. Closing live connections. Run karabooth-cli show status to check progress.' };
   queuedVideoStart = null;
@@ -2460,6 +2610,11 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
   signal.throwIfAborted();
   if (shuttingDown || !settings.localControlEnabled) throw new ControlError('disabled', 'Local control is disabled.');
   switch (command.operation) {
+    case 'invalid.add': case 'invalid.restore':
+      if (!settings.localQueueControlEnabled) throw new ControlError('unsupported', 'Enable local queue control first.');
+      return incidentOperation(command);
+    case 'incidents.list': case 'invalid.list': case 'incidents.add': case 'incidents.feedback': case 'incidents.issue':
+      return incidentOperation(command);
     case 'shortcuts.reset':
     case 'shortcuts.set': {
       const bindings = command.operation === 'shortcuts.reset' ? DEFAULT_SHORTCUTS[command.action] : command.bindings;
@@ -2699,7 +2854,18 @@ function createHost(): void {
   const window = host;
   restrictWindow(window);
   installHardwarePlaybackKeys(window);
-  window.webContents.on('render-process-gone', () => diagnostics?.record('renderer-exited'));
+  window.webContents.on('render-process-gone', (_, info) => {
+    diagnostics?.record('renderer-exited');
+    if (shuttingDown || host !== window || window.isDestroyed()) return;
+    saveIncident('renderer', 'Host window exited', info.reason + ' (' + info.exitCode + ')');
+    if (Date.now() - hostRecoveryAt > 60000) {
+      hostRecoveryAt = Date.now();
+      window.webContents.reload();
+    }
+  });
+  window.on('unresponsive', () => {
+    if (!shuttingDown && host === window) saveIncident('renderer', 'Host stopped responding', 'The host window did not respond to the operating system.');
+  });
   window.once('ready-to-show', () => {
     if (!hostWindowPainted) { hostWindowPainted = true; revealStartupHost(); }
   });
@@ -2818,7 +2984,10 @@ async function createDisplayWindow(automatic: boolean, hidden: boolean): Promise
     if (pauseForOutputLoss()) warnDisplayLoss();
     if (!window.isDestroyed()) window.destroy();
   };
-  display.webContents.on('render-process-gone', loseDisplay);
+  display.webContents.on('render-process-gone', (_, info) => {
+    if (display === window && !shuttingDown) saveIncident('renderer', 'Singer output exited', info.reason + ' (' + info.exitCode + ')');
+    loseDisplay();
+  });
   display.on('move', () => {
     if (display !== window || window.isDestroyed() || displayId === null) return;
     // The window manager can move a window before display-removed arrives.
@@ -3286,7 +3455,8 @@ async function localQueueMediaError(versionId: string): Promise<TransportResult 
   if (version && !connectedRecordingAvailable(version)) return { ok: false, error: 'Reconnect this recording’s source in My Sources.' };
   if (!version || version.source) return null;
   const media = store.media(versionId);
-  const reason = media ? await inspectMediaLocation(media.path) : 'missing';
+  const reason = media ? await withMediaProgress(() => inspectMediaLocation(media.path), new AbortController().signal)
+    .catch(() => 'invalid') : 'missing';
   if (shuttingDown) return { ok: false, error: 'The application is closing.' };
   if (store.media(versionId)?.path !== media?.path) return { ok: false, error: 'The song link changed. Try adding it again.' };
   return reason === 'missing' || reason === 'invalid' ? fileProblem(versionId, 'The saved song file is unavailable.') : null;
@@ -3470,7 +3640,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             media = { ...media, fingerprint: checked.fingerprint };
           } else if (checked.fingerprint !== media.fingerprint) {
             if (!version || version.source) return recordingFileProblem(versionId, 'The saved song file has changed since it was added.');
-            const completeVideo = await hasMp4MediaBoxes(media.path, checked.identity);
+            const completeVideo = await withMediaProgress(() => hasMp4MediaBoxes(path, checked.identity), check.signal);
             if (!current()) return { ok: false, error: 'Playback was cancelled.' };
             if (!completeVideo) return recordingFileProblem(versionId, 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.');
             const refreshed = saveRevisedLocalFile(version, media, checked);
@@ -3486,13 +3656,18 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         // Check the container before committing a staged turn. Once a
         // generation starts, decoder errors are handled by the display.
         if (command.type === 'start' && !nativeVersion && !revisedFile && extname(media.path).toLowerCase() === '.mp4') {
-          const complete = await hasMp4MediaBoxes(media.path, sourceIdentity);
+          const path = media.path;
+          const complete = await withMediaProgress(() => hasMp4MediaBoxes(path, sourceIdentity), check.signal);
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
           if (!complete) return recordingFileProblem(versionId, 'The video is not a complete MP4. Wait for the download or sync to finish and try again.');
         }
       } catch (error) {
         if (!current()) return { ok: false, error: 'Playback was cancelled.' };
-        if (!existsSync(media.path)) return recordingFileProblem(versionId, 'The saved song file could not be found.');
+        if (error instanceof MediaStalled && version && command.type === 'start' && state.stagedRequestId === requestId) {
+          deferInvalidation(version, 'stall', error.message);
+          return recordingFileProblem(versionId, error.message);
+        }
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return recordingFileProblem(versionId, 'The saved song file could not be found.');
         if (media.dropbox) return recordingFileProblem(versionId, error instanceof DropboxMediaChanged
           ? error.message : 'Dropbox could not prepare this video. Check that Dropbox is running, connected and able to open the file, then try again.');
         return recordingFileProblem(versionId, mediaVerificationDetail(error, command.type === 'resume'));
@@ -3924,6 +4099,23 @@ else {
   const localControlDefault = process.platform === 'win32' && app.isPackaged &&
     existsSync(join(process.resourcesPath, 'tpv-booth-local-api-default'));
   settings = readSettings(settingsPath, localControlDefault);
+  try {
+    incidents = new IncidentStore(join(app.getPath('userData'), 'incidents.sqlite'), app.getVersion());
+    if (incidents.begin()) saveIncident('shutdown', 'Previous session ended unexpectedly',
+      'KaraBooth did not finish quitting. Review the most recent incident and event logs before resuming.');
+  } catch { eventLog?.record('error', 'Diagnostics', 'Local incident storage could not be opened.'); }
+  process.on('uncaughtExceptionMonitor', error => {
+    // Capture synchronously, before Electron handles the original exception.
+    const trace = (error?.stack || '').split('\n').slice(1, 12)
+      .map(frame => frame.replace(/[A-Za-z]:[\\/]|\/(?:home|Users|root)\//g, '[local]/')).join('\n');
+    saveIncident('process', 'Main process exception', safePlaybackError(error?.message ?? 'Unexpected failure') + '\n' + trace);
+  });
+  watchdogTimer = setInterval(checkPlaybackProgress, 2000);
+  watchdogTimer.unref();
+  app.once('quit', () => {
+    clearInterval(watchdogTimer);
+    try { incidents?.close(true); } catch { /* Preserve the recovery marker on disk errors. */ }
+  });
   nativeTheme.on('updated', () => {
     if (shuttingDown) return;
     if (host && !host.isDestroyed()) host.webContents.send('host:system-dark-mode', nativeTheme.shouldUseDarkColors);
@@ -3990,6 +4182,7 @@ else {
     lookupCatalogDuets: lookupKaraFunCatalogDuets,
     state: () => state, settings: () => settings, media: id => store.media(id), songSeenBefore: version => store.songSeenBefore(version),
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
+    failed: failedPreparation,
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
   });
   let karaFunSessionRevision = karaFunAccount.revision();
@@ -4024,7 +4217,7 @@ else {
   partyTymeHost = new PartyTymeHost(partyTymeAccount,new PartyTymeMediaCache(() => protectedMediaDirectory('partytyme')),{
     state:()=>state,settings:()=>settings,media:id=>store.media(id),songSeenBefore:version=>store.songSeenBefore(version),
     commit:(next,media=[])=>{if(shuttingDown)throw new Error('The application is closing.');store.save(next,media);installShowState(next);try{broadcast();}catch{}},
-    changed:()=>showAdvance.changed(),
+    failed: failedPreparation, changed:()=>showAdvance.changed(),
   });
   partyTymeAccount.subscribe(value=>{
     if(activePartyTyme){pauseForOutputLoss();activePartyTyme=null;publishDisplay();}
@@ -5306,6 +5499,26 @@ else {
       return { ok: false, error: 'Invalid relative seek.' };
     return seekPlaybackBy(generation, offset);
   });
+  ipcMain.handle('host:incident-action', (event, input: unknown) => {
+    guardHost(event.sender.id);
+    const action = parseIncidentAction(input);
+    if (!action) throw new Error('Invalid incident action.');
+    return incidentOperation(action);
+  });
+  ipcMain.on('host:incident-window', (event, visible: unknown) => {
+    guardHost(event.sender.id);
+    incidentLogsVisible = visible === true;
+    refreshApplicationMenu();
+  });
+  ipcMain.handle('host:incident-draft', (event, id: unknown) => {
+    guardHost(event.sender.id);
+    if (!Number.isSafeInteger(id) || Number(id) < 1) throw new Error('Invalid incident.');
+    const url = new URL('https://github.com/thepropervolume/proper-karaoke-booth/issues/new');
+    url.searchParams.set('title', 'KaraBooth playback or show problem');
+    url.searchParams.set('body', 'KaraBooth ' + app.getVersion() + ' on ' + process.platform +
+      '\n\nWhat happened?\n\nSteps to reproduce\n\nPlease omit private song, room and account information.');
+    return shell.openExternal(url.href);
+  });
   ipcMain.handle('host:get-track-adjustments', event => { guardHost(event.sender.id); return trackAdjustments.snapshot(); });
   ipcMain.handle('host:apply-track-adjustment', (event, input: unknown) => {
     guardHost(event.sender.id);
@@ -5402,6 +5615,8 @@ else {
       queuedVideoStart = null;
       showAdvance.cancel(); automaticBumper.cancel(); startupBumperPending = false;
       const { generationId, requestId, status } = state.playback;
+      if (['MEDIA_ERR_DECODE', 'MEDIA_ERR_SRC_NOT_SUPPORTED', 'decode', 'requires-premix'].includes(String(value.code)) &&
+          playbackFault(generationId, 'decoder', 'The player could not decode this recording (' + value.code + ').')) return;
       if (startup?.generation === generationId && startup.requestId === requestId &&
           status === 'playing' && displayReady && event.senderFrame === event.sender.mainFrame &&
           !playbackTransition && !hostTransport.busy() && !playbackTimeline.snapshot().seeking &&
