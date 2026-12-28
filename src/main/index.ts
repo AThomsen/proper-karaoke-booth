@@ -2612,23 +2612,26 @@ async function reloadHomeAssistantEntities() {
 
 const homeAssistantMqtt = new HomeAssistantMqtt({
   enabled: id => haEntities.enabled(id),
-  entities: (device, allowed) => {
+  entities: (device, allowed, allowRoom) => {
     const clock = playbackTimeline.snapshot();
     const mix = trackAdjustments.snapshot();
     return haEntities.project({settings, device, position:Math.floor(clock.position), duration:Math.floor(clock.duration),
       key:mix.key.state === 'unavailable' ? null : mix.key.value, tempo:mix.tempo.state === 'unavailable' ? null : mix.tempo.value,
       recovery:internetQueue?.status().recoveryAvailable === true,
-      invalid:state.invalidTracks?.length ?? 0, incidents:incidents?.count() ?? 0}, allowed);
+      invalid:state.invalidTracks?.length ?? 0, incidents:incidents?.count() ?? 0}, allowed, allowRoom);
   },
   hostAction: async (id, value, signal, allowRoom) => {
     signal.throwIfAborted();
     if (shuttingDown || restorePending || restoreRequest || endShowActive() || workspaceMenuContext.modal)
       throw new ControlError('busy','Complete the pending desktop action first.');
-    const target = haEntities.command(id, value);
+    const target = haEntities.command(id, value, allowRoom);
     if ('setting' in target) {
       await applyControlSettingsChange({action:'set',key:target.setting,value:target.value},signal);
     } else if ('menu' in target) {
       dispatchApplicationMenuAction(target.menu);
+    } else if ('share' in target) {
+      if (!currentLiveQueueMenu().shareable) throw new ControlError('unavailable','Start Live Queue first.');
+      await applyLiveQueueAction(target.share);
     } else if ('resume' in target) {
       if (!allowRoom || !haEntities.enabled('start_live_queue')) throw new ControlError('unsupported','Enable Live Queue control.');
       controlRoomAction({action:'resume'},signal);

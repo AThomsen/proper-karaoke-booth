@@ -16,7 +16,7 @@ test('complete YAML catalog maps all defaults to unique controls and sensors wit
   assert.equal(parsed.size,opts.list().length);
   assert.ok(parsed.size > 150 && parsed.size <= 256);
   for (const v of parsed.values()) assert.equal(v.enabled,true);
-  const {entities,legacy_entities} = opts.project(snapshot,true);
+  const {entities,legacy_entities} = opts.project(snapshot,true,true);
   assert.equal(entities.length + Object.keys(legacy_entities).length,parsed.size);
   assert.equal(legacy_entities.live_queue,'Live Queue');
   assert.equal(entities.find(x=>x.id==='key')?.value,-2);
@@ -28,10 +28,41 @@ test('complete YAML catalog maps all defaults to unique controls and sensors wit
   for (const entity of entities) {
     if (entity.type==='sensor') continue;
     const raw = entity.type==='button' ? 'press' : String(entity.value);
-    const command=opts.command(entity.id,raw);
+    const command=opts.command(entity.id,raw,true);
     if ('operation' in command) assert.deepEqual(parseControlOperation(command.operation),command.operation);
   }
 });
+test('room links are fixed host actions fenced by both permissions and YAML', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'booth-ha-links-'));
+  t.after(() => rm(dir,{force:true,recursive:true}));
+  const file = join(dir,'home-assistant.yaml');
+  const opts = new HomeAssistantEntities(file);
+  for (const id of ['resume_live_queue','open_queue_link','copy_queue_link','copy_queue_qr']) {
+    assert.equal(opts.project(snapshot,true,false).entities.some(e => e.id === id),false);
+    assert.equal(opts.project(snapshot,false,true).entities.some(e => e.id === id),false);
+    assert.throws(() => opts.command(id,'press',false));
+    assert.throws(() => opts.command(id,'https://example.invalid/',true));
+  }
+  assert.deepEqual(opts.command('copy_queue_qr','press',true),{share:'copyQr'});
+  await writeFile(file,defaultEntityYaml().replace(/(live_queue:\s+- name: "Live Queue"\s+enabled: )true/,'$1false'));
+  await opts.load();
+  assert.throws(() => opts.command('copy_queue_qr','press',true));
+  assert.deepEqual(opts.command('resume_live_queue','press',true),{resume:true});
+});
+
+test('seek and host preference shortcuts use existing desktop actions', () => {
+  const opts = new HomeAssistantEntities('unused');
+  assert.deepEqual(opts.command('playback_seek','42'), {operation:{operation:'playback.seek',position:42}});
+  for (const value of ['-1','86401','x','+5']) assert.throws(() => opts.command('playback_seek',value));
+  for (const [id,section] of [
+    ['edit_room_qr_url','queue'],['edit_retain_remote_media','library'],['edit_yt_dlp_cookies_file','library'],
+    ['edit_singer_screen_port','singer-display'],['edit_rating_profile_config_file','ratings'],
+    ['edit_karaoke_nerds_brands','karaoke-nerds-cache'],['controller_preferences','remote-host'],
+    ['home_assistant_preferences','home-assistant'],
+  ]) assert.deepEqual(opts.command(id,'press'),{menu:'settings:'+section});
+  assert.throws(() => opts.command('settings_version','press'));
+});
+
 test('editing never overwrites an existing YAML, rejected reload preserves the last good config and a disabled control cannot run', async t => {
   const dir=await mkdtemp(join(tmpdir(),'booth-ha-'));
   t.after(()=>rm(dir,{force:true,recursive:true}));

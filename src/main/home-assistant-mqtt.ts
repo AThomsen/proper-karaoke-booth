@@ -40,7 +40,7 @@ type HostSnapshot = {
 
 type Host = {
   snapshot(): HostSnapshot;
-  entities?(displayName: string, allowHostControls: boolean): EntityProjection;
+  entities?(displayName: string, allowHostControls: boolean, allowRoom: boolean): EntityProjection;
   enabled?(id: string): boolean;
   hostAction?(action: string, value: string, signal: AbortSignal, allowRoom: boolean): Promise<void>;
   roomAction(action: HomeAssistantRoomAction): Promise<void> | void;
@@ -309,7 +309,7 @@ export class HomeAssistantMqtt {
       bumper: { state: bumper.state, available: bumperControl, can_start: bumperControl && bumper.canStart },
       screen_configured: false,
       control_key_required: true,
-      ...(this.host.entities && {host_control:hostControl, ...this.host.entities(settings.displayName, hostControl)}),
+      ...(this.host.entities && {host_control:hostControl, ...this.host.entities(settings.displayName, hostControl, controls)}),
     };
     this.publish(client, topic('status'), payload, {
       ...RETAINED, properties: { messageExpiryInterval: STATUS_EXPIRY_SECONDS },

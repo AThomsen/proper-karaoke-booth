@@ -22,12 +22,14 @@ export type HostControl =
   | { menu: ApplicationMenuAction }
   | { setting: string; value: boolean | number | string }
   | { operation: ImmediateControlOperation }
+  | { share: 'openLink' | 'copyLink' | 'copyQr' }
   | { resume: true };
 type Definition = {
   group: Group; name: string; choice?: Choice;
   read?: (snapshot: EntitySnapshot) => Entity['value'];
   write?: (value: string) => HostControl;
   category?: Entity['category'];
+  requiresRoom?: boolean;
 };
 export type EntitySnapshot = {
   settings: Settings; device: string; position: number; duration: number;
@@ -49,7 +51,8 @@ for (const group of ['controls','sensors'] as const) for (const id of legacy[gro
   register(id, { group, name: label(id).replace('Live queue','Live Queue').replace(' url',' URL') });
 
 function button(id: string, name: string, command: HostControl, config = false) {
-  register(id,{ group: 'controls', name, choice: { type: 'button' }, write: () => command, ...(config && { category: 'config' }) });
+  register(id,{ group: 'controls', name, choice: { type: 'button' }, write: () => command,
+    requiresRoom: 'share' in command || 'resume' in command, ...(config && { category: 'config' }) });
 }
 const menus: Record<string, ApplicationMenuAction> = {
   library_search: 'search', import_video: 'importVideo', import_directory: 'importDirectory', import_cdg: 'importCdg',
@@ -63,11 +66,24 @@ const menus: Record<string, ApplicationMenuAction> = {
   key_and_tempo: 'showTrackAdjustments', cycle_appearance: 'cycleAppearance', cycle_accent: 'cycleAccent',
   queue_move_up: 'queueMoveUp', queue_move_down: 'queueMoveDown', queue_move_to_front: 'queuePromote',
   queue_remove: 'queueRemove', documentation: 'documentation', about: 'about',
+  about_publisher: 'aboutPublisher', whats_new: 'whatsNew', get_mobile_app: 'getMobileApp',
+  appearance_preferences: 'settings:appearance', queue_preferences: 'settings:queue',
+  controller_preferences: 'settings:remote-host', display_preferences: 'settings:displays',
+  queue_display_preferences: 'settings:queue-display', home_assistant_preferences: 'settings:home-assistant',
+  update_preferences: 'settings:updates', cli_preferences: 'settings:cli', cache_preferences: 'settings:library',
 };
 for (const [id,menu] of Object.entries(menus)) button(id,id === 'end_show' ? 'End show (confirm on host)' : label(id),{menu});
 for (const action of QUEUE_DISPLAY_ACTIONS)
   button('queue_display_' + snake(action), 'Queue display ' + label(action).toLowerCase(), {menu:{type:'queueDisplay',action}});
 button('resume_live_queue','Resume Live Queue',{resume:true});
+button('open_queue_link','Open Live Queue URL on host',{share:'openLink'});
+button('copy_queue_link','Copy Live Queue URL on host',{share:'copyLink'});
+button('copy_queue_qr','Copy Live Queue QR image on host',{share:'copyQr'});
+register('playback_seek', {
+  group: 'controls', name: 'Seek to second', choice: {type:'number',min:0,max:86400,step:1},
+  read: s => s.duration > 0 && s.position <= 86400 ? Math.floor(s.position) : null,
+  write: value => ({operation: {operation:'playback.seek',position:Number(value)}}),
+});
 for (const name of ['play','pause','stop','restart','skip','mute','volume-up','volume-down'] as const)
   button('playback_' + snake(name), label(name), { operation: { operation: 'playback.' + name } as ImmediateControlOperation });
 for (const seconds of [10,60] as const) for (const direction of ['rewind','forward'] as const)
@@ -100,12 +116,17 @@ const ordinary = new Set([
   'pauseIntervalSeconds','showUnavailableSources',
 ]);
 function sectionFor(key: string): SettingsSection {
-  if (/liveQueue|hostHandle|QueueManagement|photoReview|remote|singerScreen|mobileRoom/i.test(key)) return 'queue';
+  if (/liveQueue|hostHandle|QueueManagement|photoReview|roomQrUrl|mobileRoom/i.test(key)) return 'queue';
+  if (/singerScreen/i.test(key)) return 'singer-display';
+  if (/^karaokeNerds(AutoCache|Artists|Brands)$/.test(key)) return 'karaoke-nerds-cache';
+  if (/^ratingProfile/.test(key)) return 'ratings';
+  if (/^khostBridge/.test(key)) return 'external-configuration';
+  if (/^retainRemoteMedia|^karaokeNerdsCacheDirectory|^ytDlp/.test(key)) return 'library';
   if (/incident|desktopUpdate|activity/i.test(key)) return 'updates';
   if (/boothName|banner|logo|backdrop/i.test(key)) return 'singer-display';
   if (/audio|bumper/i.test(key)) return 'audio';
   if (/blacklist/i.test(key)) return 'blacklist';
-  if (/youtube|ytDlp/i.test(key)) return 'youtube';
+  if (/youtube/i.test(key)) return 'youtube';
   if (/local.*Control/i.test(key)) return 'api';
   if (/library|metadata|source|catalog/i.test(key)) return 'library';
   if (/host|layout/i.test(key)) return 'appearance';
@@ -114,12 +135,20 @@ function sectionFor(key: string): SettingsSection {
 for (const d of controlSettingsDefinitions(new URLSearchParams(),true).definitions) {
   const key = d.key, id = snake(key);
   const [field,member] = key.split('.');
+  if (key === 'settingsVersion' || key === 'hostSetupPending') {
+    register(id, {group:'sensors',name:label(key),choice:{type:'sensor'},category:'diagnostic',read:s => s.settings[key]});
+    continue;
+  }
   const allowed = d.writable && (ordinary.has(key) || ['hostVisiblePanels','hostPanelSizes'].includes(field));
   const percent = d.maximum === 1 && d.minimum === 0;
   const choice: Choice | undefined = d.type === 'boolean' ? {type:'switch'} :
     d.choices && (d.type === 'number' || d.type === 'string') ? { type:'select',options:d.choices.map(String) } :
     d.type === 'number' && d.minimum !== undefined && d.maximum !== undefined ?
       {type:'number',min:d.minimum,max:percent ? 100 : d.maximum,step:1} : undefined;
+  if (key === 'liveQueueRoomCode') {
+    button('edit_'+id,'Choose next room code on host',{menu:'settings:queue'},true);
+    continue;
+  }
   if (!allowed || !choice) {
     button('edit_'+id,'Edit '+label(key).toLowerCase()+' on host',{menu:'settings:'+sectionFor(key) as ApplicationMenuAction},true);
     continue;
@@ -165,7 +194,7 @@ export function parseEntityOptions(text: string): Options {
       if (definitions.get(id)?.group !== group || !Array.isArray(rows) || rows.length !== 1) throw invalid();
       const item: unknown = rows[0];
       if (!object(item) || Object.keys(item).length !== 2 || typeof item.name !== 'string' ||
-        !item.name.trim() || item.name.length > 64 || /[\x00-\x1f\x7f]/.test(item.name) || typeof item.enabled !== 'boolean') throw invalid();
+        !item.name.trim() || item.name.length > 64 || /[\p{Cc}\p{Cs}]/u.test(item.name) || typeof item.enabled !== 'boolean') throw invalid();
       result.set(id,{name:item.name.trim(),enabled:item.enabled});
     }
   }
@@ -215,11 +244,17 @@ export class HomeAssistantEntities {
     return [...this.options].map(([id,option]) => ({id,group:definitions.get(id)!.group,...option}));
   }
   enabled(id: string) { return this.options.get(id)?.enabled === true; }
-  project(snapshot: EntitySnapshot, hostControl: boolean): EntityProjection {
+  private available(id: string, allowRoom: boolean) {
+    if (!this.enabled(id)) return false;
+    if (!definitions.get(id)?.requiresRoom) return true;
+    if (!allowRoom) return false;
+    return id === 'resume_live_queue' ? this.enabled('start_live_queue') : this.enabled('live_queue');
+  }
+  project(snapshot: EntitySnapshot, hostControl: boolean, allowRoom = false): EntityProjection {
     const entities: Entity[] = [];
     const legacy_entities: Record<string,string> = {};
     for (const [id,{name,enabled}] of this.options) {
-      if (!enabled) continue;
+      if (!enabled || !this.available(id,allowRoom)) continue;
       const definition = definitions.get(id)!;
       if (!definition.choice) { legacy_entities[id] = name; continue; }
       if (!hostControl && definition.group === 'controls') continue;
@@ -227,9 +262,9 @@ export class HomeAssistantEntities {
     }
     return {entities,legacy_entities};
   }
-  command(id: string, raw: string): HostControl {
+  command(id: string, raw: string, allowRoom = false): HostControl {
     const definition = definitions.get(id);
-    if (!definition?.write || !this.enabled(id)) throw invalid();
+    if (!definition?.write || !this.available(id,allowRoom)) throw invalid();
     const choice = definition.choice;
     if (typeof raw !== 'string' || !choice ||
       choice.type === 'switch' && raw !== 'true' && raw !== 'false' ||
