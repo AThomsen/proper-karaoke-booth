@@ -1445,7 +1445,8 @@ function App() {
           </button>}
         </div>
         <div hidden={actualLiveQueueView !== 'room'}>
-          <InternetSessionPanel bridge={window.tpv.internetSessions} />
+          <InternetSessionPanel bridge={window.tpv.internetSessions} preferences={settings}
+            onSavePreferences={async patch => setSettings(await window.tpv.saveSettings(patch))} />
           <label className="live-queue-guest-management"><input type="checkbox" checked={settings.allowEveryoneQueueManagement}
             disabled={!settingsPath || busy}
             onChange={event => void savePreferencePatch({ allowEveryoneQueueManagement: event.target.checked })} />
