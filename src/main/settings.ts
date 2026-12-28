@@ -2,13 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from '../domain/settings';
+import { clearInstallerProfileDefaults, readInstallerProfileDefaults } from './installer-profile-defaults';
 
 export function readSettings(path: string, localControlDefault = false): Settings {
   try { return parseSettings(JSON.parse(readFileSync(path, 'utf8'))); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      mkdirSync(dirname(path), { recursive: true });
-      return writeSettings(path, { ...DEFAULT_SETTINGS, localControlEnabled: localControlDefault });
+      const directory = dirname(path);
+      mkdirSync(directory, { recursive: true });
+      const setup = readInstallerProfileDefaults(directory);
+      const seeded = writeSettings(path, { ...DEFAULT_SETTINGS, localControlEnabled: localControlDefault,
+        ...(setup && { photoReviewRequired: setup.photoReviewRequired }),
+        ...(setup && Object.hasOwn(DEFAULT_SETTINGS, 'shareIncidents') && { shareIncidents: setup.shareIncidents }),
+      });
+      if (setup) clearInstallerProfileDefaults(directory);
+      return seeded;
     }
     throw new Error(`Could not read settings at ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }

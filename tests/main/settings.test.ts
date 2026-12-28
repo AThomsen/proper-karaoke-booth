@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readSettings, writeSettings } from '../../src/main/settings';
-import { nextAccentColor, SETTINGS_VERSION, parseSettings } from '../../src/domain/settings';
+import { readInstallerProfileDefaults, saveInstallerProfileDefaults } from '../../src/main/installer-profile-defaults';
+import { DEFAULT_SETTINGS, nextAccentColor, SETTINGS_VERSION, parseSettings } from '../../src/domain/settings';
 import { DEFAULT_LIBRARY_RESULT_FIELDS } from '../../src/domain/library-result-fields';
 
 test('the installer API default seeds a new profile without enabling queue writes or overriding an existing choice', () => {
@@ -17,6 +18,40 @@ test('the installer API default seeds a new profile without enabling queue write
     assert.equal(defaults.localPlaybackControlEnabled, false);
     writeSettings(path, { ...defaults, localControlEnabled: false });
     assert.equal(readSettings(path, true).localControlEnabled, false);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('first-run Windows Setup choices are used once and never replace saved preferences', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-installer-settings-'));
+  const path = join(directory, 'settings.json');
+  try {
+    assert.equal(readInstallerProfileDefaults(directory), undefined);
+    saveInstallerProfileDefaults(directory, { photoReviewRequired: false, shareIncidents: true });
+    const seeded = readSettings(path, true);
+    assert.equal(seeded.photoReviewRequired, false);
+    assert.equal(seeded.localControlEnabled, true);
+    if (Object.hasOwn(DEFAULT_SETTINGS, 'shareIncidents'))
+      assert.equal((seeded as unknown as Record<string, unknown>).shareIncidents, true);
+    assert.equal(existsSync(join(directory, 'windows-setup-defaults.json')), false);
+
+    writeSettings(path, { ...seeded, photoReviewRequired: true });
+    const existing = readFileSync(path, 'utf8');
+    saveInstallerProfileDefaults(directory, { photoReviewRequired: false, shareIncidents: true });
+    assert.equal(readInstallerProfileDefaults(directory), undefined);
+    assert.equal(readFileSync(path, 'utf8'), existing);
+    assert.equal(readSettings(path).photoReviewRequired, true);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('missing or malformed installer defaults leave review required and incident sharing off', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'tpv-installer-settings-'));
+  const path = join(directory, 'settings.json');
+  try {
+    writeFileSync(join(directory, 'windows-setup-defaults.json'), '{"version":1,"photoReviewRequired":false,"shareIncidents":"yes"}');
+    const seeded = readSettings(path);
+    assert.equal(seeded.photoReviewRequired, true);
+    if (Object.hasOwn(DEFAULT_SETTINGS, 'shareIncidents'))
+      assert.equal((seeded as unknown as Record<string, unknown>).shareIncidents, false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
