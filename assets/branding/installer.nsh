@@ -15,6 +15,8 @@ Var boothOptionsHeadingFont
 Var boothNewProfile
 Var boothBypassPhotoReview
 Var boothPhotoCheckbox
+Var boothPhotoChanged
+Var boothPhotoInitial
 Var boothPrivacyInitial
 Var boothPrivacyChoice
 Var boothPrivacyCheckbox
@@ -52,6 +54,7 @@ FunctionEnd
 Function ReadBoothPrivacyChoice
   StrCpy $R0 "unavailable"
   StrCpy $R5 "unavailable"
+  StrCpy $R6 ${BST_UNCHECKED}
   ReadEnvStr $R1 "APPDATA"
   ${If} $R1 == ""
     Return
@@ -59,6 +62,26 @@ Function ReadBoothPrivacyChoice
   StrCpy $R5 "new"
   ${If} ${FileExists} "$R1\proper-karaoke-booth\settings.json"
     StrCpy $R5 "existing"
+    ; Read the canonical boolean written by Preferences. The CLI revalidates
+    ; settings. An untouched checkbox never overwrites an existing profile.
+    ClearErrors
+    FileOpen $R2 "$R1\proper-karaoke-booth\settings.json" r
+    ${IfNot} ${Errors}
+      StrCpy $R4 0
+      photoLoop:
+        ClearErrors
+        FileRead $R2 $R3
+        IfErrors photoDone
+        StrCpy $R3 $R3 30
+        ${If} $R3 == '  "photoReviewRequired": false'
+          StrCpy $R6 ${BST_CHECKED}
+          Goto photoDone
+        ${EndIf}
+        IntOp $R4 $R4 + 1
+        IntCmp $R4 100000 photoDone photoLoop photoDone
+      photoDone:
+      FileClose $R2
+    ${EndIf}
   ${EndIf}
   StrCpy $R1 "$R1\proper-karaoke-booth\local-show-presence.json"
   ${IfNot} ${FileExists} "$R1"
@@ -96,6 +119,16 @@ Function WriteBoothFirstRunDefaults
   Pop $R0
 FunctionEnd
 
+Function RecordBoothPhotoChoice
+  Pop $0
+  StrCpy $boothPhotoChanged "yes"
+FunctionEnd
+
+Function WriteBoothPhotoChoice
+  nsExec::ExecToLog /TIMEOUT=10000 '"$INSTDIR\karabooth-cli.exe" --setup-photo-choice $R1'
+  Pop $R0
+FunctionEnd
+
 Function ShowBoothSetupOptions
   Call LoadBoothSetupOptions
   StrCpy $R0 "unavailable"
@@ -108,6 +141,7 @@ Function ShowBoothSetupOptions
   StrCpy $boothPrivacyInitial $R0
   StrCpy $boothPrivacyChoice $R0
   StrCpy $boothNewProfile $R5
+  StrCpy $boothPhotoInitial $R6
   !insertmacro MUI_HEADER_TEXT "KaraBooth Setup Options" "Choose initial settings for KaraBooth on this computer."
   nsDialogs::Create 1018
   Pop $0
@@ -132,17 +166,14 @@ Function ShowBoothSetupOptions
   ${NSD_CreateLabel} 0 56u 100% 11u "Photo Display"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $boothOptionsHeadingFont 1
-  ${NSD_CreateCheckbox} 0 67u 100% 13u "&Bypass Photo Review"
+  ${NSD_CreateCheckbox} 0 67u 100% 13u "&Allow live photos (bypass photo review)"
   Pop $boothPhotoCheckbox
-  ${If} $boothNewProfile == "new"
-    ${If} $boothBypassPhotoReview != ""
-      ${NSD_SetState} $boothPhotoCheckbox $boothBypassPhotoReview
-    ${EndIf}
-    ${NSD_CreateLabel} 12u 81u 90% 11u "Allow guest photos to appear live on a new profile."
-  ${Else}
-    EnableWindow $boothPhotoCheckbox 0
-    ${NSD_CreateLabel} 12u 81u 90% 11u "Change guest photo approval in Preferences."
+  ${If} $boothBypassPhotoReview == ""
+    StrCpy $boothBypassPhotoReview $boothPhotoInitial
   ${EndIf}
+  ${NSD_SetState} $boothPhotoCheckbox $boothBypassPhotoReview
+  ${NSD_OnClick} $boothPhotoCheckbox RecordBoothPhotoChoice
+  ${NSD_CreateLabel} 12u 81u 90% 11u "Guest photos can appear without your approval."
   Pop $0
   ${NSD_CreateLabel} 0 96u 100% 11u "Privacy"
   Pop $0
@@ -163,9 +194,7 @@ FunctionEnd
 Function SaveBoothSetupOptions
   ${NSD_GetState} $boothCliCheckbox $boothInstallCli
   ${NSD_GetState} $boothApiCheckbox $boothEnableApi
-  ${If} $boothNewProfile == "new"
-    ${NSD_GetState} $boothPhotoCheckbox $boothBypassPhotoReview
-  ${EndIf}
+  ${NSD_GetState} $boothPhotoCheckbox $boothBypassPhotoReview
   ${If} $boothPrivacyInitial != "unavailable"
     ${NSD_GetState} $boothPrivacyCheckbox $boothPrivacyChoice
   ${EndIf}
@@ -291,6 +320,22 @@ FunctionEnd
     ${EndIf}
     ${If} $R0 != "0"
       MessageBox MB_OK|MB_ICONEXCLAMATION "KaraBooth was installed, but your privacy choice could not be saved. Review Share local show activity in Preferences > Updates & Support > Analytics." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+  ; Apply only an explicitly edited photo preference on upgrade.
+  ${IfNot} ${Silent}
+  ${AndIf} $boothNewProfile == "existing"
+  ${AndIf} $boothPhotoChanged == "yes"
+  ${AndIf} $boothBypassPhotoReview != ""
+    StrCpy $R1 $boothBypassPhotoReview
+    StrCpy $R0 "not-run"
+    ${If} ${UAC_IsInnerInstance}
+      !insertmacro UAC_AsUser_Call Function WriteBoothPhotoChoice ${UAC_SYNCREGISTERS}|${UAC_SYNCINSTDIR}
+    ${Else}
+      Call WriteBoothPhotoChoice
+    ${EndIf}
+    ${If} $R0 != "0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "KaraBooth was installed, but the photo setting could not be saved. Check Photo Display in Preferences." /SD IDOK
     ${EndIf}
   ${EndIf}
   ; Scope first-run defaults to the installing Windows account, even for all-users Setup.

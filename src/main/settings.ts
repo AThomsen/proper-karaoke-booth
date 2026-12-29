@@ -2,10 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from '../domain/settings';
-import { clearInstallerProfileDefaults, readInstallerProfileDefaults } from './installer-profile-defaults';
+import { clearInstallerProfileDefaults, readInstallerProfileDefaults, takeInstallerPhotoChoice } from './installer-profile-defaults';
 
 export function readSettings(path: string, localControlDefault = false): Settings {
-  try { return parseSettings(JSON.parse(readFileSync(path, 'utf8'))); }
+  try {
+    const raw = readFileSync(path, 'utf8');
+    const current = parseSettings(JSON.parse(raw));
+    const photoReviewRequired = takeInstallerPhotoChoice(dirname(path), raw);
+    if (photoReviewRequired === undefined || current.photoReviewRequired === photoReviewRequired) return current;
+    return writeSettings(path, { ...current, photoReviewRequired });
+  }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       const directory = dirname(path);
