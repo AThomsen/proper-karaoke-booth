@@ -114,16 +114,25 @@ try {
   assert.equal(compactDay.horizontalOverflow, false);
   assert.equal(compactDay.theme, 'day');
 
+  const singleTitle = discover.getByRole('button', { name: 'B Sunday Lights', exact: true });
+  await singleTitle.focus();
+  await singleTitle.press('Enter');
+  const details = host.getByRole('dialog', { name: 'B Sunday Lights', exact: true });
+  await details.getByRole('button', { name: 'Find in Song Library', exact: true }).waitFor();
+  await host.keyboard.press('Escape');
+  await details.waitFor({ state: 'hidden' });
+  assert.equal(await singleTitle.evaluate(element => element === document.activeElement), true);
+
   await discover.getByText('2 recordings', { exact: true }).click();
   const duelChoice = discover.getByRole('button', { name: 'A Clean Take (Duet) · DUET', exact: true });
   assert.match(await duelChoice.innerText(), /DUET-64 · 3:59 · Karaoke arrangement · 120 BPM · F major/);
   await duelChoice.focus();
   await duelChoice.press('Enter');
-  const library = host.getByRole('listbox', { name: 'Songs' });
-  const exactRow = library.getByRole('option', { name: /A Clean Take \(Duet\)/ });
+  const library = host.getByRole('list', { name: 'Songs' });
+  const exactRow = library.getByRole('listitem').filter({ hasText: /A Clean Take \(Duet\)/ });
   await exactRow.waitFor();
-  assert.equal(await library.getByRole('option').count(), 1);
-  assert.equal(await exactRow.getAttribute('aria-selected'), 'true');
+  assert.equal(await library.getByRole('listitem').count(), 1);
+  assert.equal(await exactRow.getAttribute('aria-current'), 'true');
   await exactRow.focus();
   await exactRow.press('Enter');
   const dialog = host.getByRole('dialog', { name: 'Add to Queue' });

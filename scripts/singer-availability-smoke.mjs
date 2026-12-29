@@ -100,7 +100,7 @@ try {
   app = await electron.launch({ executablePath, args, cwd: repo, env, timeout: 30000 });
   assert.equal(await realpath(await app.evaluate(({ app }) => app.getPath('userData'))), canonicalProfile);
   host = await hostWindow(app);
-  const rotation = host.getByRole('listbox', { name: 'Singer Rotation' });
+  const rotation = host.getByRole('list', { name: 'Singer Rotation' });
   await rotation.getByText('Unavailable · back in 1 min', { exact: true }).waitFor();
   await rotation.getByText('Next in queue', { exact: true }).waitFor();
   assert.equal(await rotation.getByText('Singer on hold', { exact: true }).count(), 2);

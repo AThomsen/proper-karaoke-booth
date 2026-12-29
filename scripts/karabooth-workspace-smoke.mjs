@@ -103,7 +103,7 @@ require(process.env.TPV_QA_ENTRY);`);
     await window.tpv.saveSettings({ librarySourceFilters: ['local'], autoStartQueued: false });
     await window.tpv.importFiles('files');
   });
-  const song = host.getByRole('listbox', { name: 'Songs', exact: true }).getByRole('option').filter({ hasText: 'Zoom Track' });
+  const song = host.getByRole('list', { name: 'Songs', exact: true }).getByRole('listitem').filter({ hasText: 'Zoom Track' });
   await song.waitFor();
   const titleSize = await song.locator('.song-option__title strong').evaluate(element => getComputedStyle(element).fontSize);
   const artistSize = await song.getByRole('button', { name: 'Browse songs by QA Artist' }).evaluate(element => getComputedStyle(element).fontSize);

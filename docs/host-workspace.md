@@ -78,6 +78,8 @@ Set **Preferences → Queue & Rooms → Queue Management → Automatically play 
 
 ## Search the Library
 
+Click or keyboard-activate a track title in Song Library, Singer Rotation, the transport, requests or Collections to open its recording details. The details use the exact recording and offer its available actions, such as **Add to Queue**, **Add to Playlist**, or **Edit Metadata**. History can still show the title and artist after a recording is removed. **Escape** or **Close** returns to the title. In Song Library, you can also focus a row and press **Enter**, or double-click its noninteractive area, to add the recording to the queue.
+
 Click an **Artist** or **Brand**, or right-click a song and choose **From the Same Artist** or **From the Same Brand**. This clears the song search, tag and song filters. Browse starts across all enabled sources, and the source picker can narrow the current browse. Typing a new search restores your saved source selection. Source availability, account access, and show policy still apply.
 
 Brand browse finds saved recordings and pages through matching Karaoke Nerds recordings when a creator identifier is available. For streaming catalogs that offer text search only, it also keeps matching results from your preceding search.
@@ -254,6 +256,8 @@ Songs added earlier from a Dropbox-synced folder stay in **Filesystem** with the
 The Song Library opens without tracks until you search or choose sources to browse. Open **Source** to select one or more catalogs, including **Filesystem** for imported tracks. Booth remembers your selections on restart. With the filter cleared, typing searches all enabled sources and shows YouTube for songs without another visible match. Online catalogs need a search term to find new tracks. The source switches in Preferences control which providers can contribute results.
 
 Open the caret at the end of the results header or right-click a heading to choose columns or restore the defaults. Booth remembers the selection. Click a heading to cycle ascending, descending and import order. The library starts with **Date Added ↓**, and unknown dates appear last. Set your starting order in **Preferences → Library & Sources → Search Results → Default song sort**. The toolbar’s reset icon restores that order and clears the search and filters. Choose **Filename** in **Sort** to order local tracks by their original filenames, or enable that column to sort directly from its heading. A value Booth could not read sorts after known values. YouTube shows its channel name in **Source** and uses its publication date when available.
+
+Enable **Format** in the column picker to see MP4 video, TPV Kit, imported CD+G or LRC, and online recordings. Older audio-pair imports can show **Lyric pair** when their original lyric type was not saved. Hover or focus a format for details. Select **TPVKIT** to open the KaraStudio downloads page. [KaraStudio downloads](https://release.thepropervolume.com/studio/)
 
 Choose **Filter → Duets** to show recordings marked with a **Duet** badge. KaraBooth uses the KaraFun catalog flag when available, and you can mark saved recordings as duets in **Edit Metadata**. A saved host choice takes priority. The filter works on saved songs and on the current KaraFun search results.
 

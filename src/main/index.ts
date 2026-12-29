@@ -2908,10 +2908,11 @@ async function reconcileLocalControl(): Promise<void> {
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
-      const saved = searchableVersions(state, { ...settings, recordingFilenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
+      const filenames = recordingFilenames();
+      const saved = searchableVersions(state, { ...settings, recordingFilenames: () => filenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (version.source?.provider !== 'karafun' || karaFunAccountReady(karaFunAccount?.status())) &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
-      return projectControlLibrary(state, saved, query);
+      return projectControlLibrary(state, saved, query, filenames);
     },
     isQueueControlEnabled: () => settings.localControlEnabled && settings.localQueueControlEnabled && !shuttingDown,
     isPlaybackControlEnabled: () => settings.localControlEnabled && settings.localPlaybackControlEnabled && !shuttingDown,

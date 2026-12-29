@@ -65,7 +65,7 @@ try {
 
   await host.evaluate(() => window.tpv.importFiles('files'));
   await waitForHostCondition(host, () => window.tpv.getState().then(value => value.versions.length === 1));
-  const songs = host.getByRole('listbox', { name: 'Songs', exact: true }), song = songs.getByRole('option').filter({ hasText: 'Test Song' }); await song.waitFor();
+  const songs = host.getByRole('list', { name: 'Songs', exact: true }), song = songs.getByRole('listitem').filter({ hasText: 'Test Song' }); await song.waitFor();
   await song.click({ button: 'right' }); await host.getByRole('menuitem', { name: 'Blacklist Song', exact: true }).click();
   await song.waitFor({ state: 'hidden' });
   assert.deepEqual((await host.evaluate(() => window.tpv.getSettings())).settings.songBlacklist, [{ artist: 'Test Artist', title: 'Test Song' }]);

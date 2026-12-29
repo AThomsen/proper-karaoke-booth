@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { CatalogRequestTrack } from '../domain/catalog-request';
 import { discoverRequestTrack, filterDiscover, type DiscoverFilters, type DiscoverRecording, type DiscoverResult, type DiscoverSong } from '../domain/discover';
 
+import { HostTrackTitle, type OpenCatalogHostTrack } from './HostTrackTitle';
+
 type Facet = 'genres' | 'styles' | 'moods';
 type DiscoverSort = 'title' | 'listened' | 'sung';
 const PAGE_SIZE = 24;
@@ -20,12 +22,13 @@ function recordingDetails(track: DiscoverRecording) {
     .filter(Boolean).join(' · ');
 }
 
-export function DiscoverPanel({ load, allowed, recent, busy, openRecording, view, setView, scrollTop, backFocus }: {
+export function DiscoverPanel({ load, allowed, recent, busy, openRecording, openTrackDetails, view, setView, scrollTop, backFocus }: {
   load(): Promise<DiscoverResult>;
   allowed(track: CatalogRequestTrack): boolean;
   recent: ReadonlyMap<string, number>;
   busy: boolean;
   openRecording(track: CatalogRequestTrack): void;
+  openTrackDetails?: OpenCatalogHostTrack;
   view: DiscoverView;
   setView: React.Dispatch<React.SetStateAction<DiscoverView>>;
   scrollTop: React.RefObject<number>;
@@ -127,7 +130,10 @@ export function DiscoverPanel({ load, allowed, recent, busy, openRecording, view
       const listening = song.popularity;
       const recordingChoices = song.recordings.map(track => ({ track, label: track.title + ' · ' + (track.brandName ?? track.brandCode ?? 'Karaoke Nerds') }));
       return <article className="track-row discover-song" key={song.id}>
-        <div className="discover-song__identity"><strong>{song.title}</strong><small>{descriptions.join(' · ')}</small></div>
+        <div className="discover-song__identity"><strong>{song.recordings.length === 1 && openTrackDetails
+          ? <HostTrackTitle track={{ title: song.title, artist: song.artist }}
+              onOpen={(_, trigger) => openTrackDetails(discoverRequestTrack(song.recordings[0]), trigger)} />
+          : song.title}</strong><small>{descriptions.join(' · ')}</small></div>
         <div className="discover-song__metrics">
           {original.length > 0 && <small>Original recording · {original.join(' · ')}</small>}
           {sort === 'listened' && listening && <small title={'ListenBrainz snapshot ' + listening.observedAt.slice(0, 10)}>

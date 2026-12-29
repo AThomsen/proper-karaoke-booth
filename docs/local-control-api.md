@@ -66,7 +66,7 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | Command | Function |
 | --- | --- |
 | `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
-| `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
+| `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs and recording formats in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
 | `singers [list] [--page N]` | Find current show singer IDs, 100 per page. The first page is zero. |
 | `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID] [--key SEMITONES] [--tempo PERCENT]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
 | `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
@@ -240,7 +240,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `GET /v1/settings/definitions[?key=KEY]` | `definitions` containing key, type, description, default, write/toggle availability, and choices or bounds where applicable. Definitions omit current private values. |
 | `POST /v1/settings` | Exact `{"action":"set","key":"hostZoom","value":120}` or `{"action":"toggle","key":"showRoomQr"}`. Returns `{key,value,changed}` after normal desktop preference validation and application. |
 | `GET /v1/shortcuts` | Effective desktop bindings. |
-| `GET /v1/library` | Saved recording search with `q`, `cursor`, and `limit` from 1–100. Rows omit media paths. |
+| `GET /v1/library` | Saved recording search with `q`, `cursor`, and `limit` from 1–100. Rows include a recording format ID and omit media paths. |
 | `GET /v1/queue` | Show ID, epoch, revision, and up to 100 pending/upcoming requests. `truncated` indicates more. |
 | `POST /v1/queue/commands` | Revisioned `request`, `editRequest`, `accept`, `rejectRequest`, `removeRequest`, `moveRequest`, `promoteRequest`, or `resetQueueOrder`. Requires the queue opt-in. Request and edit commands accept optional `coSingerId`. |
 | `GET /v1/home-assistant[?includeToken=true]` | Read the registered bridge origin and device ID. Explicit owner-only token export is available for pairing. |

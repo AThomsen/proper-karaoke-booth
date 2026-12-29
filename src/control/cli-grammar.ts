@@ -50,7 +50,7 @@ export const grammar: Command = {
       'remove-folder': leaf('Choose a folder on the host and confirm recursive removal from the library.'),
       discover: leaf('Browse genres, styles and moods on the host.'),
       refresh: leaf('Refresh Discover and match library songs on the host.'),
-      search: { ...leaf('Search saved tracks or resume the same search with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
+      search: { ...leaf('Search saved tracks and their recording formats, or continue with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
     } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
       list: leaf('List pending and upcoming requests with IDs.'),

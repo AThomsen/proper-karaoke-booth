@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import type { ShowState, Version } from '../domain';
 import { validCatalogQuery } from '../domain/guest-catalog-search';
 import { libraryView } from '../domain/library-view';
+import { libraryRecordingFormat, type LibraryRecordingFormat } from '../domain/library-recording-format';
 import { sourceForVersion } from '../domain/source-visibility';
 import { ControlError } from './protocol';
 
 export type ControlLibraryQuery = { text: string; cursor: string | null; limit: number };
 export type ControlLibraryPage = { revision: number; count: number; nextCursor: string | null;
-  items: Array<Pick<Version, 'id' | 'artist' | 'title' | 'rating'> & { source: ReturnType<typeof sourceForVersion> }> };
+  items: Array<Pick<Version, 'id' | 'artist' | 'title' | 'rating'> & { source: ReturnType<typeof sourceForVersion>; format: LibraryRecordingFormat }> };
 const parameters = new Set(['q', 'cursor', 'limit']);
 
 export function parseControlLibraryQuery(search: URLSearchParams): ControlLibraryQuery {
@@ -19,7 +20,7 @@ export function parseControlLibraryQuery(search: URLSearchParams): ControlLibrar
 }
 
 export function projectControlLibrary(state: Pick<ShowState, 'showId' | 'hostEpoch' | 'revision'>, visible: readonly Version[],
-  request: ControlLibraryQuery): ControlLibraryPage {
+  request: ControlLibraryQuery, filenames: Readonly<Record<string, string>> = {}): ControlLibraryPage {
   const entries = libraryView(visible, request.text, {}, 'title-asc', 'all');
   // Scope pagination to the actual filtered sequence so preference or account
   // changes also invalidate a continuation even without a show mutation.
@@ -37,5 +38,5 @@ export function projectControlLibrary(state: Pick<ShowState, 'showId' | 'hostEpo
   const end = offset + request.limit;
   return { revision: state.revision, count: entries.length, nextCursor: end < entries.length ? encode(end) : null,
     items: entries.slice(offset, end).map(version => ({ id: version.id, artist: version.artist, title: version.title,
-      rating: version.rating, source: sourceForVersion(version) })) };
+      rating: version.rating, source: sourceForVersion(version), format: libraryRecordingFormat(version, filenames[version.id]) })) };
 }

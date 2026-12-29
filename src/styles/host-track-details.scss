@@ -1,0 +1,47 @@
+button.host-track-title {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+  overflow-wrap: anywhere;
+}
+button.host-track-title:hover:not(:disabled) { background: transparent; color: var(--accent); }
+button.host-track-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.host-track-details {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  overflow: auto;
+}
+.host-track-details::backdrop { background: rgb(4 8 16 / 70%); }
+.host-track-details__layout {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  max-height: calc(100vh - 26px);
+}
+.host-track-details__body {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 16px 20px;
+}
+.host-track-details p, .host-track-details h2 { margin: 0; }
+.host-track-details h2 { margin-block: 4px; }
+.host-track-details h2:focus { outline: none; }
+.host-track-details__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.host-track-details footer { display: flex; justify-content: flex-end; padding: 12px 20px; border-top: 1px solid var(--line); }

@@ -194,6 +194,84 @@ try {
   await waitForHostCondition(host, async () => (await window.tpv.getState()).manualQueueOrder?.[1] === 'c1');
   await host.waitForFunction(() => Array.from(document.querySelectorAll('[data-queue-list] strong')).map(e => e.textContent).join(',') === 'Alex,Casey,Ben');
   assert.deepEqual(await queue.locator('strong').allTextContents(), ['Alex', 'Casey', 'Ben']);
+  const queueEvidence = join(repo, 'release/host-queue-scroll');
+  await mkdir(queueEvidence, { recursive: true });
+  const alertOpener = host.getByRole('button', { name: 'DJ Direct Alerts', exact: true });
+  await host.mouse.move(8, 8);
+  await alertOpener.focus();
+  await host.getByRole('tooltip').filter({ hasText: 'Send a message to one singer or everyone currently joined to your rooms.' }).waitFor();
+  await host.screenshot({ path: join(queueEvidence, 'host-dj-direct-alert-toolbar.png') });
+  await host.keyboard.press('Escape');
+  const rows = queue.locator('[data-queue-row]');
+  await rows.first().press('End');
+  await rows.last().and(host.locator(':focus')).waitFor();
+  await rows.last().press('ArrowUp');
+  await rows.nth(1).and(host.locator(':focus')).waitFor();
+  const trackTitle = rows.last().getByRole('button', { name: 'First song', exact: true });
+  await trackTitle.press('Enter');
+  const details = host.getByRole('dialog', { name: 'First song', exact: true });
+  await details.waitFor();
+  await host.screenshot({ path: join(queueEvidence, 'host-queue-track-details.png') });
+  await host.keyboard.press('Escape');
+  await details.waitFor({ state: 'hidden' });
+  await trackTitle.and(host.locator(':focus')).waitFor();
+  await trackTitle.press('Enter');
+  await details.getByRole('button', { name: 'Add to Queue', exact: true }).click();
+  const addRequest = host.getByRole('dialog', { name: 'Add to Queue', exact: true });
+  await addRequest.waitFor();
+  await addRequest.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const window = await app.browserWindow(host);
+  const initialGeometry = await window.evaluate(win => ({ size: win.getContentSize(), zoom: win.webContents.getZoomFactor() }));
+  const initialAppearance = await host.evaluate(async () => (await window.tpv.getSettings()).settings.appearance);
+  try {
+    for (const { width, height, zoom, appearance } of [
+      { width: 1080, height: 600, zoom: 1, appearance: 'day' },
+      { width: 780, height: 600, zoom: 1.4, appearance: 'night' },
+    ]) {
+      await host.evaluate(appearance => window.tpv.saveSettings({ appearance }), appearance);
+      await window.evaluate((win, { width, height, zoom }) => {
+        win.setContentSize(width, height);
+        win.webContents.setZoomFactor(zoom);
+      }, { width, height, zoom });
+      await waitForHostCondition(host, ({ width, height, zoom, appearance }) =>
+        Math.abs(innerWidth - width / zoom) < 3 && Math.abs(innerHeight - height / zoom) < 3 &&
+        document.documentElement.dataset.theme === appearance, { width, height, zoom, appearance });
+      const layout = await queue.evaluate(element => {
+        const list = element.querySelector('.rotation__list');
+        const body = element.closest('.rotation__body');
+        const outer = body?.closest('.rotation');
+        return {
+          listScroll: list.scrollHeight - list.clientHeight,
+          bodyScroll: getComputedStyle(body).overflowY === 'auto' ? body.scrollHeight - body.clientHeight : 0,
+          outerScroll: outer.scrollHeight - outer.clientHeight,
+          scrollerHeight: getComputedStyle(body).overflowY === 'auto' ? body.clientHeight : outer.clientHeight,
+        };
+      });
+      assert.ok(layout.listScroll <= 1 && layout.scrollerHeight >= 94, JSON.stringify(layout));
+      assert.ok(layout.bodyScroll <= 1 || layout.outerScroll <= 1, JSON.stringify(layout));
+      await queue.getByText('Ben', { exact: true }).click();
+      const move = host.getByRole('button', { name: 'Move Up', exact: true });
+      await move.click({ trial: true });
+      await host.getByRole('checkbox', { name: 'Automatic Order' }).click({ trial: true });
+      await host.mouse.move(8, 8);
+      await host.keyboard.press('Escape');
+      if (width > 850) await queue.evaluate(element => {
+        const body = element.closest('.rotation__body');
+        body.scrollTop += element.getBoundingClientRect().top - body.getBoundingClientRect().top - 2;
+      });
+      const png = await window.evaluate(async win => (await win.capturePage()).toPNG().toString('base64'));
+      await writeFile(join(queueEvidence, `host-queue-${appearance}-${width}x${height}.png`), Buffer.from(png, 'base64'));
+      await queue.getByText('Alex', { exact: true }).click({ trial: true });
+    }
+  } finally {
+    await host.evaluate(appearance => window.tpv.saveSettings({ appearance }), initialAppearance);
+    await window.evaluate((win, { size, zoom }) => {
+      win.setContentSize(...size);
+      win.webContents.setZoomFactor(zoom);
+    }, initialGeometry);
+    await window.dispose();
+  }
   await queue.getByText('Casey', { exact: true }).click({ button: 'right' });
   await host.getByRole('menuitem', { name: 'Edit track or singer…' }).click();
   const edit = host.getByRole('dialog', { name: 'Edit Queued Request' });
@@ -231,7 +309,7 @@ try {
   assert.equal(state.requests.find(r => r.id === 'a1').status, 'staged');
   assert.equal(state.playback, null, 'Restart preserves preparation without automatic karaoke playback.');
   await waitForHostCondition(host, async () => (await window.tpv.getMissingLocalMedia())?.includes('missing-media') === true);
-  await host.getByRole('listbox', { name: 'Songs' }).getByText('Missing song', { exact: true }).click({ button: 'right' });
+  await host.getByRole('list', { name: 'Songs' }).getByText('Missing song', { exact: true }).click({ button: 'right' });
   assert.equal(await host.getByRole('menuitem', { name: 'Add to Queue' }).isDisabled(), true);
   assert.equal(await host.getByRole('menuitem', { name: 'Play Song Now' }).isDisabled(), true);
   const missing = await host.evaluate(() => window.tpv.command({ type: 'request', requestId: 'missing-request', singerId: null, versionId: 'missing-media' }));
@@ -292,7 +370,7 @@ try {
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
   assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);
   assert.equal((await adjustment()).key.value, 2);
-  await host.getByRole('listbox', { name: 'Songs' }).getByText('First song', { exact: true }).click({ button: 'right' });
+  await host.getByRole('list', { name: 'Songs' }).getByText('First song', { exact: true }).click({ button: 'right' });
   assert.equal(await host.getByRole('menuitem', { name: /blacklist/i }).count(), 0);
   await host.getByRole('menuitem', { name: 'Play Song Now' }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).playback?.requestId !== 'a1');

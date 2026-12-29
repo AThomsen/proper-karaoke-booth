@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { IMPORTED_OTHER_ID, type ImportedPlaylistAction, type ImportedPlaylistsSnapshot } from '../domain/collections';
 import type { Version } from '../domain';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 
 type Props = {
   data: ImportedPlaylistsSnapshot;
@@ -8,9 +9,10 @@ type Props = {
   busy: boolean;
   mutate: (action: ImportedPlaylistAction) => Promise<boolean>;
   selectVersion: (id: string) => void;
+  onOpenTrack?: OpenHostTrack;
 };
 
-export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion }: Props) {
+export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion, onOpenTrack }: Props) {
   const [selected, setSelected] = useState('');
   const [search, setSearch] = useState('');
   const [newName, setNewName] = useState('');
@@ -81,7 +83,8 @@ export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion 
         <button type="button" disabled={working} onClick={() => setRename(null)}>Cancel</button>
       </form>}
       {songs.map(song => <div className="track-row" key={song.id}>
-        <div><strong>{song.title}</strong><small>{song.artist || 'Unknown artist'}</small></div>
+        <div><strong><HostTrackTitle track={{ versionId: song.id, title: song.title, artist: song.artist }}
+          onOpen={onOpenTrack} /></strong><small>{song.artist || 'Unknown artist'}</small></div>
         {move?.songId === song.id ? <form className="inline-form" onSubmit={async event => {
           event.preventDefault();
           const destination = playlists.find(item => item.id === move.destination);

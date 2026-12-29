@@ -42,7 +42,7 @@ try {
   let host = await launch();
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, fixture);
   await host.evaluate(() => window.tpv.importFiles('files'));
-  await host.getByRole('listbox', { name: 'Songs' }).getByRole('option').first().waitFor();
+  await host.getByRole('list', { name: 'Songs' }).getByRole('listitem').first().waitFor();
   await host.evaluate(async () => {
     const version = (await window.tpv.getState()).versions[0];
     for (const command of [{ type: 'addSinger', singer: { id: 'timeline-singer', name: 'Timeline Singer' } }, { type: 'request', requestId: 'timeline-request', singerId: 'timeline-singer', versionId: version.id }]) {

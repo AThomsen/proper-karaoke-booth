@@ -2,7 +2,7 @@
 export function playbackArrowIsReserved(target: Element | null): boolean {
   return !!target?.closest([
     'input', 'textarea', 'select', 'summary', 'audio[controls]', 'video[controls]',
-    '[contenteditable]:not([contenteditable="false"])', '[aria-activedescendant]', '[data-queue-list]',
+    '[contenteditable]:not([contenteditable="false"])', '[aria-activedescendant]', '[data-queue-list]', '[data-song-result]',
     'dialog[open]', '[popover]:popover-open',
     '[role="checkbox"]', '[role="combobox"]', '[role="dialog"]', '[role="grid"]',
     '[role="listbox"]', '[role="menu"]', '[role="menubar"]', '[role="radio"]', '[role="radiogroup"]',

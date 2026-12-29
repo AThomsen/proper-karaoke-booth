@@ -3,6 +3,8 @@ import { activeLibrarySort, compareLibrarySortValues, cycleLibrarySort, isCustom
   libraryDuration, libraryMusicalKey, type BuiltInLibraryResultField, type LibraryColumn,
   type LibraryResultField, type LibraryResultMetadata, type LibraryResultSort } from '../domain/library-result-fields';
 import { capturedMetadataValue } from '../domain/metadata';
+import { KARASTUDIO_RELEASE_URL, LIBRARY_RECORDING_FORMATS, libraryRecordingFormat } from '../domain/library-recording-format';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import { RESULT_PROVIDER_COLORS, RESULT_PROVIDER_INK, RESULT_PROVIDER_LABELS, type SongResult } from './unified-song-results';
 import { LibraryFieldPicker } from './LibraryFieldPicker';
 import { Tooltip } from './Tooltip';
@@ -12,7 +14,7 @@ import { brandForLibraryResult, catalogNumberForLibraryResult, djCodeForLibraryR
 
 const columnsLayout: Record<BuiltInLibraryResultField, { min: number; flex?: number }> = {
   title: { min: 137, flex: 2 }, artist: { min: 105, flex: 1.45 }, duration: { min: 65 },
-  source: { min: 90, flex: 1 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 }, catalogNumber: { min: 122 },
+  source: { min: 90, flex: 1 }, format: { min: 78 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 }, catalogNumber: { min: 122 },
   bpm: { min: 43 }, key: { min: 43 }, date: { min: 95 },
   filename: { min: 145, flex: 1.5 },
 };
@@ -37,6 +39,10 @@ function resultValue(field: LibraryResultField, row: SongResult, file: string | 
     case 'title': return row.title;
     case 'artist': return row.artist;
     case 'source': return RESULT_PROVIDER_LABELS[row.resultProvider];
+    case 'format': {
+      const format = libraryRecordingFormat(row, file);
+      return format === 'unknown' ? undefined : LIBRARY_RECORDING_FORMATS[format].label;
+    }
     case 'duration': return row.localDurationSeconds ?? libraryDuration(capturedMetadataValue(row.metadataFields, 'duration')) ?? metadata?.durationSeconds ?? row.durationSeconds;
     case 'code': return djCodeForLibraryResult(row, metadata);
     case 'brand': return brandForLibraryResult(row, metadata);
@@ -56,11 +62,12 @@ function cellText(field: LibraryResultField, value: string | number | null | und
   return String(value);
 }
 
-export function SongResults({ rows, selected, onSelect, onQueue, onContext, star, listRef, columns,
+export function SongResults({ rows, selected, onSelect, onQueue, onContext, onOpenTrack, star, listRef, columns,
   columnChoices, filenames, cachedVideoIds, readMetadata, readDates, metadataRevision, missingMedia, newTrackIds, onBrowseArtist, onBrowseBrand,
   sort, onSort, savingColumns, onColumnsChange, emptyMessage, searching }: {
   rows: readonly SongResult[]; selected: string; onSelect(id: string): void; onQueue(row: SongResult): void;
   onContext(row: SongResult, x: number, y: number, metadata?: LibraryResultMetadata): void;
+  onOpenTrack?: OpenHostTrack;
   onBrowseArtist(artist: string): void;
   onBrowseBrand(browse: Extract<LibraryBrowse, { kind: 'brand' }>): void;
   star(row: SongResult): React.ReactNode;
@@ -73,6 +80,15 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   savingColumns: boolean; onColumnsChange(value: readonly LibraryResultField[]): void; emptyMessage: string; searching: boolean;
 }) {
   const [windowStart, setWindowStart] = useState(0);
+  const [studioLinkError, setStudioLinkError] = useState(false);
+  const openKaraStudio = async () => {
+    const bridge = window.tpv as typeof window.tpv & { openKaraStudio?: () => Promise<void> };
+    setStudioLinkError(false);
+    try {
+      if (!bridge.openKaraStudio) { setStudioLinkError(true); return; }
+      await bridge.openKaraStudio();
+    } catch { setStudioLinkError(true); }
+  };
   const columnsTrigger = useRef<HTMLButtonElement>(null);
   const visibleStart = windowStart < rows.length ? windowStart : 0;
   const cachedCommunityVideos = useMemo(() => new Set(cachedVideoIds), [cachedVideoIds]);
@@ -119,6 +135,7 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
   const grid = layout.map(({ min, flex }) => flex ? `minmax(${min}px, ${flex}fr)` : `${min}px`).join(' ');
   const gridWidth = layout.reduce((width, { min }) => width + min + 8, 16);
   return <div className="library-results-frame">
+    {studioLinkError && <p className="library-sort-status" role="alert">Could not open KaraStudio downloads. Visit {KARASTUDIO_RELEASE_URL} in your browser.</p>}
     <div className="library-results-searching" role="status">
       {searching && <><span className="library-results-spinner" aria-hidden="true" /> Searching connected catalogs…</>}
     </div>
@@ -144,25 +161,39 @@ export function SongResults({ rows, selected, onSelect, onQueue, onContext, star
       <LibraryFieldPicker value={columns} options={columnChoices} disabled={savingColumns} onChange={onColumnsChange} triggerRef={columnsTrigger} />
     </div>
     {(loading && metadataSort || datesLoading) && <p className="library-sort-status" role="status">Reading saved media details for sorting…</p>}
-    <div role="listbox" aria-label="Songs">
+    <div role="list" aria-label="Songs">
     {orderedRows.map((row, index) => {
       const missing = missingMedia?.has(row.id);
       return <div key={row.id} className={`track-row song-option ${row.id === selected ? 'selected' : ''}`} data-provider={row.resultProvider} data-missing={missing || undefined}
       style={{ '--provider-color': RESULT_PROVIDER_COLORS[row.resultProvider],
-        '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="option" aria-selected={row.id === selected} tabIndex={0}
+        '--provider-ink': RESULT_PROVIDER_INK[row.resultProvider] } as React.CSSProperties} role="listitem" data-song-result aria-current={row.id === selected || undefined} tabIndex={0}
       onClick={() => onSelect(row.id)} onDoubleClick={() => { onSelect(row.id); if (!missing) onQueue(row); }}
       onContextMenu={event => { event.preventDefault(); onSelect(row.id); onContext(row, event.clientX, event.clientY, resultMetadata('code', row, metadata)); }}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter') { event.preventDefault(); if (!missing) onQueue(row); }
         else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) { event.preventDefault(); onSelect(row.id); const rect = event.currentTarget.getBoundingClientRect(); onContext(row, rect.left, rect.bottom, resultMetadata('code', row, metadata)); }
-        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus(); onSelect(orderedRows[next]?.id || ''); }
+        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); const next = Math.max(0, Math.min(orderedRows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1))); listRef.current?.querySelectorAll<HTMLElement>('[data-song-result]')[next]?.focus(); onSelect(orderedRows[next]?.id || ''); }
       }}>
       {visibleColumns.map(field => {
+        if (field === 'format') {
+          const format = libraryRecordingFormat(row, filenames[row.id]);
+          const { label, help } = LIBRARY_RECORDING_FORMATS[format];
+          const description = format === 'stream' ? `An online provider recording from ${RESULT_PROVIDER_LABELS[row.resultProvider]}.` : help;
+          return <Tooltip key={field} text={description}>
+            {format === 'tpvkit'
+              ? <button type="button" className="song-option__cell song-option__artist" data-field={field} aria-label="TPVKIT. Open KaraStudio downloads."
+                  onClick={event => { event.stopPropagation(); void openKaraStudio(); }} onDoubleClick={event => event.stopPropagation()}>{label}</button>
+              : <span className="song-option__cell" data-field={field} tabIndex={0}>{label}</span>}
+          </Tooltip>;
+        }
         const value = cellText(field, valuesFor(field, row));
         if (field === 'title') {
           const catalogNumber = row.resultProvider === 'karafun' ? catalogNumberForLibraryResult(row) : '';
-          return <span className="song-option__title" key={field}><strong title={catalogNumber ? `${value} · ${catalogNumber}` : value}>{value}</strong>
+          return <span className="song-option__title" key={field}>
+          <strong title={catalogNumber ? `${value} · ${catalogNumber}` : value}>
+            <HostTrackTitle track={{ title: row.title, artist: row.artist, versionId: row.persisted ? row.id : undefined, result: row }} onOpen={onOpenTrack} />
+          </strong>
           {newTrackIds?.has(row.id) && <span className="song-option__new badge">New</span>}
           {row.isDuet && <span className="song-option__duet badge">Duet</span>}
           {missing && <span className="song-option__notice">File missing</span>}</span>;

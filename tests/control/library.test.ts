@@ -12,6 +12,7 @@ test('control library returns stable scoped pages with no media paths', async ()
   state.versions = Array.from({ length: 53 }, (_, index) => ({ id: `local-${index}`, title: `Song ${index + 1}`, artist: 'Beyoncé',
     rating: 'clean', privatePath: 'C:/synthetic-private-media/' }));
   let visible = state.versions;
+  const savedFilenames = { 'local-0': 'synthetic-private-recording.mp4' };
   await serverFixture(async (_server, d) => {
     assert.equal((await httpControl(d, '/v1/library', { anonymous: true })).status, 401);
     assert.equal((await httpControl(d, '/v1/library?limit=101')).status, 400);
@@ -22,6 +23,8 @@ test('control library returns stable scoped pages with no media paths', async ()
     assert.equal(first.count, 53);
     assert.equal(first.items.length, 50);
     assert.equal(first.items[0].id, 'local-0');
+    assert.equal(first.items[0].format, 'mp4');
+    assert.equal(first.items[1].format, 'unknown');
     assert.ok(first.nextCursor);
     assert.doesNotMatch(JSON.stringify(first), /synthetic-private/);
     const last = (await client.library('beyonce song', first.nextCursor)).result as ControlLibraryPage;
@@ -32,6 +35,6 @@ test('control library returns stable scoped pages with no media paths', async ()
     await assert.rejects(client.library('beyonce song', first.nextCursor), { code: 'stale-cursor' });
   }, { adapter: {
     getState: () => state, getSettings: () => DEFAULT_SETTINGS, getShortcuts: () => DEFAULT_SHORTCUTS,
-    getLibrary: query => projectControlLibrary(state, visible, query),
+    getLibrary: query => projectControlLibrary(state, visible, query, savedFilenames),
   } });
 });

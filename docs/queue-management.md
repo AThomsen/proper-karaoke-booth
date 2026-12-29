@@ -32,4 +32,4 @@ The singer displays, Live Queue and show history identify the group. Each perfor
 
 ### Next up and queue controls
 
-The orange outline includes the next ready singer and their song. The waiting list scrolls under that card. Select a waiting turn and use the arrow buttons beside **Automatic Order** to move it up or down. Use the trash button to remove that turn after confirming the song and singer. **Playback → Queue Controls** also includes **Move to Front** for a waiting turn.
+The orange outline includes the next ready singer and their song. If the Singer Rotation panel runs out of room, scroll through the next singer and the waiting turns together. On very short panels, the queue controls are at the end of the same scroll area. Select a waiting turn and use the arrow buttons beside **Automatic Order** to move it up or down. Use the trash button to remove that turn after confirming the song and singer. **Playback → Queue Controls** also includes **Move to Front** for a waiting turn.

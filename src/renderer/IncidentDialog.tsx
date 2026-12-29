@@ -4,10 +4,11 @@ import type { InvalidTrack } from '../domain/invalid-tracks';
 import { invalidRecording } from '../domain/invalid-tracks';
 import { streamingSourceLabel } from '../domain/streaming-source';
 import type { ShowState } from '../domain';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 
 export type SupportPanel = 'incidents' | 'invalid';
-export function IncidentDialog({ panel, state, selected, close }: {
-  panel: SupportPanel; state: ShowState; selected: string; close(): void;
+export function IncidentDialog({ panel, state, selected, onOpenTrack, close }: {
+  panel: SupportPanel; state: ShowState; selected: string; onOpenTrack?: OpenHostTrack; close(): void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const invalid = panel === 'invalid';
@@ -74,7 +75,7 @@ export function IncidentDialog({ panel, state, selected, close }: {
             onClick={() => void save({ operation: 'invalid.add', versionId: choice })}>Mark Invalid</button>
         </div>
         {!tracks.length && <p>No invalid tracks on this page.</p>}
-        {tracks.map(track => <article key={track.id}><strong>{track.title}</strong> · {track.artist}
+        {tracks.map(track => <article key={track.id}><strong><HostTrackTitle track={{ versionId: track.id, title: track.title, artist: track.artist }} onOpen={onOpenTrack} /></strong> · {track.artist}
           <p>{track.service === 'local' ? 'Local file' : track.service} · {({ manual: 'Marked manually', preparation: 'Preparation failed', decoder: 'Decoding failed', stall: 'Playback stalled' })[track.reason]} · {new Date(track.at).toLocaleString()}</p>
           <button disabled={working} onClick={() => void save({ operation: 'invalid.restore', versionId: track.id })}>Restore to Search</button>
         </article>)}

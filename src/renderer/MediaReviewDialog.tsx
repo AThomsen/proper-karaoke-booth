@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Version } from '../domain';
 import type { LibraryMediaRemoval, MediaReviewIssue, MediaReviewResult } from '../domain/media-review';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import '../styles/media-review.scss';
 
 type ReviewBridge = {
@@ -13,11 +14,12 @@ const reasonText: Record<MediaReviewIssue['reason'], string> = {
 };
 const PAGE_SIZE = 40;
 
-export function MediaReviewDialog({ bridge, versions, onRelink, onRemove, onClose }: {
+export function MediaReviewDialog({ bridge, versions, onRelink, onRemove, onOpenTrack, onClose }: {
   bridge: ReviewBridge;
   versions: readonly Version[];
   onRelink(id: string): Promise<ActionResult>;
   onRemove(input: LibraryMediaRemoval): Promise<ActionResult>;
+  onOpenTrack?: OpenHostTrack;
   onClose(): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -110,7 +112,7 @@ export function MediaReviewDialog({ bridge, versions, onRelink, onRemove, onClos
       <label>Find by song, artist or filename<input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
       <ul className="media-review__list">
         {matching.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(({ song, issue }) => <li className="track-row" key={song.id}>
-          <div><strong>{song.title}</strong><small>{song.artist || 'Unknown Artist'}</small><small>{[reasonText[issue.reason], issue.filename].filter(Boolean).join(' · ')}</small></div>
+          <div><strong><HostTrackTitle track={{ versionId: issue.versionId, title: song.title, artist: song.artist }} onOpen={onOpenTrack} /></strong><small>{song.artist || 'Unknown Artist'}</small><small>{[reasonText[issue.reason], issue.filename].filter(Boolean).join(' · ')}</small></div>
           <div className="media-review__actions">
             <button type="button" disabled={relinking || checking} aria-label={`Relink file for ${song.title}`} onClick={() => void relink(song)}>Relink File…</button>
             <button type="button" disabled={relinking || checking} aria-label={`Remove ${song.title} from library`} onClick={() => void remove(song, 'file')}>Remove…</button>

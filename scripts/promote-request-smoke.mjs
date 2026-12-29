@@ -53,8 +53,8 @@ try {
   });
   assert.ok(outcomes.every(result => result.ok), JSON.stringify(outcomes));
   await waitForHostCondition(host, async () => (await window.tpv.getState()).stagedRequestId === 'a1');
-  const rotation = host.getByRole('listbox', { name: 'Singer Rotation' });
-  await rotation.getByRole('option').filter({ hasText: 'Singer Charlie' }).click();
+  const rotation = host.getByRole('list', { name: 'Singer Rotation' });
+  await rotation.getByRole('listitem').filter({ hasText: 'Singer Charlie' }).click();
   await host.getByRole('button', { name: 'Move Up', exact: true }).waitFor();
   await app.evaluate(({ Menu }) => {
     const playback = Menu.getApplicationMenu().items.find(item => item.label === 'Playback');

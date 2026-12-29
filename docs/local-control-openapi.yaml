@@ -886,6 +886,7 @@ components:
               title: {type: string}
               rating: {type: string, enum: [clean, explicit, unrated, uncertain]}
               source: {type: string, enum: [local, dropbox, google-drive, ftp, karaokenerds, youtube, karafun, partytyme, sunfly, stingray]}
+              format: {type: string, enum: [mp4, tpvkit, cdg, cdg-zip, lrc, lyric-pair, stream, unknown], description: 'Recording format on current hosts. Online sources keep their format classification when cached.'}
     QueueView:
       type: object
       required: [showId, hostEpoch, revision, requests, truncated]
