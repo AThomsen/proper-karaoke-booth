@@ -7,7 +7,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validRevision } from './enrichment-model';
 import { classifyWikidataGenres, createWikidataQueryClient, enrichWikidataCatalog, wikidataArtistKey,
-  WikidataCooldownError, WikidataQueryError, type WikidataCatalogResult, type WikidataQueryClient } from './wikidata-catalog';
+  WikidataCooldownError, WikidataQueryError, WIKIDATA_ENDPOINT, WIKIDATA_LICENCE,
+  type WikidataCatalogResult, type WikidataQueryClient, type WikidataQueryEvidence } from './wikidata-catalog';
 
 const DATA = resolve(dirname(fileURLToPath(import.meta.url)), '../../../data');
 const MAX_INPUT = 64 * 1024 * 1024;
@@ -83,6 +84,76 @@ export type WikidataRunProgress = { phase: 'input' | 'artist' | 'direct-song' | 
   reason?: 'cooldown' | 'http' | 'network' | 'timeout'; status?: number; retryAfterMs?: number; failures?: number; waitedMs?: number };
 export type WikidataPublicRun = WikidataCatalogResult & { catalogRevision: string; catalogSourceDataSha256: string;
   inputFileSha256: string; inputCleanup: WikidataInputCounts; directSongs: boolean; supplementalArtistReferences: SupplementalArtistReference[] };
+type CompactCreditEvidence = Omit<WikidataPublicRun['evidence'][number], 'queryEvidence'> & { queryEvidenceRefs: string[] };
+export type CompactWikidataOperatorResult = Omit<WikidataPublicRun, 'evidence'> & { evidenceRepresentation: 'deduplicated-v1';
+  queryEvidenceDictionary: Record<string, WikidataQueryEvidence>; evidence: CompactCreditEvidence[] };
+
+/** Dictionary IDs hash the full evidence object in this fixed alphabetical key order. */
+function canonicalOperatorQueryEvidence(value: unknown): WikidataQueryEvidence {
+  if (!object(value) || Object.keys(value).sort().join(',') !== 'endpoint,licence,licenceUrl,observedAt,querySha256' ||
+      value.endpoint !== WIKIDATA_ENDPOINT || value.licence !== 'CC0-1.0' || value.licenceUrl !== WIKIDATA_LICENCE ||
+      typeof value.querySha256 !== 'string' || !SHA.test(value.querySha256) || typeof value.observedAt !== 'string' ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.observedAt) || !Number.isFinite(Date.parse(value.observedAt)) ||
+      new Date(value.observedAt).toISOString() !== value.observedAt) throw new Error('Invalid operator query provenance.');
+  return { endpoint: WIKIDATA_ENDPOINT, licence: 'CC0-1.0', licenceUrl: WIKIDATA_LICENCE,
+    observedAt: value.observedAt, querySha256: value.querySha256 };
+}
+function operatorResultHeader(value: unknown): asserts value is Record<string, unknown> & { evidence: Record<string, unknown>[] } {
+  if (!object(value) || value.version !== 1 || value.source !== 'wikidata' || value.decision !== 'candidate' || value.licence !== 'CC0-1.0' ||
+      !Array.isArray(value.evidence) || value.evidence.length > MAX_ROWS || value.evidence.some(row => !object(row)))
+    throw new Error('Invalid bounded operator evidence result.');
+}
+/** Only the private on-disk representation changes. The returned candidate stays fully expanded. */
+export function encodeWikidataOperatorResult(value: WikidataPublicRun): CompactWikidataOperatorResult {
+  operatorResultHeader(value);
+  const dictionary: Record<string, WikidataQueryEvidence> = {}, memo = new WeakMap<object, string>();
+  const evidence = value.evidence.map(row => {
+    if (!Array.isArray(row.queryEvidence) || row.queryEvidence.length > 4096) throw new Error('Invalid bounded operator evidence list.');
+    const { queryEvidence, ...rest } = row;
+    const queryEvidenceRefs = queryEvidence.map(proof => {
+      const prior = object(proof) && memo.get(proof); if (prior) return prior;
+      const canonical = canonicalOperatorQueryEvidence(proof), key = hash(JSON.stringify(canonical));
+      dictionary[key] = canonical; if (object(proof)) memo.set(proof, key); return key;
+    });
+    return { ...rest, queryEvidenceRefs };
+  });
+  return { ...value, evidenceRepresentation: 'deduplicated-v1',
+    queryEvidenceDictionary: Object.fromEntries(Object.entries(dictionary).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)), evidence } as CompactWikidataOperatorResult;
+}
+/** Reads both historical expanded operator results and the lossless dictionary form.
+ * This verifies provenance encoding; normal build/source validation still applies.
+ */
+export function decodeWikidataOperatorResult(value: unknown): WikidataPublicRun {
+  operatorResultHeader(value);
+  if (value.evidenceRepresentation === undefined) {
+    if (value.queryEvidenceDictionary !== undefined) throw new Error('Missing operator evidence representation.');
+    const evidence = value.evidence.map(row => {
+      if (row.queryEvidenceRefs !== undefined || !Array.isArray(row.queryEvidence) || row.queryEvidence.length > 4096) throw new Error('Invalid historical operator evidence.');
+      return { ...row, queryEvidence: row.queryEvidence.map(canonicalOperatorQueryEvidence) };
+    });
+    return { ...value, evidence } as unknown as WikidataPublicRun;
+  }
+  if (value.evidenceRepresentation !== 'deduplicated-v1' || !object(value.queryEvidenceDictionary) || Object.keys(value.queryEvidenceDictionary).length > 100_000)
+    throw new Error('Unsupported operator evidence representation.');
+  const dictionary = new Map<string, WikidataQueryEvidence>(), used = new Set<string>();
+  for (const [key, proof] of Object.entries(value.queryEvidenceDictionary)) {
+    const canonical = canonicalOperatorQueryEvidence(proof);
+    if (!SHA.test(key) || hash(JSON.stringify(canonical)) !== key) throw new Error('Operator provenance dictionary hash mismatch.');
+    dictionary.set(key, canonical);
+  }
+  const evidence = value.evidence.map(row => {
+    if (row.queryEvidence !== undefined || !Array.isArray(row.queryEvidenceRefs) || row.queryEvidenceRefs.length > 4096) throw new Error('Invalid compact operator evidence.');
+    const { queryEvidenceRefs, ...rest } = row;
+    const queryEvidence = queryEvidenceRefs.map(key => {
+      if (typeof key !== 'string' || !dictionary.has(key)) throw new Error('Unknown operator provenance reference.');
+      used.add(key); return dictionary.get(key)!;
+    });
+    return { ...rest, queryEvidence };
+  });
+  if (used.size !== dictionary.size) throw new Error('Unreferenced operator provenance dictionary entry.');
+  const { evidenceRepresentation: _representation, queryEvidenceDictionary: _dictionary, ...rest } = value;
+  return { ...rest, evidence } as unknown as WikidataPublicRun;
+}
 export type WikidataRunOptions = { inputFile: string; cacheDirectory: string; outputFile: string; directSongs?: boolean;
   client?: WikidataQueryClient; onProgress?: (counts: WikidataRunProgress) => void;
   now?: () => number; sleep?: (milliseconds: number) => Promise<void>; maxWaitMs?: number; maxFailuresPerQuery?: number;
@@ -141,13 +212,15 @@ export async function runPublicWikidataCatalog(options: WikidataRunOptions): Pro
     const value = await provider.lookup!(query);
     counters.batchesStarted++; counters.batchesCompleted++; counters.cachedBatches++;
     options.onProgress?.({ phase: 'artist', ...counters }); return value;
-  } } : {}) };
+  } } : {}),
+    ...(provider.artistObservations ? { artistObservations: provider.artistObservations.bind(provider) } : {}),
+    ...(provider.rememberArtists ? { rememberArtists: provider.rememberArtists.bind(provider) } : {}) };
   const result = await enrichWikidataCatalog(prepared.records, { client, directSongs: options.directSongs === true,
     maxArtistBatches: options.maxArtistBatches, maxNetworkArtistBatches: options.maxNetworkArtistBatches });
   const output: WikidataPublicRun = { ...result, catalogRevision: prepared.catalogRevision, catalogSourceDataSha256: prepared.sourceDataSha256,
     inputFileSha256, inputCleanup: prepared.counts, directSongs: options.directSongs === true,
     supplementalArtistReferences: wikidataArtistFallbackReferences(result) };
-  const bytes = Buffer.from(JSON.stringify(output) + '\n');
+  const bytes = Buffer.from(JSON.stringify(encodeWikidataOperatorResult(output)) + '\n');
   if (bytes.length > MAX_OUTPUT) throw new Error('Wikidata result exceeds its 128 MiB operator-output bound.');
   await writeFile(options.outputFile, bytes, { flag: 'wx', mode: 0o600 });
   options.onProgress?.({ phase: 'complete', ...counters, classifiedCredits: result.counts.classifiedCredits,

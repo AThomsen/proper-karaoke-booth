@@ -10,8 +10,8 @@ import type { DiscoverProjectionInput } from './discover-projection';
 import type { DiscogsBulkResult } from './discogs-bulk';
 import { runPublicWikidataCatalog, type WikidataPublicRun } from './wikidata-catalog-run';
 import { withKernelFileLock } from './operator-file-lock';
-import { createAcousticBrainzClient, runPublicAcousticBrainzCatalog } from './acousticbrainz-catalog';
-import { createWikidataQueryClient } from './wikidata-catalog';
+import { createAcousticBrainzClient, runPublicAcousticBrainzCatalog, type AcousticQueryClient } from './acousticbrainz-catalog';
+import { createWikidataQueryClient, type WikidataQueryClient } from './wikidata-catalog';
 import { createRefreshBudget } from './refresh-budget';
 import { assertNoUnobservedDiscoverRegression } from './discover-regression';
 
@@ -68,7 +68,9 @@ async function absent(file: string) {
 export async function refreshDiscover(config: DiscoverRefreshConfig, dependencies: {
   catalog: () => Promise<CurrentPublicCatalog>; reviewed: DiscoverProjectionInput;
   wikidata?: (options: Parameters<typeof runPublicWikidataCatalog>[0]) => Promise<WikidataPublicRun>;
+  wikidataClient?: WikidataQueryClient;
   acoustic?: typeof runPublicAcousticBrainzCatalog;
+  acousticClient?: AcousticQueryClient;
   discogs?: DiscogsBulkResult; acousticbrainz?: Acoustic; now?: () => Date;
   progress?: (counts: Record<string, unknown>) => void;
 }) {
@@ -96,21 +98,26 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
   await budget.check();
   const inputFile = join(run, 'public-catalog.json');
   await writeFile(inputFile, JSON.stringify(catalog) + '\n', { flag: 'wx', mode: 0o600 });
-  const wdProvider = dependencies.wikidata ? undefined : createWikidataQueryClient({ cacheDirectory: join(state, 'wikidata-cache') });
+  const wdProvider = dependencies.wikidataClient ?? (dependencies.wikidata ? undefined : createWikidataQueryClient({ cacheDirectory: join(state, 'wikidata-cache') }));
   const wikidata = await (dependencies.wikidata ?? runPublicWikidataCatalog)({ inputFile,
     cacheDirectory: join(state, 'wikidata-cache'), outputFile: join(run, 'wikidata.json'), directSongs: false,
     ...(wdProvider ? { client: { query: (query: string) => budget.query(() => wdProvider.query(query)),
-      lookup: (query: string) => budget.query(() => wdProvider.lookup!(query)) } } : {}),
+      ...(wdProvider.lookup ? { lookup: (query: string) => budget.query(() => wdProvider.lookup!(query)) } : {}),
+      ...(wdProvider.artistObservations ? { artistObservations: (artists: readonly string[]) => budget.query(() => wdProvider.artistObservations!(artists)) } : {}),
+      ...(wdProvider.rememberArtists ? { rememberArtists: (artists: readonly string[], result: Awaited<ReturnType<WikidataQueryClient['query']>>) =>
+        budget.query(() => wdProvider.rememberArtists!(artists, result)) } : {}),
+    } } : {}),
     onProgress: counts => dependencies.progress?.({ provider: 'wikidata', ...counts }) });
   if ('providerCoverage' in wikidata && wikidata.providerCoverage?.mode === 'partial' &&
       !Array.isArray(wikidata.unobservedArtistKeys)) throw new Error('Partial artist observations lack an explicit unobserved scope.');
   await budget.check({ fullScan: true });
-  const abProvider = config.musicBrainzFile && !dependencies.acoustic ? createAcousticBrainzClient({ cacheDirectory: join(state, 'acousticbrainz-cache') }) : undefined;
+  const abProvider = dependencies.acousticClient ?? (config.musicBrainzFile && !dependencies.acoustic ? createAcousticBrainzClient({ cacheDirectory: join(state, 'acousticbrainz-cache') }) : undefined);
   const acousticbrainz = config.musicBrainzFile ? await (dependencies.acoustic ?? runPublicAcousticBrainzCatalog)({ inputFile,
     musicBrainzFile: config.musicBrainzFile, musicBrainzSha256: config.musicBrainzSha256!,
     cacheDirectory: join(state, 'acousticbrainz-cache'), outputFile: join(run, 'acousticbrainz.json'),
     ...(abProvider ? { client: { query: (ids: readonly string[]) => budget.query(() => abProvider.query(ids)),
-      lookup: (ids: readonly string[]) => budget.query(() => abProvider.lookup!(ids)) } } : {}),
+      ...(abProvider.lookup ? { lookup: (ids: readonly string[]) => budget.query(() => abProvider.lookup!(ids)) } : {}),
+    } } : {}),
     onProgress: counts => dependencies.progress?.({ provider: 'acousticbrainz', ...counts }) }) : dependencies.acousticbrainz;
   if (acousticbrainz && 'providerCoverage' in acousticbrainz &&
       (acousticbrainz.providerCoverage as { mode?: string } | undefined)?.mode === 'partial' &&

@@ -4,14 +4,13 @@ import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { enrichWikidataCatalog, WIKIDATA_ENDPOINT, WikidataCooldownError, WikidataQueryError,
+import { createWikidataQueryClient, enrichWikidataCatalog, WIKIDATA_ENDPOINT, WikidataCooldownError, WikidataQueryError,
   type WikidataQueryClient, type WikidataBinding } from './wikidata-catalog';
 import { preparePublicWikidataCatalog, readPreparedPublicWikidataCatalog, runPublicWikidataCatalog,
-  wikidataArtistFallbackReferences, type WikidataRunProgress } from './wikidata-catalog-run';
+  wikidataArtistFallbackReferences, encodeWikidataOperatorResult, decodeWikidataOperatorResult, type WikidataRunProgress } from './wikidata-catalog-run';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-function snapshot(records: unknown[]) {
-  const catalogRevision = '37';
+function snapshot(records: unknown[], catalogRevision = '37') {
   return { version: 1, source: 'karaoke-nerds-public-projection', catalogRevision,
     sourceDataSha256: hash(JSON.stringify({ catalogRevision, records })), records };
 }
@@ -71,7 +70,7 @@ test('run writes the complete candidate once with count-only progress and no net
   assert.equal(result.directSongs, false); assert.equal(result.catalogRevision, '37');
   assert.equal(result.counts.classifiedCredits, 1); assert.equal(result.supplementalArtistReferences.length, 1);
   assert.equal(result.evidence[0].basis, 'artist-fallback'); assert.match(result.inputFileSha256, /^[a-f0-9]{64}$/);
-  assert.deepEqual(JSON.parse(await readFile(paths.outputFile, 'utf8')), result);
+  assert.deepEqual(decodeWikidataOperatorResult(JSON.parse(await readFile(paths.outputFile, 'utf8'))), result);
   if (process.platform !== 'win32') assert.equal((await lstat(paths.outputFile)).mode & 0o777, 0o600);
   assert.ok(progress.some(row => row.phase === 'complete')); assert.ok(!JSON.stringify(progress).includes('Example Artist'));
   let calls = 0;
@@ -122,4 +121,62 @@ test('schema errors never retry, repeated provider failures and excessive Retry-
 test('input symlinks are rejected before reading', { skip: process.platform === 'win32' }, async t => {
   const paths = await fixture(t); const link = join(paths.cacheDirectory, '..', 'input-link'); await symlink(paths.inputFile, link);
   await assert.rejects(readPreparedPublicWikidataCatalog(link), /Invalid/);
+});
+
+test('actual runner preserves bound stable-cache methods across insertion and reorder with the default60 budget', async t => {
+  const records = Array.from({ length: 1501 }, (_, n) => ({ artist: 'Artist ' + String(n).padStart(4, '0'), title: 'Song' }));
+  const paths = await fixture(t, records); let now = Date.parse('2026-12-29T00:00:00.000Z'), artistCalls = 0, observationCalls = 0, rememberCalls = 0;
+  const fetcher: typeof fetch = async input => {
+    const query = new URL(String(input)).searchParams.get('query')!;
+    const graph = query.includes('SELECT DISTINCT ?genre ?node');
+    const names = graph ? [] : [...query.matchAll(/("(?:[^"\\]|\\.)*")@en/g)].map(match => JSON.parse(match[1]) as string);
+    if (!graph) artistCalls++;
+    const rows: WikidataBinding[] = graph ? [{ genre: uri('Q10'), node: uri('Q10'), nodeLabel: literal('rock music') }] : names.map(name => ({
+      requested: literal(name), artist: uri('Q1'), artistLabel: literal(name), mbid: { type: 'literal', value: 'e1c1e70d-ba66-4f08-a26b-05fb748758b1' },
+      genre: uri('Q10'), genreLabel: literal('rock music') }));
+    return new Response(JSON.stringify({ head: { vars: [...new Set(rows.flatMap(Object.keys))] }, results: { bindings: rows } }),
+      { headers: { 'content-type': 'application/sparql-results+json' } });
+  };
+  const base = createWikidataQueryClient({ cacheDirectory: paths.cacheDirectory, fetch: fetcher, now: () => now, sleep: async ms => { now += ms; } });
+  const client: WikidataQueryClient = { ...base,
+    async artistObservations(names) { assert.equal(this, client); observationCalls++; return base.artistObservations!(names); },
+    async rememberArtists(names, result) { assert.equal(this, client); rememberCalls++; return base.rememberArtists!(names, result); } };
+  const first = await runPublicWikidataCatalog({ ...paths, client });
+  assert.equal(first.credits.length, 1500); assert.equal(artistCalls, 60); assert.equal(first.providerCoverage.mode, 'partial');
+  const inserted = { artist: 'A Before All Previous Artists', title: 'New Song' };
+  await writeFile(paths.inputFile, JSON.stringify(snapshot([inserted, ...records].reverse(), '38')));
+  const second = await runPublicWikidataCatalog({ ...paths, outputFile: paths.outputFile + '.next', client });
+  assert.equal(observationCalls, 2); assert.equal(rememberCalls, 61); assert.equal(artistCalls, 61);
+  assert.equal(second.credits.length, 1502); assert.equal(second.providerCoverage.networkArtistBatches, 1);
+  assert.equal(second.providerCoverage.mode, 'complete'); assert.deepEqual(second.unobservedArtistKeys, []);
+  const nextKeys = new Set(second.credits.map(row => row.creditKey));
+  assert.ok(first.credits.every(row => nextKeys.has(row.creditKey)), 'every previous classification survives actual runner composition');
+  assert.deepEqual(decodeWikidataOperatorResult(JSON.parse(await readFile(paths.outputFile + '.next', 'utf8'))), second);
+});
+
+test('private operator dictionary is lossless, canonical and substantially smaller while in-memory evidence stays expanded', async t => {
+  const paths = await fixture(t), original = await runPublicWikidataCatalog({ ...paths, client: provider() });
+  const repeated = { ...original, evidence: Array.from({ length: 1000 }, (_, n) => ({ ...original.evidence[0], creditKey: '["song' + n + '","artist"]' })) };
+  const encoded = encodeWikidataOperatorResult(repeated);
+  assert.equal(encoded.evidenceRepresentation, 'deduplicated-v1'); assert.equal(Object.keys(encoded.queryEvidenceDictionary).length, 3);
+  assert.ok(JSON.stringify(encoded).length < JSON.stringify(repeated).length / 2);
+  for (const [key, proof] of Object.entries(encoded.queryEvidenceDictionary)) assert.equal(hash(JSON.stringify(proof)), key);
+  assert.deepEqual(decodeWikidataOperatorResult(JSON.parse(JSON.stringify(encoded))), repeated);
+  assert.deepEqual(decodeWikidataOperatorResult(JSON.parse(JSON.stringify(repeated))), repeated, 'historical expanded archives remain readable');
+  assert.ok(original.evidence[0].queryEvidence.every(row => row.licence === 'CC0-1.0'));
+  assert.ok(!('queryEvidenceRefs' in original.evidence[0]), 'no in-memory representation change');
+});
+
+test('operator decoder rejects changed provenance hashes, unknown references and unknown formats', async t => {
+  const paths = await fixture(t), value = await runPublicWikidataCatalog({ ...paths, client: provider() });
+  const compact = encodeWikidataOperatorResult(value), clone = () => JSON.parse(JSON.stringify(compact));
+  const changed = clone(), key = Object.keys(changed.queryEvidenceDictionary)[0]; changed.queryEvidenceDictionary[key].observedAt = '2026-12-28T00:00:00.000Z';
+  assert.throws(() => decodeWikidataOperatorResult(changed), /hash mismatch/);
+  const unknown = clone(); unknown.evidence[0].queryEvidenceRefs[0] = 'f'.repeat(64);
+  assert.throws(() => decodeWikidataOperatorResult(unknown), /Unknown operator provenance reference/);
+  const unsupported = clone(); unsupported.evidenceRepresentation = 'future-v9';
+  assert.throws(() => decodeWikidataOperatorResult(unsupported), /Unsupported/);
+  const extra = clone(), proof = { ...extra.queryEvidenceDictionary[key], querySha256: 'e'.repeat(64) };
+  extra.queryEvidenceDictionary[hash(JSON.stringify(proof))] = proof;
+  assert.throws(() => decodeWikidataOperatorResult(extra), /Unreferenced/);
 });

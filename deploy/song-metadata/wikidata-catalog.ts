@@ -407,7 +407,7 @@ export type WikidataCatalogResult = { version: 1; source: 'wikidata'; decision: 
     quarantinedArtists: number; quarantinedArtistRows: number; unknownArtists: number; ambiguousCredits: number; classifiedCredits: number; unknownCredits: number } };
 type ArtistGroup = { qids: Set<string>; mbids: Set<string>; label?: string; genres: Map<string, string>; evidence: WikidataQueryEvidence[] };
 type SongGroup = { works: Set<string>; genres: Map<string, string>; evidence: WikidataQueryEvidence[] };
-const provenance = ({ querySha256, observedAt, endpoint, licence, licenceUrl }: WikidataQueryResult): WikidataQueryEvidence => ({ querySha256, observedAt, endpoint, licence, licenceUrl });
+const provenance = ({ querySha256, observedAt, endpoint, licence, licenceUrl }: WikidataQueryEvidence): WikidataQueryEvidence => ({ querySha256, observedAt, endpoint, licence, licenceUrl });
 function chunks<T>(values: readonly T[], size = 25): T[][] { const result: T[][] = []; for (let at = 0; at < values.length; at += size) result.push(values.slice(at, at + size)); return result; }
 
 /** Four directly queried P279 layers replace endpoint-wide UNION/property-path scans.
@@ -472,6 +472,7 @@ export async function enrichWikidataCatalog(catalog: readonly { artist: string; 
   } };
   const observedArtists = new Set<string>(), artistBatches = chunks([...artists.values()].sort(compare));
   const applyRows = (rows: readonly WikidataBinding[], ev: WikidataQueryEvidence, requested: Set<string>) => {
+    ev = provenance(ev);
     for (const row of rows) {
       const name = label(row.requested, 500), qid = entity(row.artist), mbid = row.mbid?.value;
       if (!name || !requested.has(wikidataArtistKey(name)) || !qid) throw new Error('Unexpected Wikidata artist identity.');
