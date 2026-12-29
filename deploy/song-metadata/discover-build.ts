@@ -23,11 +23,11 @@ export function mergePublicClassifications(catalog: readonly CatalogVersion[], i
   wikidata?: WikidataCatalogResult; discogs?: DiscogsBulkResult; acousticbrainz?: AcousticCreditResult;
 }): { credits: ReviewedCreditClassification[]; counts: Record<string, number> } {
   const publicCredits = new Set(catalog.map(songCreditKey)), byCredit = new Map<string, ReviewedCreditClassification>();
-  const counts = { wikidataCredits: 0, discogsCredits: 0, acousticbrainzCredits: 0 };
+  const counts = { wikidataCredits: 0, discogsCredits: 0, acousticbrainzCredits: 0, discogsSkippedCredits: 0 };
   const counted = { wikidata: new Set<string>(), discogs: new Set<string>(), acousticbrainz: new Set<string>() };
   const accept = (credit: ReviewedCreditClassification, source: 'wikidata' | 'discogs' | 'acousticbrainz',
     fieldAllowed: (field: typeof fields[number]) => boolean = () => true) => {
-    if (!credit || !publicCredits.has(credit.creditKey) || !validDiscoverEvidence(credit.metadataEvidence) ||
+    if (!credit || !validDiscoverEvidence(credit.metadataEvidence) ||
         fields.some(field => !Array.isArray(credit[field]) || credit[field].length > 40 ||
           credit[field].some(value => !safeLabel(value)) || new Set(credit[field]).size !== credit[field].length ||
           !!credit[field].length !== !!credit.metadataEvidence?.[field] ||
@@ -35,6 +35,13 @@ export function mergePublicClassifications(catalog: readonly CatalogVersion[], i
       throw new Error('Public classification does not match its bounded source policy.');
     if (source !== 'acousticbrainz' && credit.moods.length || source === 'acousticbrainz' && (credit.genres.length || credit.styles.length))
       throw new Error('Artist/release context cannot supply moods.');
+    if (!publicCredits.has(credit.creditKey)) {
+      // A fully validated dated release-context export may outlive a public
+      // catalog credit. It contributes nothing to the new edition, while other
+      // providers still require the exact current catalog scope.
+      if (source === 'discogs') { counts.discogsSkippedCredits++; return; }
+      throw new Error('Public classification does not match its bounded source policy.');
+    }
     const target = byCredit.get(credit.creditKey) ?? { creditKey: credit.creditKey, genres: [], styles: [], moods: [], metadataEvidence: {} };
     let applied = false;
     // Inputs are processed in precedence order; each field keeps one truthful evidence scope.
@@ -62,10 +69,15 @@ export function mergePublicClassifications(catalog: readonly CatalogVersion[], i
       throw new Error('Invalid Discogs policy input.');
     const seen = new Set<string>();
     for (const candidate of discogs.candidates) {
+      const creditText = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 500 && !/[\p{Cc}\p{Cs}]/u.test(value);
+      const terms = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 40 && value.every(safeLabel) && new Set(value).size === value.length;
+      if (!candidate || !creditText(candidate.artist) || !creditText(candidate.title) || !terms(candidate.genres) || !terms(candidate.styles) || !Array.isArray(candidate.support))
+        throw new Error('Invalid or ambiguous Discogs release context.');
       const creditKey = songCreditKey(candidate);
       if (seen.has(creditKey) || candidate.scope !== 'release-context' || candidate.decision !== 'candidate' ||
-          !candidate.support.length || candidate.support.length > 32 || candidate.support.some(row =>
-            !/^[1-9][0-9]{0,19}$/.test(row.releaseId) || songCreditKey({ artist: row.artistCredit, title: row.trackTitle }) !== creditKey))
+          !candidate.support.length || candidate.support.length > 32 || candidate.support.some(row => !row ||
+            !/^[1-9][0-9]{0,19}$/.test(row.releaseId) || !creditText(row.artistCredit) || !creditText(row.trackTitle) ||
+            !terms(row.genres) || !terms(row.styles) || songCreditKey({ artist: row.artistCredit, title: row.trackTitle }) !== creditKey))
         throw new Error('Invalid or ambiguous Discogs release context.');
       seen.add(creditKey);
       const metadataEvidence: DiscoverEvidence = {};

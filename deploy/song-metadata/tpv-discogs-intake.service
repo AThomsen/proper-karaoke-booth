@@ -1,0 +1,49 @@
+[Unit]
+Description=Admit one verified private Discogs result to the next normal Discover refresh
+ConditionPathExists=/var/lib/tpv-discogs-extract/intake-pending.json
+ConditionPathExists=!/var/lib/tpv-discogs-extract/intake-closed.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+StateDirectory=tpv-discogs-extract
+StateDirectoryMode=0711
+ExecStart=/opt/tpv-discover-refresh/node --max-old-space-size=768 /opt/tpv-discogs-extract/discogs-intake.mjs
+TimeoutStartSec=5min
+TimeoutStopSec=15s
+KillMode=control-group
+Restart=no
+Nice=19
+CPUQuota=75%
+IOWeight=10
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+LimitCORE=0
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+# The root-controlled inputs/config and small receipt state are the only writes.
+ReadOnlyPaths=/var/lib/tpv-discover-refresh /var/lib/tpv-catalog-discover
+ReadWritePaths=/var/lib/tpv-discogs-extract /var/lib/tpv-discover-refresh/refresh.flock /etc/tpv-discover-refresh
+InaccessiblePaths=-/etc/tpv-karaoke-catalog -/etc/mysql -/run/credentials -/run/tpv-discover-refresh -/run/tpv-karaoke-catalog-reader -/run/mysqld
+StandardOutput=journal
+StandardError=journal

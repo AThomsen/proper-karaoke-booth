@@ -33,7 +33,7 @@ export function parseDiscoverRefreshConfig(value: unknown): DiscoverRefreshConfi
       value.stateDirectory === value.publicDirectory || !String(value.reviewedInputFile).startsWith('/')) throw new Error('Invalid fixed Discover refresh configuration.');
   return value as DiscoverRefreshConfig;
 }
-async function boundedJSON(file: string, maximum: number, rootOwned = false): Promise<unknown> {
+async function boundedBytes(file: string, maximum: number, rootOwned = false): Promise<Buffer> {
   if (!absolute(file) || await realpath(file) !== file) throw new Error('Use a canonical metadata input file.');
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -45,8 +45,42 @@ async function boundedJSON(file: string, maximum: number, rootOwned = false): Pr
     const after = await handle.stat(), named = await lstat(file);
     if (size !== before.size || named.isSymbolicLink() || after.ino !== named.ino || after.dev !== named.dev || after.nlink !== 1 ||
         after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw new Error('Metadata input changed while reading.');
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size)));
+    return bytes.subarray(0, size);
   } finally { await handle.close(); }
+}
+async function boundedJSON(file: string, maximum: number, rootOwned = false): Promise<unknown> {
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await boundedBytes(file, maximum, rootOwned)));
+}
+/** Main pins the complete root-controlled config before reading its inputs, then rechecks it under the job lock. */
+export async function pinDiscoverRefreshConfiguration(file: string) {
+  const bytes = await boundedBytes(file, 8192, true);
+  const config = parseDiscoverRefreshConfig(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+  return { config, async assertCurrent() {
+    if (!(await boundedBytes(file, 8192, true)).equals(bytes)) throw new Error('Discover configuration changed before job admission.');
+  } };
+}
+/** Metadata only: an uncertain root intake must never be silently consumed by the next hourly job. */
+export async function assertDiscogsIntakeReconciled(stateDirectory = '/var/lib/tpv-discogs-extract') {
+  if (!absolute(stateDirectory)) throw new Error('Invalid fixed Discogs intake state.');
+  let component = '/';
+  for (const part of stateDirectory.split('/').filter(Boolean)) {
+    component = join(component, part);
+    let info;
+    try { info = await lstat(component); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+    if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== 0 || info.mode & 0o022 ||
+        component === stateDirectory && (info.mode & 0o777) !== 0o711) throw new Error('Unsafe fixed Discogs intake state.');
+  }
+  const before = await lstat(stateDirectory);
+  for (const marker of ['intake-pending.json', 'intake-closed.json']) {
+    try { await lstat(join(stateDirectory, marker)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+    throw new Error('Discogs intake requires root reconciliation before the next refresh.');
+  }
+  const after = await lstat(stateDirectory);
+  if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode || before.uid !== after.uid ||
+      before.gid !== after.gid || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
+    throw new Error('Discogs intake state changed before job admission.');
 }
 async function privateDirectory(path: string) {
   await mkdir(path, { mode: 0o700 });
@@ -71,6 +105,8 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
   wikidataClient?: WikidataQueryClient;
   acoustic?: typeof runPublicAcousticBrainzCatalog;
   acousticClient?: AcousticQueryClient;
+  configurationGuard?: () => Promise<void>;
+  intakeGuard?: () => Promise<void>;
   discogs?: DiscogsBulkResult; acousticbrainz?: Acoustic; now?: () => Date;
   progress?: (counts: Record<string, unknown>) => void;
 }) {
@@ -80,6 +116,8 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
   if (state !== config.stateDirectory || !stateInfo.isDirectory() || stateInfo.uid !== process.getuid?.() || stateInfo.mode & 0o077)
     throw new Error('Refresh state requires an owned private canonical directory.');
   return withKernelFileLock(join(state, 'refresh.flock'), async lease => {
+  await dependencies.configurationGuard?.();
+  await dependencies.intakeGuard?.();
   const pendingFile = join(state, 'refresh-pending.json'), stagedFile = join(state, 'staged-hold.json');
   await absent(pendingFile); await absent(stagedFile);
   const budget = createRefreshBudget({ stateDirectory: state, publicDirectory: config.publicDirectory, assertHeld: lease.assertHeld });
@@ -189,7 +227,7 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
 async function main() {
   const [configFile] = process.argv.slice(2);
   if (process.argv.length !== 3 || !absolute(configFile)) throw new Error('Provide one absolute root-controlled configuration file.');
-  const config = parseDiscoverRefreshConfig(await boundedJSON(configFile, 8192, true));
+  const pinnedConfig = await pinDiscoverRefreshConfiguration(configFile), config = pinnedConfig.config;
   const credentialRoot = process.env.CREDENTIALS_DIRECTORY;
   if (!credentialRoot || !absolute(credentialRoot)) throw new Error('The fixed systemd catalog-reader credential is unavailable.');
   const token = await readCatalogReaderToken(join(credentialRoot, 'catalog-reader-token'));
@@ -197,6 +235,8 @@ async function main() {
   const discogs = config.discogsEvidenceFile ? await boundedJSON(config.discogsEvidenceFile, 128 * 1024 * 1024, true) as DiscogsBulkResult : undefined;
   const acousticbrainz = config.acousticEvidenceFile ? await boundedJSON(config.acousticEvidenceFile, 128 * 1024 * 1024, true) as Acoustic : undefined;
   const result = await refreshDiscover(config, { catalog: () => readCurrentCatalog(token), reviewed, discogs, acousticbrainz,
+    configurationGuard: pinnedConfig.assertCurrent,
+    intakeGuard: () => assertDiscogsIntakeReconciled(),
     progress: counts => console.log(JSON.stringify(counts)) });
   console.log(JSON.stringify(result));
 }

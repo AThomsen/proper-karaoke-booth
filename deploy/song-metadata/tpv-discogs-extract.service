@@ -1,0 +1,54 @@
+[Unit]
+Description=Verify one pinned offline CC0 Discogs release-context dump
+RequiresMountsFor=/mnt/TPV-App-Storage
+ConditionPathExists=/etc/tpv-discogs-extract/config.json
+OnSuccess=tpv-discogs-intake.service
+
+[Service]
+Type=oneshot
+# Root opens only the pinned private input and supervises. The XML parser runs
+# as a separate nologin identity with no catalog credentials or database grants.
+User=root
+Group=root
+UMask=0077
+StateDirectory=tpv-discogs-extract
+StateDirectoryMode=0711
+ExecStart=/usr/bin/python3 -I /opt/tpv-discogs-extract/discogs-job.py
+TimeoutStartSec=6h
+TimeoutStopSec=30s
+KillMode=control-group
+Restart=no
+Nice=19
+CPUQuota=75%
+IOWeight=10
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+LimitCORE=0
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+# Keep UUID device metadata visible for stat(), while denying raw device opens.
+# PrivateDevices=yes would hide /dev/disk/by-uuid and defeat that mount guard.
+PrivateDevices=false
+DevicePolicy=closed
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_READ_SEARCH CAP_KILL
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/opt/tpv-discogs-extract /opt/tpv-discover-refresh /mnt/TPV-App-Storage
+ReadWritePaths=/var/lib/tpv-discogs-extract
+InaccessiblePaths=-/etc/tpv-discover-refresh -/etc/tpv-karaoke-catalog -/etc/mysql -/run/credentials -/run/tpv-discover-refresh -/run/tpv-karaoke-catalog-reader -/run/mysqld -/var/lib/tpv-discover-refresh -/var/lib/tpv-catalog-discover
+StandardOutput=journal
+StandardError=journal

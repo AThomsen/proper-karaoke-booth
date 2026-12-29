@@ -82,3 +82,17 @@ test('wrong mood source hash and legacy/timed frozen rights fail closed', () => 
   assert.equal(buildEnrichedDiscover({ ...args, reviewed: { ...reviewed,
     facts: [{ objectId: '1', field: 'genre', value: '"Rock"', rightsUntil: null }] } }).manifest.coverage.recordings, 2);
 });
+
+test('a valid dated Discogs credit removed from the public catalog is skipped without freezing current publication', () => {
+  const candidate = { artist: 'Removed Fictional Artist', title: 'Removed Fictional Song', scope: 'release-context', decision: 'candidate',
+    genres: ['Rock'], styles: [], support: [{ releaseId: '123', artistCredit: 'Removed Fictional Artist', trackTitle: 'Removed Fictional Song', genres: ['Rock'], styles: [] }] };
+  const discogs = { version: 1, source: 'discogs-bulk', scope: 'release-context', decision: 'candidate',
+    provenance: { licence: 'CC0-1.0', sha256: 'a'.repeat(64), catalogRevision: '36' }, candidates: [candidate] } as unknown as DiscogsBulkResult;
+  const result = buildEnrichedDiscover({ catalog: catalog(), reviewed, discogs, generatedAt: '2026-12-29T00:00:00.000Z' });
+  assert.equal(result.classifications.discogsSkippedCredits, 1); assert.equal(result.classifications.discogsCredits, 0);
+  assert.equal(result.manifest.coverage.recordings, 2); assert.equal(result.manifest.coverage.genres, 0);
+  for (const invalid of [{ ...candidate, genres: ['bad\u0000label'] }, { ...candidate, support: [] },
+    { ...candidate, artist: '' }, { ...candidate, support: [{ ...candidate.support[0], artistCredit: 'Wrong Artist' }] }])
+    assert.throws(() => mergePublicClassifications(records, { discogs: { ...discogs, candidates: [invalid] } as unknown as DiscogsBulkResult }), /Discogs|source policy/);
+  assert.throws(() => mergePublicClassifications(records, { discogs: { ...discogs, candidates: [candidate, candidate] } as unknown as DiscogsBulkResult }), /ambiguous/);
+});
