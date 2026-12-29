@@ -344,6 +344,10 @@ In **Collections → Singer Playlists**, search the visible list by playlist or 
 
 In **Collections → Imported**, folder imports appear under the folder you selected, including tracks in its subfolders. Files picked individually appear under **Other**. For an older library, Booth groups tracks with the same saved parent folder and places single tracks or conversions with no saved original location in **Other**.
 
+The song count appears at the right of each imported playlist. Long names wrap on the left. Select a playlist to see its songs below the list.
+
+[Imported playlists with song counts](qa/screenshots/collections-imported-playlists-day.png)
+
 Choose **Rename playlist** to change a group name, or **Create an imported playlist** to organize the library your way. Use **Move** beside a song and choose its destination. Each recording belongs to one Imported playlist. Moving it keeps the original file, its library metadata and any KJ Picks or singer playlist entries.
 
 

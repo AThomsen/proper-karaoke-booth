@@ -45,7 +45,7 @@ export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion,
     try { return await mutate(action); }
     finally { setWorking(false); }
   };
-  return <section className="playlist-browser" aria-label="Imported playlists">
+  return <section className="playlist-browser playlist-browser--imported" aria-label="Imported playlists">
     <h3>Imported</h3>
     <details><summary>Create an imported playlist</summary>
       <form className="inline-form" onSubmit={async event => {
@@ -60,14 +60,19 @@ export function ImportedPlaylists({ data, versions, busy, mutate, selectVersion,
       </form>
     </details>
     <label>Find an imported playlist<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
-    <div className="playlist-browser__list" aria-label="Imported playlist list">
+    <ul className="playlist-browser__list" aria-label="Imported playlist list">
       {filtered.map(item => {
         const count = songsByPlaylist.get(item.id)?.length ?? 0;
-        return <button className="playlist-browser__item" key={item.id} type="button" aria-pressed={item.id === playlist?.id} disabled={working} onClick={() => {
-          setSelected(item.id); setRename(null); setMove(null); setStatus('');
-        }}><strong>{item.name}</strong><small>{count} {count === 1 ? 'song' : 'songs'}</small></button>;
+        return <li key={item.id}>
+          <button className="playlist-browser__item" type="button" aria-pressed={item.id === playlist?.id} disabled={working} onClick={() => {
+            setSelected(item.id); setRename(null); setMove(null); setStatus('');
+          }}>
+            <strong className="playlist-browser__title">{item.name}</strong>
+            <small className="playlist-browser__count">{count} {count === 1 ? 'song' : 'songs'}</small>
+          </button>
+        </li>;
       })}
-    </div>
+    </ul>
     {!filtered.length && <p className="empty">{search.trim() ? 'No imported playlists match.' : 'No imported playlists yet.'}</p>}
     {playlist && <>
       <div className="inline-form">
