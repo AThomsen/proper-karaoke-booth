@@ -629,7 +629,7 @@ components:
       maximum: 1000000
     DesktopOperationName:
       type: string
-      enum: [app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.play, playback.pause, playback.stop, playback.skip, playback.restart, playback.seek, tempo.status, tempo.set, tempo.reset, tempo.save, tempo.check, singers.list, shortcuts.set, shortcuts.reset, cache.status, providers.status, reports.list, reports.tracks, update.status, update.check, update.download]
+      enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.play, playback.pause, playback.stop, playback.skip, playback.restart, playback.seek, tempo.status, tempo.set, tempo.reset, tempo.save, tempo.check, singers.list, shortcuts.set, shortcuts.reset, cache.status, providers.status, reports.list, reports.tracks, update.status, update.check, update.download]
     DesktopOperation:
       oneOf:
         - type: object
@@ -638,7 +638,7 @@ components:
           properties:
             operation:
               type: string
-              enum: [app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.pause, playback.stop, playback.skip, playback.restart, tempo.status, cache.status, providers.status, update.status, update.check, update.download]
+              enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.pause, playback.stop, playback.skip, playback.restart, tempo.status, cache.status, providers.status, update.status, update.check, update.download]
         - type: object
           additionalProperties: false
           required: [operation]
@@ -886,6 +886,7 @@ components:
               title: {type: string}
               rating: {type: string, enum: [clean, explicit, unrated, uncertain]}
               source: {type: string, enum: [local, dropbox, google-drive, ftp, karaokenerds, youtube, karafun, partytyme, sunfly, stingray]}
+              format: {type: string, enum: [mp4, kit, tpvkit, cdg, cdg-zip, lrc-mp3, lrc-flac, lrc-wav, lrc-m4a, lrc-aac, lrc-ogg, lrc-opus, lrc, lyric-pair, stream, unknown], description: 'Original recording format. Older pairs can use a generic format when the original audio or lyric type is unknown.'}
     QueueView:
       type: object
       required: [showId, hostEpoch, revision, requests, truncated]

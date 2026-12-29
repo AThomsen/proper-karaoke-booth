@@ -70,9 +70,9 @@ try {
   const localId = (await host.evaluate(() => window.tpv.getState())).versions[0].id;
   const localEdited = await host.evaluate(id => window.tpv.command({ type: 'editVersion', id, title: 'Unavailable Local', artist: 'Synthetic Artist' }), localId);
   assert.equal(localEdited.ok, true, localEdited.error);
-  const search = host.getByRole('searchbox', { name: 'Search library', exact: true }), songs = host.getByRole('listbox', { name: 'Songs' });
+  const search = host.getByRole('searchbox', { name: 'Search library', exact: true }), songs = host.getByRole('list', { name: 'Songs' });
   await search.fill('Synthetic');
-  await songs.getByText('Catalog Match', { exact: true }).waitFor();assert.equal(await songs.getByRole('option').count(), 2, 'Repeated catalog IDs should be merged');
+  await songs.getByText('Catalog Match', { exact: true }).waitFor();assert.equal(await songs.getByRole('listitem').count(), 2, 'Repeated catalog IDs should be merged');
   assert.equal(await songs.getByText('YouTube', { exact: true }).count(), 1);
   await songs.getByText('Catalog Match', { exact: true }).dblclick();
   let dialog = host.getByRole('dialog', { name: 'Add to Queue' });
@@ -93,11 +93,11 @@ try {
   assert.equal(await songs.getByText('Old Result', { exact: true }).count(), 0, 'Late query results must not replace current results');
 
   await search.fill('Unavailable');await host.getByText('Karaoke Nerds results are unavailable.', { exact: false }).waitFor();
-  await songs.getByText('Unavailable Local', { exact: true }).waitFor();assert.equal(await songs.getByRole('option').count(), 1);
+  await songs.getByText('Unavailable Local', { exact: true }).waitFor();assert.equal(await songs.getByRole('listitem').count(), 1);
   assert.equal((await host.evaluate(input => window.tpv.command({ type: 'editVersion', id: input, title: 'Host Catalog Name', artist: 'Host Artist' }), versionId)).ok, true);
   await search.fill('Synthetic');await songs.getByText('Host Catalog Name', { exact: true }).waitFor();
   assert.equal(await songs.getByText('YouTube', { exact: true }).count(), 1, 'Existing exact identity must win over catalog duplicates');
-  const existing = songs.getByRole('option').filter({ hasText: 'Host Catalog Name' });await existing.focus();await existing.press('Enter');
+  const existing = songs.getByRole('listitem').filter({ hasText: 'Host Catalog Name' });await existing.focus();await existing.press('Enter');
   dialog = host.getByRole('dialog', { name: 'Add to Queue' });await dialog.getByRole('combobox').selectOption(queued.singers[0].id);
   await dialog.getByRole('button', { name: 'Add to Queue', exact: true }).click();await dialog.waitFor({ state: 'detached' });
   await poll(() => host.evaluate(() => window.tpv.getState()), value => value.requests.length === 2, 'Existing recording request did not commit');

@@ -56,6 +56,10 @@ export function catalogRequest(state: ShowState, value: unknown, settings: Setti
     return sameRecording && sameAdjustments(repeated.adjustments, value.adjustments) && repeated.singerId === value.singerId && samePartners(partnerIds(repeated), value.additionalSingerIds ?? []) ?
       { state, result: { ok: true, versionId: repeated.versionId } } : fail('That request identifier is already in use.');
   }
+  // The library UUID does not exist when the host excludes a search result.
+  // Recheck its public identity at submit, including before a local substitution.
+  if (!existing && state.policy.excludeVersionIds.includes('catalog:youtube:' + track.youtubeId))
+    return fail('This recording is unavailable under the current host and show policy.');
   const version = existing ?? catalogRecording(track, ids.versionId, discoveryOrigin);
   const candidateId = localRecordingFor && isVersionAllowed(existing ? state : { ...state, versions: [...state.versions, version] }, version.id, settings)
     ? localRecordingFor(version, state) : undefined;

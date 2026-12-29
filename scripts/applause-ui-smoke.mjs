@@ -87,13 +87,13 @@ try {
   assert.equal(account(queued).points, 36);
   assert.equal(account(queued).credits, 3);
   await send({ type: 'addSinger', singer: { id: 'qa-partner', name: 'QA Partner' } });
-  await host.getByRole('listbox', { name: 'Songs' }).getByRole('option').first().click({ button: 'right' });
+  await host.getByRole('list', { name: 'Songs' }).getByRole('listitem').first().click({ button: 'right' });
   await host.getByRole('menuitem', { name: 'Edit Metadata', exact: true }).click();
   const metadata = host.getByRole('dialog', { name: 'Edit song details', exact: true });
   await metadata.getByRole('checkbox', { name: 'Duet', exact: true }).check();
   await metadata.getByRole('button', { name: 'Save details', exact: true }).click();
   await waitForHostCondition(host, async () => (await window.tpv.getState()).versions[0].isDuet === true);
-  await host.locator('[data-queue-list] [role="option"]').first().click({ button: 'right' });
+  await host.locator('[data-queue-row]').first().click({ button: 'right' });
   await host.getByRole('menuitem', { name: 'Edit track or singer…', exact: true }).click();
   const editor = host.getByRole('dialog', { name: 'Edit Queued Request', exact: true });
   await editor.getByLabel('Duet partner (optional)').selectOption('qa-partner');

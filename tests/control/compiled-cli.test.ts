@@ -48,6 +48,13 @@ test('Windows setup changes only the current account’s consent after an explic
   await defaults('0', '0');
   assert.equal(readFileSync(firstRun, 'utf8'), firstRunDefaults);
   assert.equal(readFileSync(settingsFile, 'utf8'), '{"photoReviewRequired":true}');
+  const photo = (...args: string[]) => exec(process.execPath, [entry, '--setup-photo-choice', ...args], { env, windowsHide: true, timeout: 15000 });
+  await assert.rejects(photo('no'));
+  await photo('1');
+  assert.equal(readFileSync(settingsFile, 'utf8'), '{"photoReviewRequired":true}');
+  const saved = JSON.parse(readFileSync(join(appData, 'proper-karaoke-booth', 'windows-photo-choice.json'), 'utf8'));
+  assert.equal(saved.photoReviewRequired, false);
+  assert.deepEqual(Object.keys(saved).sort(), ['expected','photoReviewRequired','version']);
   await assert.rejects(defaults('no', '1'));
   await assert.rejects(setup('0', '1'));
   await setup('1', '0');

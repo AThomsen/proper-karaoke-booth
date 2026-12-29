@@ -24,8 +24,9 @@ import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
+import { DesktopSongbook, desktopSongbookVault } from './desktop-songbook';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
-import { metadataFromPath } from '../domain/metadata';
+import { metadataForImport } from '../domain/metadata';
 import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
@@ -124,7 +125,9 @@ import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
 import { CdgImport } from './cdg-import';
+import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
+import type { LocalLyricPairFormat } from '../domain/library-recording-format';
 import { lyricBackdropPath, validateLyricBackdropFile } from './lyric-backdrop';
 import { ShowBackup } from './show-backup';
 import { InvalidShowBackupError, prepareShowRestore, type PreparedShowRestore, type RestoreResult } from './show-restore';
@@ -153,8 +156,10 @@ import { isYouTubePlayerActive, openYouTubePlayer } from './youtube-player-windo
 import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
-import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
-import { loadDiscoverSnapshot } from './discover-client';
+import { catalogRecording, catalogRequest, isCatalogRequestTrack, type CatalogRequestTrack } from '../domain/catalog-request';
+import { DiscoverClient } from './discover-client';
+import type { DiscoverScope } from './discover-index';
+import { validDiscoverQuery } from '../domain/discover';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
 import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
@@ -233,6 +238,26 @@ let displayFullscreen: DisplayFullscreen | null = null;
 let displayId: number | null = null;
 let displayOutputIds = new Set<number>();
 let store: Store<ShowState>;
+let desktopSongbook: DesktopSongbook;
+async function hostSongbookView() {
+  if (!desktopSongbook.status().signedIn) return desktopSongbook.view();
+  const matches = await discoverClient?.recordings(desktopSongbook.catalogVideos()) ?? [];
+  if (shuttingDown || !desktopSongbook.status().signedIn) return { state: 'signed-out' as const };
+  const catalog = new Map<string, CatalogRequestTrack>();
+  if (matches.length && settings.sourceVisibility.karaokenerds && !state.policy.ageRestricted && state.policy.includeVersionIds === null) {
+    const blacklist = compileSongBlacklist(settings);
+    const existing = new Set(state.versions.flatMap(row => row.source?.provider === 'youtube' ? [row.source.videoId] : []));
+    const excluded = new Set(state.policy.excludeVersionIds);
+    for (const track of matches) {
+      if (isCatalogRequestTrack(track) && !existing.has(track.youtubeId) && !blacklist.isBlocked(track) &&
+          !excluded.has('catalog:youtube:' + track.youtubeId)) catalog.set(track.youtubeId, track);
+    }
+  }
+  // Reproject the current receipt after the asynchronous lookup. No prior
+  // account, show, preference or recording selection is captured by the wait.
+  return desktopSongbook.view(visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility)),
+    store.mediaFingerprints(), internetQueue?.activeSongbookRoomId(), catalog);
+}
 let trackAdjustments: TrackAdjustments;
 let localShowPresence: LocalShowPresence | undefined;
 let localShowPresenceConsent: LocalShowPresenceConsent;
@@ -436,6 +461,49 @@ function ratingsConnection(): SongRatingsConnection {
 }
 let state: ShowState;
 let settings: Settings;
+let discoverClient: DiscoverClient | undefined;
+let discoverScan: NodeJS.Timeout | undefined;
+let discoverUpdates: NodeJS.Timeout | undefined;
+
+function discoverScope(browse: boolean): DiscoverScope {
+  const saved = new Set<string>();
+  const counts = new Map<string, number>();
+  if (browse) {
+    const seen = new Set<string>();
+    const now = Date.now();
+    for (const item of store.collections.snapshot().history) {
+      const time = Date.parse(item.at);
+      if (item.outcome !== 'completed' || !(time >= now - 90 * 86400000 && time <= now) || seen.has(item.generationId)) continue;
+      seen.add(item.generationId);
+      counts.set(item.versionId, (counts.get(item.versionId) ?? 0) + 1);
+    }
+  }
+  const library = (browse ? searchableVersions(state, { ...settings, recordingFilenames }) : state.versions)
+    .filter(row => !row.removedFromLibrary && (!browse || sourceIsVisible(row, settings.sourceVisibility) && connectedRecordingAvailable(row)))
+    .map(row => {
+      const youtubeId = row.source?.provider === 'youtube' ? row.source.videoId : undefined;
+      if (youtubeId) saved.add(row.id);
+      const label = [row.source ? streamingSourceLabel(row.source) : row.localFormat === 'tpvkit' ? 'TPVKIT' : 'Local file',
+        row.djCode, row.trackNumber].filter(Boolean).join(' · ');
+      return { id: row.id, artist: row.artist, title: row.title, label, youtubeId };
+    });
+  const blockedVideos = state.versions.flatMap(row => row.source?.provider === 'youtube' && !saved.has(row.id) ? [row.source.videoId] : []);
+  return { library, recent: [...counts], blockedVideos,
+    catalogAllowed: settings.sourceVisibility.karaokenerds,
+    includeNew: !state.policy.ageRestricted && state.policy.includeVersionIds === null,
+    excluded: state.policy.excludeVersionIds, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist };
+}
+function scheduleDiscoverScan() {
+  if (!discoverClient || shuttingDown) return;
+  clearTimeout(discoverScan);
+  discoverScan = setTimeout(() => {
+    if (shuttingDown || !discoverClient) return;
+    if (catalogImportActive() || cdgImport?.active()) { scheduleDiscoverScan(); return; }
+    try { void discoverClient.request(discoverScope(false)); }
+    catch { /* A cache refresh must never interrupt a show. */ }
+  }, 2500);
+  discoverScan.unref();
+}
 let managedMediaTools: ManagedMediaTools | undefined;
 function mediaTools(): ManagedMediaTools {
   if (!managedMediaTools) {
@@ -461,6 +529,7 @@ function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'd
   const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
   if (!sameShow) { preparationFailures.reset(); queueDisplayResetKey++; photoReview.reset(settings?.photoReviewRequired ?? true); }
   state = next;
+  if (previous?.versions !== next.versions) scheduleDiscoverScan();
   if (settings) startIntentFence.observe(state, settings, Date.now());
   if (!sameShow || previous === next) return;
   recordShowEvents(previous, next, origin);
@@ -1484,6 +1553,7 @@ function reportEventLogWindowFailure(): void {
 }
 const brandingDirectory = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'assets'), 'branding');
 const applicationIcon = join(brandingDirectory, process.platform === 'win32' ? 'app.ico' : 'app.png');
+const studioReleasePage = 'https://release.thepropervolume.com/studio/';
 const boothReleasePage = 'https://release.thepropervolume.com/booth/';
 
 const queueDisplay = new QueueDisplayWindow({
@@ -2053,6 +2123,11 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
       .catch(() => dialog.showErrorBox('Release notes unavailable', 'Booth could not open the release notes in your browser.'));
     return;
   }
+  if (action === 'getKaraStudio') {
+    void shell.openExternal(studioReleasePage)
+      .catch(() => dialog.showErrorBox('KaraStudio unavailable', 'Could not open the download page in your browser.'));
+    return;
+  }
   if (action === 'getMobileApp') {
     void shell.openExternal(new URL('#mobile', boothReleasePage).href)
       .catch(() => dialog.showErrorBox('Mobile page unavailable', 'KaraBooth could not open the mobile download page in your browser.'));
@@ -2166,6 +2241,7 @@ function refreshApplicationMenu(): void {
   if (host && !host.isDestroyed()) host.webContents.send('host:queue-display-status', queueDisplayContext);
 }
 function publishSettings(): void {
+  scheduleDiscoverScan();
   refreshApplicationMenu();
   eventLogWindow.schedulePublish();
   if (!host || host.isDestroyed()) return;
@@ -2732,7 +2808,29 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
 async function executeDesktopOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   switch (command.operation) {
+    case 'songbook.status':
+      await desktopSongbook.refresh();
+      signal.throwIfAborted();
+      return desktopSongbook.status();
+    case 'songbook.open':
+      if (workspaceMenuContext.modal) throw new ControlError('busy', 'Complete the pending desktop action first.');
+      dispatchHostAction('showAccountSongbook');
+      return { opened: true };
     case 'controller.status': return { available: !!remoteController?.liveUrl && !endShowActive() };
+    case 'resources.mobile': case 'resources.studio':
+      await shell.openExternal(command.operation === 'resources.mobile' ? new URL('#mobile', boothReleasePage).href : studioReleasePage);
+      return { opened: true };
+    case 'library.sources': case 'library.files': case 'library.add-files': case 'library.add-folder':
+    case 'library.remove-folder': case 'library.remove-file': case 'library.discover': case 'library.refresh':
+      if (workspaceMenuContext.modal || removingLibraryMedia || relinking || catalogImportActive() || cdgImport?.active())
+        throw new ControlError('busy', 'Complete the pending desktop action first.');
+      showHostWindow();
+      dispatchHostAction(({
+        'library.sources': 'showSources', 'library.files': 'manageFiles', 'library.add-files': 'importVideo',
+        'library.add-folder': 'importDirectory', 'library.remove-folder': 'removeFolder', 'library.remove-file': 'manageFiles',
+        'library.discover': 'showDiscover', 'library.refresh': 'refreshDiscover',
+      } as const)[command.operation]);
+      return { opened: true };
     case 'controller.settings':
       if (workspaceMenuContext.modal) throw new ControlError('busy','Complete the pending desktop action first.');
       dispatchHostAction('settings:remote-host');
@@ -2887,10 +2985,11 @@ async function reconcileLocalControl(): Promise<void> {
     applyRoomAction: controlRoomAction,
     getLibrary: (query, signal) => {
       available(signal);
-      const saved = searchableVersions(state, { ...settings, recordingFilenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
+      const filenames = recordingFilenames();
+      const saved = searchableVersions(state, { ...settings, recordingFilenames: () => filenames }).filter(version => sourceIsVisible(version, settings.sourceVisibility) && connectedRecordingAvailable(version) &&
         (version.source?.provider !== 'karafun' || karaFunAccountReady(karaFunAccount?.status())) &&
         (version.source?.provider !== 'partytyme' || partyTymeAccount?.status().state === 'connected'));
-      return projectControlLibrary(state, saved, query);
+      return projectControlLibrary(state, saved, query, filenames);
     },
     isQueueControlEnabled: () => settings.localControlEnabled && settings.localQueueControlEnabled && !shuttingDown,
     isPlaybackControlEnabled: () => settings.localControlEnabled && settings.localPlaybackControlEnabled && !shuttingDown,
@@ -3911,7 +4010,7 @@ async function startLyricImport(path: string, importSettings: Settings, signal?:
 }
 async function importFiles(kind: ImportSelection | 'choose') {
   if (!host || host.isDestroyed() || shuttingDown || !importJob) throw new Error('Import is unavailable.');
-  if (importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive()) throw new Error('An import is already in progress.');
+  if (removingLibraryMedia || importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive()) throw new Error('An import is already in progress.');
   importPickerOpen = true;
   try {
     if (kind === 'choose') {
@@ -3923,7 +4022,7 @@ async function importFiles(kind: ImportSelection | 'choose') {
     if (shuttingDown || host.isDestroyed()) return null;
     const selection = await dialog.showOpenDialog(host, kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
-      : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, TPV Kit, paired lyrics and ZIP', extensions: ['mp4', 'tpvkit', ...LYRIC_FILE_EXTENSIONS] }] });
+      : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, TPV Kit, paired lyrics and ZIP', extensions: [...DIRECT_IMPORT_EXTENSIONS, ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
@@ -3939,10 +4038,10 @@ function localMediaSelection(input: { kind: 'file' | 'folder' | 'parent'; id?: s
     const nested = relative(folder, path);
     return nested !== '' && nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested);
   };
-  return store.libraryMediaLocations().filter(row => available.has(row.id) && (inFolder(row.path) || !!row.sourcePath && inFolder(row.sourcePath)));
+  return store.libraryMediaLocations().filter(row => available.has(row.id) && inFolder(row.sourcePath ?? row.path));
 }
 async function removeIndexedMedia(input: { kind: 'file' | 'folder' | 'parent'; id?: string }) {
-  if (!host || host.isDestroyed() || shuttingDown || removingLibraryMedia || relinking || restorePending)
+  if (!host || host.isDestroyed() || shuttingDown || removingLibraryMedia || relinking || restorePending || importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive())
     return { ok: false, error: 'Finish the current library operation first.' };
   const window = host;
   const { showId, hostEpoch } = state;
@@ -3971,10 +4070,14 @@ async function removeIndexedMedia(input: { kind: 'file' | 'folder' | 'parent'; i
     const message = folder ? `Remove ${media.length} ${media.length === 1 ? 'song' : 'songs'} from ${basename(folder) || 'this drive'}?`
       : `Remove “${state.versions.find(version => version.id === input.id)?.title}” from the library?`;
     const confirmed = await dialog.showMessageBox(window, { type: 'question', message,
-      detail: 'Booth will remove the selected library entries and keep the files on disk. Performance history is kept. Removed songs disappear from playlists.',
+      detail: (folder ? `Includes this folder and its subfolders\n${folder}\n\n` : '') +
+        'KaraBooth will keep your files and performance history. Removed songs disappear from local playlists.',
       buttons: ['Remove from Library', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
     if (confirmed.response !== 0) return { ok: true, cancelled: true };
     if (!current()) return { ok: false, error: 'The show changed. Choose the files again.' };
+    const latest = localMediaSelection(input, folder);
+    if (latest.length !== ids.length || latest.some((row, i) => row.id !== ids[i] || row.path !== media[i].path))
+      return { ok: false, error: 'The selection changed. Please review it again.' };
     const result = plan();
     if (!result.outcome.ok) return { ok: false, error: result.outcome.message };
     store.removeLocalMedia(result.state, media);
@@ -4275,6 +4378,7 @@ else {
   const openingStore = await Store.openForHost(join(app.getPath('userData'), 'show.sqlite'));
   if (shuttingDown) { openingStore.close(); return; }
   store = openingStore;
+  desktopSongbook = new DesktopSongbook(desktopSongbookVault(join(app.getPath('userData'), 'desktop-songbook-session.vault')));
   hostRatings = new HostSongRatings(store, () => {
     const connection = ratingsConnection(), path = ratingConfigFile();
     return {
@@ -4366,17 +4470,18 @@ else {
     }
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:partytyme-account', value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string; format: LocalLyricPairFormat },
     releaseDate?: string, kit?: TpvKitMetadata) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
     if (store.mediaReferences(path).some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
-    const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
+    const id = randomUUID(), parsed = metadataForImport(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
     const kitArtist = kit?.artist.replace(/\s+/g, ' ').trim(), kitTitle = kit?.title.replace(/\s+/g, ' ').trim();
-    const artist = kitArtist || parsed.artist, title = kitTitle || parsed.title;
-    const metadataAmbiguous = parsed.ambiguous && !(kitArtist && kitTitle);
+    const artist = parsed.matchedTemplate ? parsed.artist || kitArtist || '' : kitArtist || parsed.artist;
+    const title = parsed.matchedTemplate ? parsed.title : kitTitle || parsed.title;
+    const metadataAmbiguous = parsed.ambiguous;
     let sourceDate: string | undefined;
     try {
       const info = lstatSync(lyrics?.sourcePath ?? path);
@@ -4387,6 +4492,7 @@ else {
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
       actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
         ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
+        ...(lyrics ? { localLyricPairFormat: lyrics.format } : {}),
         ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
@@ -4438,8 +4544,8 @@ else {
       } finally { signal.removeEventListener('abort', cancel); }
     },
   });
-  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
-    commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
+  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, format, directory) =>
+    commitImported(path, fingerprint, directory, { metadataPath, sourcePath, format }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
@@ -4647,6 +4753,12 @@ else {
     guardHost(event.sender.id);
     if (typeof id === 'string' && id.length === 36) mediaReview.cancel(id);
   });
+  const metadataMedia = (id: string) => {
+    const media = store.media(id);
+    const sourcePath = media && store.mediaSourcePath(id);
+    return sourcePath ? { ...media!, sourcePath } : media;
+  };
+  ipcMain.handle('host:open-karastudio', event => { guardHost(event.sender.id); return shell.openExternal(studioReleasePage); });
   ipcMain.handle('host:get-library-filenames', event => { guardHost(event.sender.id); return store.mediaFilenames(); });
   ipcMain.handle('host:get-library-media-entries', event => {
     guardHost(event.sender.id);
@@ -4677,7 +4789,7 @@ else {
     if (typeof dateOnly !== 'boolean' || !Array.isArray(ids) || ids.length > MAX_LIBRARY_METADATA_BATCH ||
         !ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200)) throw new Error('Invalid library metadata request.');
     return libraryMediaMetadata.load([...new Set<string>(ids)].flatMap(id => {
-      const media = store.media(id);
+      const media = metadataMedia(id);
       return media ? [media] : [];
     }), settings.metadataTemplates, settings.metadataFormat, dateOnly);
   });
@@ -4685,12 +4797,12 @@ else {
     guardHost(event.sender.id);
     const parsing = draft === undefined ? settings
       : applySettingsPatch(settings, { metadataTemplates: draft.metadataTemplates, metadataFormat: draft.metadataFormat });
-    return previewMetadata(state.versions, id => store.media(id), parsing.metadataTemplates, parsing.metadataFormat, draft !== undefined);
+    return previewMetadata(state.versions, metadataMedia, parsing.metadataTemplates, parsing.metadataFormat, draft !== undefined);
   });
   ipcMain.handle('host:apply-filename-metadata', (event, selected: unknown) => {
     guardHost(event.sender.id);
     if (shuttingDown) throw new Error('The application is closing.');
-    const applied = applyFilenameMetadata(state, selected, id => store.media(id), settings.metadataTemplates, settings.metadataFormat);
+    const applied = applyFilenameMetadata(state, selected, metadataMedia, settings.metadataTemplates, settings.metadataFormat);
     if (applied.state !== state) {
       store.save(applied.state);
       installShowState(applied.state);
@@ -4956,6 +5068,28 @@ else {
     guardHost(event.sender.id);
     await openCacheFolder(videoCacheDirectory());
   });
+  ipcMain.handle('host:desktop-songbook-refresh', async event => {
+    guardHost(event.sender.id);
+    await desktopSongbook.refresh();
+    guardHost(event.sender.id);
+    const view = await hostSongbookView();
+    guardHost(event.sender.id);
+    return view;
+  });
+  ipcMain.handle('host:desktop-songbook-sign-in', async (event, input: unknown) => {
+    guardHost(event.sender.id);
+    await desktopSongbook.signIn(input);
+    guardHost(event.sender.id);
+    const view = await hostSongbookView();
+    guardHost(event.sender.id);
+    return view;
+  });
+  ipcMain.handle('host:desktop-songbook-sign-out', async event => {
+    guardHost(event.sender.id);
+    await desktopSongbook.signOut();
+    guardHost(event.sender.id);
+    return desktopSongbook.view();
+  });
   ipcMain.handle('host:get-collections', event => { guardHost(event.sender.id); return store.collections.snapshot(); });
   ipcMain.handle('host:save-discovered-kj-pick', (event, input: unknown) => { guardHost(event.sender.id); return saveDiscoveredKjPick(input); });
   ipcMain.handle('host:export-playlist', (event, id: unknown) => { guardHost(event.sender.id); return playlistTransfer.export(id); });
@@ -5031,7 +5165,7 @@ else {
         }
         if (replacing) {
           const next = { ...state, revision: state.revision + 1,
-            versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const,
+            versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const, localLyricPairFormat: undefined,
               ...(kit ? { localDurationSeconds: kit.durationSeconds } : {}) } : item) };
           const outcome = store.replaceMedia(next, original, { path, fingerprint: checked.fingerprint });
           if (outcome === 'duplicate') return { ok: false, error: 'This replacement was just imported as another song. Choose the original, or use the existing version.' };
@@ -5123,18 +5257,17 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
-  ipcMain.handle('host:catalog-discover', async event => {
+  discoverClient = new DiscoverClient(app.getPath('userData'), () => !shuttingDown && settings.sourceVisibility.karaokenerds);
+  scheduleDiscoverScan();
+  discoverUpdates = setInterval(scheduleDiscoverScan, 6 * 3600000);
+  discoverUpdates.unref();
+  ipcMain.handle('host:catalog-discover', async (event, query: unknown) => {
     guardHost(event.sender.id);
-    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
-    const result = await loadDiscoverSnapshot();
-    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
-    if (result.status !== 'ready') return result;
-    const blacklist = compileSongBlacklist(settings);
-    const songs = result.snapshot.songs.flatMap(song => {
-      const recordings = song.recordings.filter(track => !blacklist.isBlocked(track));
-      return recordings.length ? [{ ...song, recordings }] : [];
-    });
-    return { status: 'ready', snapshot: { ...result.snapshot, songs } };
+    if (shuttingDown || !discoverClient || !validDiscoverQuery(query)) return { status: 'unavailable' };
+    const show = state.showId;
+    const result = await discoverClient.request(discoverScope(true), query);
+    if (shuttingDown || state.showId !== show) return { status: 'unavailable' };
+    return result;
   });
   ipcMain.handle('host:latest-community-tracks', (event, cursor: unknown) => {
     guardHost(event.sender.id);
@@ -5895,6 +6028,7 @@ app.on('before-quit', event => {
   showReports = undefined;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
+  clearTimeout(discoverScan); clearInterval(discoverUpdates); discoverClient?.close();
   shuttingDown = true; photoReview.reset(); desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);

@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import type { SearchLibraryCatalog } from './library-catalog-search';
 import { LibraryCatalogPaging } from './LibraryCatalogStatus';
 import { useLibraryCatalogSearch } from './use-library-catalog-search';
+import { HostTrackTitle, type OpenCatalogHostTrack } from './HostTrackTitle';
 
-export function CommunityCatalogPanel({ search, openVideo, addVideo, onAdded, scope = '' }: {
+export function CommunityCatalogPanel({ search, openVideo, addVideo, onAdded, openTrackDetails, scope = '' }: {
   addVideo: (input: {url:string;title:string;artist:string;brandSlug?:string;discoveryOrigin?:'karaokenerds'}) => Promise<{ok:boolean;error?:string;versionId?:string;notice?:string}>; onAdded: (id:string, notice?:string) => void;
-  search: SearchLibraryCatalog; openVideo: (id: string) => Promise<{ ok: boolean; error?: string }>; scope?: string;
+  search: SearchLibraryCatalog; openVideo: (id: string) => Promise<{ ok: boolean; error?: string }>; scope?: string; openTrackDetails?: OpenCatalogHostTrack;
 }) {
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
@@ -51,7 +52,12 @@ export function CommunityCatalogPanel({ search, openVideo, addVideo, onAdded, sc
       {result.source && <p role="status">{result.source === 'offline-cache' ? `Offline saved search${result.fetchedAt ? ` from ${new Date(result.fetchedAt).toLocaleString()}` : ''}` : 'Shared catalog'}{result.stale ? ' · Catalog may be stale or its upstream refresh time is unknown.' : ''}</p>}
       <p role="status">{result.tracks.length ? result.tracks.length + ' results shown.' : result.nextCursor ? 'Load the next page to continue searching.' : 'No songs match this search.'} {result.lastSuccess === null ? '' : `Snapshot updated ${new Date(result.lastSuccess).toLocaleDateString()}.`}</p>
       <div className="song-list">{result.tracks.map((track, index) => <div className="track-row" key={`${track.id}-${index}`}>
-        <div><strong>{track.title}</strong><small>{track.artist} · {track.brandName ?? track.brand ?? 'Brand not identified'}</small><small>{track.youtubeId ? `YouTube ID: ${track.youtubeId}` : 'No supported YouTube link'}</small></div>
+        <div><strong>{track.youtubeId && openTrackDetails
+          ? <HostTrackTitle track={track} onOpen={(_, trigger) => openTrackDetails({
+              youtubeId: track.youtubeId!, title: track.title, artist: track.artist,
+              brandSlug: track.brandSlug ?? undefined, brandCode: track.brand ?? undefined, brandName: track.brandName ?? undefined,
+            }, trigger)} />
+          : track.title}</strong><small>{track.artist} · {track.brandName ?? track.brand ?? 'Brand not identified'}</small><small>{track.youtubeId ? `YouTube ID: ${track.youtubeId}` : 'No supported YouTube link'}</small></div>
         {track.youtubeId && <button type="button" disabled={busy} onClick={() => void add({url:track.youtubeId!,title:track.title,artist:track.artist,discoveryOrigin:'karaokenerds',...(track.brandSlug ? {brandSlug:track.brandSlug} : {})})}>Add to Library</button>}
         {track.youtubeId && <button type="button" onClick={() => { setError(''); void openVideo(track.youtubeId!).then(value => { if (!value.ok) setError(value.error || 'Could not open the YouTube player.'); }).catch(() => setError('Could not open the YouTube player.')); }}>Preview YouTube</button>}
       </div>)}</div>

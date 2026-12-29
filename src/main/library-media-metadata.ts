@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { extname, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { libraryBpm, libraryDate, libraryMusicalKey, type LibraryResultMetadata } from '../domain/library-result-fields';
-import { metadataFromPath, type MetadataFormat } from '../domain/metadata';
+import { metadataForImport, type MetadataFormat } from '../domain/metadata';
 import { findFfmpegTool } from './media-tool-paths';
 import type { StoredMedia } from './store';
 import { fingerprintMedia } from './media-verification';
@@ -136,7 +136,7 @@ export class LibraryMediaMetadata {
           const item = media[cursor++];
           const details = await this.read(item, dateOnly);
           // Derive fallback fields for legacy media without modifying its stored record.
-          const parsed = !dateOnly && templates.length ? metadataFromPath(item.sourcePath ?? item.path, templates, format) : null;
+          const parsed = !dateOnly ? metadataForImport(item.sourcePath ?? item.path, templates, format) : null;
           entries.push([item.id, { ...details, ...(parsed?.djCode ? { filenameDjCode: parsed.djCode } : {}),
             ...(parsed?.trackNumber ? { filenameTrackNumber: parsed.trackNumber } : {}) }]);
         }

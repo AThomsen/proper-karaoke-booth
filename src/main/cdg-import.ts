@@ -9,6 +9,7 @@ import * as yauzl from 'yauzl';
 import { hashImportFile } from './import-hash';
 import { runFfmpegConversion } from './ffmpeg-conversion';
 import { convertLrc, LRC_BYTE_LIMIT, resolveLrcPair, useLrcPair } from './lrc-import';
+import type { LocalLyricPairFormat } from '../domain/library-recording-format';
 
 export type CdgProgress = { id: string; phase: 'preparing' | 'converting' | 'importing' | 'completed' | 'cancelled' | 'failed'; name: string; seconds: number; message: string; outcome?: 'imported' | 'duplicate' };
 const AUDIO_LIMIT = 256 * 1024 * 1024, CDG_LIMIT = 32 * 1024 * 1024;
@@ -195,7 +196,7 @@ export class CdgImport {
   private controller: AbortController | null = null;
   private completion: Promise<void> | null = null;
   constructor(private readonly root: string, private readonly commit: (path: string, fingerprint: string, metadataPath: string,
-    selectedPath: string, importDirectory?: string) => 'imported' | 'duplicate') {}
+    selectedPath: string, format: LocalLyricPairFormat, importDirectory?: string) => 'imported' | 'duplicate') {}
   snapshot(): CdgProgress | null { return this.progress && { ...this.progress }; }
   active(): boolean { return !!this.controller; }
   start(selected: string, backdropPath?: string, importDirectory?: string): CdgProgress {
@@ -220,13 +221,14 @@ export class CdgImport {
       const created = await lstat(directory); directoryIdentity = { dev: created.dev, ino: created.ino };
       let audio: string, lyrics: string, metadataPath = selected;
       const isLrc = await useLrcPair(selected);
+      const isZip = extname(selected).toLowerCase() === '.zip';
       if (isLrc) {
         const pair = await resolveLrcPair(selected);
         audio = join(directory, `audio${extname(pair.audio).toLowerCase()}`); lyrics = join(directory, 'lyrics.lrc');
         stages = [basename(audio), 'lyrics.lrc', 'lyrics.vtt'];
         await copyAsset(pair.audio, audio, AUDIO_LIMIT, controller.signal);
         await copyAsset(pair.lyrics, lyrics, LRC_BYTE_LIMIT, controller.signal);
-      } else if (extname(selected).toLowerCase() === '.zip') {
+      } else if (isZip) {
         const pair = await extractCdgZip(selected, directory, controller.signal);
         ({ audio, graphics: lyrics } = pair); metadataPath = join(dirname(selected), pair.metadataName);
         stages = ['audio.mp3', 'lyrics.cdg'];
@@ -243,15 +245,21 @@ export class CdgImport {
       }
       checkAbort(controller.signal); progress.phase = 'converting';
       const temporary = join(directory, 'converting.mp4');
-      const convert = isLrc ? convertLrc : convertCdg;
-      await convert(audio, lyrics, temporary, controller.signal, seconds => { progress.seconds = seconds; }, backdropPath);
+      const conversionProgress = (seconds: number) => { progress.seconds = seconds; };
+      let format: LocalLyricPairFormat;
+      if (isLrc) {
+        format = await convertLrc(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
+      } else {
+        await convertCdg(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
+        format = isZip ? 'cdg-zip' : 'cdg';
+      }
       checkAbort(controller.signal); progress.phase = 'importing';
       const path = join(directory, 'track.mp4'); await rename(temporary, path);
       const fingerprint = await hashImportFile(path, controller.signal); checkAbort(controller.signal);
       // Once persistence starts the commit outcome may be uncertain. Retain the
       // complete asset if it throws so a durable row never points at deleted bytes.
       retain = true;
-      const outcome = this.commit(path, fingerprint, metadataPath, selected, importDirectory);
+      const outcome = this.commit(path, fingerprint, metadataPath, selected, format, importDirectory);
       if (outcome === 'duplicate') retain = false;
       progress.outcome = outcome;
       progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Sources were left unchanged.';

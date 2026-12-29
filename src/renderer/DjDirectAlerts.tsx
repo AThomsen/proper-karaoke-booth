@@ -11,8 +11,10 @@ export type DjDirectAlertsBridge = {
 export function DjDirectAlertButton({ bridge }: { bridge: DjDirectAlertsBridge }) {
   const opener = useRef<HTMLButtonElement>(null), [open, setOpen] = useState(false);
   return <>
-    <Tooltip text="DJ Direct Alerts"><button ref={opener} className="icon-button" aria-label="DJ Direct Alerts"
-      onClick={() => setOpen(true)}><Icon name="megaphone" /></button></Tooltip>
+    <Tooltip text="Send a message to one singer or everyone currently joined to your rooms.">
+      <button ref={opener} className="icon-button" aria-label="DJ Direct Alerts"
+        onClick={() => setOpen(true)}><Icon name="direct-alerts" /></button>
+    </Tooltip>
     {open && <DjDirectAlertDialog bridge={bridge} onClose={() => {
       setOpen(false);
       opener.current?.focus();

@@ -4,7 +4,7 @@ import { APPEARANCE_FONTS, isAppearanceFont } from '../domain/appearance-font';
 import type { Settings } from '../domain/settings';
 import { isLibraryResultSort, type LibraryColumn } from '../domain/library-result-fields';
 import { LibrarySortOptions } from './LibrarySortOptions';
-import { METADATA_TEMPLATE_FIELDS } from '../domain/metadata';
+import { BUILTIN_IMPORT_TEMPLATES, METADATA_TEMPLATE_FIELDS } from '../domain/metadata';
 import { AudioOutputPicker } from './AudioOutputPicker';
 import { BumperControls } from './BumperPanel';
 import { SharedCatalogControls } from './SharedCatalogControls';
@@ -270,7 +270,9 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             }} />
           </div> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
-          <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} disabled={savePending} onChange={event => editMetadataTemplates(event.target.value)} placeholder={'${DJ Code} - ${Artist} - ${Track Name}\n${Artist}/${Title}.mp4'} /></label>
+          <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} disabled={savePending} onChange={event => editMetadataTemplates(event.target.value)} placeholder={BUILTIN_IMPORT_TEMPLATES.join('\n')} /></label>
+            <p className="muted">New imports use the rules above. Leave them blank in Artist – Title mode to use the built-in patterns. Preview changes to update existing songs.</p>
+            <button type="button" disabled={savePending} onClick={() => editMetadataTemplates(BUILTIN_IMPORT_TEMPLATES.join('\n'))}>Use built-in templates</button>
             <div className="settings-control-help"><select aria-label="Insert metadata field" value="" disabled={savePending} onChange={event => insertMetadataField(event.currentTarget.value)}>
               <option value="">Insert metadata field…</option>
               {METADATA_TEMPLATE_FIELDS.map(name => <option key={name} value={name}>{name}</option>)}

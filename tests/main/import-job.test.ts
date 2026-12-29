@@ -28,11 +28,12 @@ test('mixed file selection and recursive import send videos and lyric pairs to t
     assert.equal(files?.imported, 2); assert.equal(files?.duplicates, 1);
     assert.deepEqual(calls, ['video:Video.MP4', 'pair:Pair.LRC', 'pair:CDG.zip']);
     calls.length = 0;
+    for (const file of ['Lyrics.CdG', 'Lyrics.MP3', 'Kit.TPVKIT']) writeFileSync(join(sub,file), file);
     job.start('folder', [dir]);
     const folder = await job.wait();
-    assert.equal(folder?.imported, 2); assert.equal(folder?.duplicates, 1);
+    assert.equal(folder?.imported, 4); assert.equal(folder?.skippedUnsupported, 0); assert.equal(folder?.duplicates, 1);
     assert.equal(folder?.directoriesScanned, 2);
-    assert.deepEqual(calls.sort(), ['pair:CDG.zip', 'pair:Pair.LRC', 'video:Video.MP4']);
+    assert.deepEqual(calls.sort(), ['pair:CDG.zip', 'pair:Lyrics.CdG', 'pair:Pair.LRC', 'video:Kit.TPVKIT', 'video:Video.MP4']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

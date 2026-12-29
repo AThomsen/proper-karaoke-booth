@@ -32,13 +32,13 @@ test('native menus route desktop actions and mark saved View selections', () => 
     action => actions.push(action), 'linux', { ...INITIAL_WORKSPACE_MENU_CONTEXT, canPlay: true, canStop: true, performanceActive: true, canSeek: true }, true);
   assert.deepEqual(menu.map(item => item.label), ['File', 'Edit', 'Show', 'View', 'Playback', 'Window', 'Help']);
   for (const [top, labels] of [
-    ['File', ['Import Video…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
+    ['File', ['Import Files…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Manage Files and Folders…', 'Remove Folder…', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
     ['Edit', ['Find Song', 'Preferences…']],
-    ['View', ['My Sources', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
+    ['View', ['My Sources', 'Account Songbook', 'Discover', 'Refresh Discover Metadata', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
       'Rewind 10 Seconds', 'Forward 10 Seconds', 'Rewind 60 Seconds', 'Forward 60 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
-    ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'Get KaraBooth for Mobile…', 'About', 'About The Proper Volume']],
+    ['Help', ['Documentation', 'Keyboard Shortcuts', "What's New", 'Check for Updates', 'About', 'About The Proper Volume']],
   ] as const) {
     for (const label of labels) {
       const item = named(children(named(menu, top)), label);
@@ -47,11 +47,14 @@ test('native menus route desktop actions and mark saved View selections', () => 
       item.click(null as never, null as never, null as never);
     }
   }
-  assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
-    'showSources', 'zoomIn', 'zoomOut', 'resetZoom',
+  const resources = children(named(children(named(menu, 'Help')), 'Resources'));
+  for (const label of ['Download Mobile App', 'Download KaraStudio Desktop App'])
+    named(resources, label).click!(null as never, null as never, null as never);
+  assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'manageFiles', 'removeFolder', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
+    'showSources', 'showAccountSongbook', 'showDiscover', 'refreshDiscover', 'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
     'showHostWindow', 'toggleHostFullscreen',
-    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'getMobileApp', 'about', 'aboutPublisher']);
+    'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher', 'getMobileApp', 'getKaraStudio']);
 
   const view = children(named(menu, 'View'));
   for (const [submenu, selection, action] of [
@@ -70,7 +73,7 @@ test('native menus respect the picker, modal, transport and singer window availa
   const context = { ...INITIAL_WORKSPACE_MENU_CONTEXT, modal: true, canPlay: true, canStop: true, canSeek: true };
   const menu = applicationMenu(DEFAULT_SETTINGS, () => {}, 'win32', context);
   const item = (top: string, label: string) => named(children(named(menu, top)), label);
-  assert.equal(item('File', 'Import Video…').enabled, false);
+  assert.equal(item('File', 'Import Files…').enabled, false);
   assert.equal(item('File', 'Save Session As…').enabled, false);
   assert.equal(item('View', 'Font').enabled, true);
   assert.equal(item('Playback', 'Play / Pause').enabled, false);
@@ -79,13 +82,13 @@ test('native menus respect the picker, modal, transport and singer window availa
   assert.equal(item('Window', 'Toggle Singer Display Full Screen').enabled, false);
   assert.notEqual(item('Window', 'Toggle Host Full Screen').enabled, false);
   assert.equal(item('Help', 'Check for Updates').enabled, false);
-  assert.equal(item('Help', 'Get KaraBooth for Mobile…').enabled, false);
+  assert.equal(item('Help', 'Resources').enabled, false);
   assert.equal(item('Help', 'About').enabled, false);
   assert.equal(item('Help', 'About The Proper Volume').enabled, false);
 
   const indexing = applicationMenu(DEFAULT_SETTINGS, () => {}, 'linux', { ...INITIAL_WORKSPACE_MENU_CONTEXT, videoImportBlocked: true });
   const file = children(named(indexing, 'File'));
-  assert.equal(named(file, 'Import Video…').enabled, false);
+  assert.equal(named(file, 'Import Files…').enabled, false);
   assert.equal(named(file, 'Import Folder…').enabled, false);
   assert.equal(named(file, 'Import CD+G / LRC / ZIP…').enabled, true);
   assert.equal(named(children(named(indexing, 'Playback')), 'Restart Current Song').enabled, false);

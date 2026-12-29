@@ -174,12 +174,21 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .on-stage strong { font-size: 1.22rem; line-height: 1.15; }
 .on-stage small { color: var(--muted); }
 .on-stage > .rating-control { margin-top: 5px; }
-.rotation > :not(.rotation__queue) { flex: none; }
-.rotation__queue { display: contents; }
-.rotation__next-card, .rotation__next-heading { flex: none; }
-.rotation__list:not(:empty) { min-height: 44px; flex: 0 1 auto; overflow: auto; margin: -2px; padding: 2px; }
+.rotation__body {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  gap: inherit;
+  overflow: auto;
+  // Leave room for focus outlines within the scrolling workspace.
+  margin: -2px;
+  padding: 2px;
+}
+.rotation__body > * { flex: none; }
+.rotation__queue { display: grid; gap: 6px; }
 .rotation__list:empty { display: none; }
-.rotation > .empty { padding: 14px 4px; font-size: .86rem; }
+.rotation__body > .empty { padding: 14px 4px; font-size: .86rem; }
 
 .queue-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .queue-actions button { flex: 1 1 auto; min-height: 36px; padding: 0 9px; font-size: .78rem; }
@@ -297,11 +306,15 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .discover-refinements { gap: 5px 16px; }
 .discover-refinements details[open] { flex-basis: 100%; }
 .discover-refinements summary { cursor: pointer; }
+.discover-edition[open] { padding-block: 0.5rem; }
+.discover-edition[open] .discover-controls { margin-block: 0.75rem; gap: 0.75rem; }
+.discover-edition[open] p { margin: 0.5rem 0 0; line-height: 1.4; }
+.discover-refinements details[open] + details { margin-block-start: 0.5rem; }
 .discover-refinements h3 { margin: 7px 0 3px; font-size: .9rem; }
 .discover-facets { max-height: 120px; overflow-y: auto; padding: 5px 2px 3px; }
 .discover-facets--genres > button { display: grid; gap: 2px; text-align: start; min-width: 104px; }
 .discover-facets--genres small { color: var(--muted); }
-.discover-chips button, .discover-controls button, .discover-controls select, .discover-song button { min-height: 30px; }
+.discover-chips button, .discover-controls button, .discover-controls select, .discover-song__action button { min-height: 30px; }
 .discover-chips button, .discover-panel button[aria-pressed="true"] { border-color: var(--accent); background: var(--panel-selected); }
 .discover-controls label { display: inline-flex; align-items: center; gap: 6px; }
 .discover-controls [role="status"] { margin-inline-start: auto; color: var(--muted); }

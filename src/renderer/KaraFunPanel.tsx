@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { karaFunAccountReady, type KaraFunAccountStatus, type KaraFunBridge, type KaraFunPreparation } from '../domain/karafun';
 import type { Version } from '../domain';
 import { Icon } from './Icon';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import { Tooltip } from './Tooltip';
 import { ProviderSubscriptionStatus, providerSubscription } from './ProviderSubscription';
 export function useKaraFunAccount(bridge: KaraFunBridge) {
@@ -17,7 +18,7 @@ export function useKaraFunAccount(bridge: KaraFunBridge) {
   }, [bridge]);
   return status;
 }
-export function KaraFunPanel({ bridge, status, versions, openPlans }: { bridge: KaraFunBridge; status: KaraFunAccountStatus; versions: readonly Version[]; openPlans?: () => Promise<void> }) {
+export function KaraFunPanel({ bridge, status, versions, openPlans, onOpenTrack }: { bridge: KaraFunBridge; status: KaraFunAccountStatus; versions: readonly Version[]; openPlans?: () => Promise<void>; onOpenTrack?: OpenHostTrack }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const connected = karaFunAccountReady(status);
   const subscription = providerSubscription(status);
@@ -63,12 +64,14 @@ export function KaraFunPanel({ bridge, status, versions, openPlans }: { bridge: 
       </Tooltip>}
     </div>
     {error && <p role="alert">{error}</p>}
-    {preparations.length > 0 && <div><h3>Song Preparation</h3>{preparations.map(item => <div key={item.versionId}>
-      <strong>{versions.find(version => version.id === item.versionId)?.artist} — {versions.find(version => version.id === item.versionId)?.title || 'KaraFun Recording'}</strong>{' · '}
+    {preparations.length > 0 && <div><h3>Song Preparation</h3>{preparations.map(item => {
+      const song = versions.find(version => version.id === item.versionId);
+      return <div key={item.versionId}>
+      <strong>{song?.artist && `${song.artist} — `}<HostTrackTitle track={{ versionId: item.versionId, title: song?.title || 'KaraFun Recording', artist: song?.artist }} onOpen={song ? onOpenTrack : undefined} /></strong>{' · '}
       <span>{item.phase === 'ready' ? 'Ready to Play' : item.phase === 'failed' ? 'Preparation Failed' : item.phase === 'authorizing' ? 'Checking Account' : item.phase === 'checking' ? 'Verifying Song' : 'Downloading Song'}</span>
       {item.phase === 'downloading' && <progress aria-label="KaraFun download" value={item.total ? item.received : undefined} max={item.total || undefined} />}
       {item.message && <p role="alert">{item.message}</p>}
       {item.phase === 'failed' && <button type="button" onClick={() => void bridge.retry(item.versionId).catch(() => setError('Sign in and retry this recording.'))}>Retry</button>}
-    </div>)}</div>}
+    </div>; })}</div>}
   </section>;
 }

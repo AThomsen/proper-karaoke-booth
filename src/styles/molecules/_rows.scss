@@ -36,7 +36,7 @@
 .queue-row--preparing .queue-row__preparation.is-failed { color: var(--danger); }
 .queue-row[draggable='false'] { cursor: default; }
 
-.song-option, .queue-row[role='option'] { cursor: pointer; }
+.song-option, .queue-row[data-queue-row] { cursor: pointer; }
 .song-option.selected { background: var(--panel-selected); box-shadow: inset 3px 0 0 var(--accent); }
 .song-option:focus-visible, .queue-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 

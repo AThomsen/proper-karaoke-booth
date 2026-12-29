@@ -3,6 +3,7 @@ import type { PartyTymeBridge, PartyTymeStatus } from '../domain/partytyme';
 import type { Version } from '../domain';
 import type { KaraFunPreparation } from '../domain/karafun';
 import { Icon } from './Icon';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import { Tooltip } from './Tooltip';
 import { ProviderSubscriptionStatus, providerSubscription } from './ProviderSubscription';
 export function usePartyTymeAccount(bridge?: PartyTymeBridge) {
@@ -26,11 +27,12 @@ export function usePartyTymeAccount(bridge?: PartyTymeBridge) {
     }, [bridge]);
     return status;
 }
-export function PartyTymePanel({ bridge, status, versions, openPlans }: {
+export function PartyTymePanel({ bridge, status, versions, openPlans, onOpenTrack }: {
     bridge?: PartyTymeBridge;
     status: PartyTymeStatus;
     versions: readonly Version[];
     openPlans?: () => Promise<void>;
+    onOpenTrack?: OpenHostTrack;
 }) {
     const [busy, setBusy] = useState(false), [error, setError] = useState(''), [preparations, setPreparations] = useState<KaraFunPreparation[]>([]);
     useEffect(() => {
@@ -95,8 +97,10 @@ export function PartyTymePanel({ bridge, status, versions, openPlans }: {
     </div>
     {connected && <button type="button" className="link provider-catalog__reconnect" disabled={busy} onClick={() => void connect(false)}>Reconnect Party Tyme…</button>}
     {error && <p role="alert">{error}</p>}
-    {preparations.length > 0 && <div><h3>Song Preparation</h3>{preparations.map(item => <div key={item.versionId}><strong>{versions.find(v => v.id === item.versionId)?.title || 'Party Tyme Recording'}</strong>{' · '}{item.phase === 'ready' ? 'Ready to Play' : item.phase === 'failed' ? 'Preparation Failed' : item.phase === 'authorizing' ? 'Checking Account' : 'Preparing Video'}
+    {preparations.length > 0 && <div><h3>Song Preparation</h3>{preparations.map(item => {
+      const song = versions.find(version => version.id === item.versionId);
+      return <div key={item.versionId}><strong><HostTrackTitle track={{ versionId: item.versionId, title: song?.title || 'Party Tyme Recording', artist: song?.artist }} onOpen={song ? onOpenTrack : undefined} /></strong>{' · '}{item.phase === 'ready' ? 'Ready to Play' : item.phase === 'failed' ? 'Preparation Failed' : item.phase === 'authorizing' ? 'Checking Account' : 'Preparing Video'}
       {item.phase === 'downloading' && <progress aria-label="Party Tyme preparation" value={item.total ? item.received : undefined} max={item.total || undefined}/>}
-      {item.message && <p role="alert">{item.message}</p>}{item.phase === 'failed' && <button type="button" onClick={() => void bridge.retry(item.versionId).catch(() => setError('Connect and retry this recording.'))}>Retry</button>}</div>)}</div>}
+      {item.message && <p role="alert">{item.message}</p>}{item.phase === 'failed' && <button type="button" onClick={() => void bridge.retry(item.versionId).catch(() => setError('Connect and retry this recording.'))}>Retry</button>}</div>; })}</div>}
   </section>;
 }

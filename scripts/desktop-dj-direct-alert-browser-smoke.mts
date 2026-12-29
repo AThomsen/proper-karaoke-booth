@@ -42,7 +42,17 @@ try{
  const errors:string[]=[];page.on('pageerror',err=>errors.push(err.message));
  await page.route('**/*',route=>route.request().url().startsWith(base+'/')?route.continue():route.abort());
  await page.goto(base+'/release/desktop-dj-direct-alert/index.html');
- await page.getByRole('button',{name:'DJ Direct Alerts'}).click();
+ const opener = page.getByRole('button', { name: 'DJ Direct Alerts' });
+ await opener.focus();
+ const tooltip = page.getByRole('tooltip').filter({
+   hasText: 'Send a message to one singer or everyone currently joined to your rooms.',
+ });
+ await tooltip.waitFor();
+ assert.equal(await opener.getAttribute('aria-describedby'), await tooltip.getAttribute('id'));
+ await page.screenshot({ path: resolve(evidence, 'dj-direct-alert-toolbar-help.png') });
+ await page.keyboard.press('Escape');
+ await tooltip.waitFor({ state: 'hidden' });
+ await opener.click();
  await page.waitForFunction(()=>typeof (window as any).resolveRecipients==='function');
  await page.evaluate(()=>(window as any).resolveRecipients());
  await page.getByRole('option',{name:'Taylor · LAN'}).waitFor({state:'attached'});

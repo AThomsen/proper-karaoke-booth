@@ -50,9 +50,9 @@ export function useSingerProfile(guestName?: string, account?: SignedInAccount |
   }, [guestName]);
   async function apply(action: SingerProfileAction): Promise<void> {
     if (!ready) throw new Error(storageError || 'Wait for your singer profile to load.');
-    const pendingAccountList = cloud && ('playlistId' in action ? cloud.data.playlists.some(item => item.id === action.playlistId) :
-      action.type === 'set-starred' && cloud.data.playlists.some(item => item.kind === 'starred'));
-    const newAccountList = action.type === 'create-playlist' || action.type === 'set-starred' && !starredPlaylist(profile);
+    const pendingAccountList = cloud && 'playlistId' in action && cloud.data.playlists.some(item => item.id === action.playlistId);
+    // An existing device-only Starred list must not swallow a new signed-in favorite while the first sync is pending.
+    const newAccountList = action.type === 'create-playlist' || action.type === 'set-starred';
     if (cloud && action.type !== 'identity' && (cloud.receipt || pendingAccountList || newAccountList)) {
       await cloud.apply({ type: 'playlist', action }); return;
     }
@@ -66,6 +66,8 @@ export function useSingerProfile(guestName?: string, account?: SignedInAccount |
   return {
     profile: cloud && account ? { format: 1 as const, displayName: account.account.name, email: account.account.email, playlists } : profile,
     ready, storageError, deviceProfile: profile, deviceReady: localReady,
+    starReady: cloud ? cloud.ready : localReady,
+    starTarget: cloud ? cloud.data.playlists.find(item => item.kind === 'starred') : starredPlaylist(profile),
     devicePlaylistCount: migrationCount, canImportDevicePlaylists: canImport, importDevicePlaylists,
     devicePlaylistsAvailable: !!cloud && !cloud.receipt && localReady && !!localPlaylists.length,
     saveIdentity: (displayName: string, email: string) => apply({ type: 'identity', displayName, email }),
@@ -152,7 +154,7 @@ export function SingerStarButton({ store, recording, displayName, showLabel }: {
   const [error, setError] = useState('');
   const key = singerRecordingIdentity(recording);
   if (!key) return null;
-  const playlist = store.ready ? starredPlaylist(store.profile) : undefined;
+  const playlist = store.starReady ? store.starTarget : undefined;
   const selected = playlist?.recordings.some(item => singerRecordingIdentity(item) === key) ?? false;
   const label = selected ? `Remove ${recording.title} from starred songs` : `Star ${recording.title}`;
   const toggle = async () => {
@@ -165,7 +167,7 @@ export function SingerStarButton({ store, recording, displayName, showLabel }: {
   return <>
     <button type="button" className="singer-song-star" aria-label={label} aria-pressed={selected}
       title={selected ? label : `Save to ${playlist?.name ?? starredPlaylistName(store.profile.displayName || displayName || '')}`}
-      disabled={!store.ready || working} onClick={() => void toggle()}>
+      disabled={!store.starReady || working} onClick={() => void toggle()}>
       <span aria-hidden="true">{selected ? '★' : '☆'}</span>{showLabel && <span aria-hidden="true"> {selected ? 'Starred' : 'Save'}</span>}
     </button>
     {error && <span role="alert">{error}</span>}

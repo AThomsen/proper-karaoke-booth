@@ -9,6 +9,7 @@ import { mediaPathKey, type StoredMedia } from './store';
 import { isDropboxSnapshot } from './dropbox-media';
 import { validCapturedMetadata } from '../domain/metadata';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
+import { isLocalLyricPairFormat } from '../domain/library-recording-format';
 
 const FORMAT = 'karabooth-configuration-v1';
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -40,15 +41,19 @@ function parseRecording(value: unknown): LocalRecording {
       typeof version.rating !== 'string' || !['clean', 'explicit', 'unrated', 'uncertain'].includes(version.rating) ||
       version.source !== undefined || version.removedFromLibrary !== undefined || version.discoveryOrigin !== undefined || !validLocalKitMetadata(version) ||
       (version.localFormat === 'tpvkit' && (dropbox || win32.extname(media.path).toLowerCase() !== '.tpvkit')) ||
+      (version.localLyricPairFormat !== undefined && (dropbox || version.localFormat !== undefined ||
+        win32.extname(media.path).toLowerCase() !== '.mp4' || !isLocalLyricPairFormat(version.localLyricPairFormat))) ||
       !['djCode', 'trackNumber', 'metadataTemplate'].every(key => version[key] === undefined || text(version[key], 1000)) ||
       version.metadataFields !== undefined && !validCapturedMetadata(version.metadataFields) ||
       version.hostAnnotations !== undefined && !hostAnnotations ||
       !['metadataAmbiguous', 'isDuet'].every(key => version[key] === undefined || typeof version[key] === 'boolean'))
     throw new Error('Invalid local recording in configuration.');
-  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet, releaseDate, localAddedDate, localFormat, localDurationSeconds } = version as Version;
+  const { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataFields, metadataAmbiguous, isDuet, releaseDate,
+    localAddedDate, localFormat, localDurationSeconds, localLyricPairFormat } = version as Version;
   return { version: { id, title, artist, rating, djCode, trackNumber, metadataTemplate, metadataAmbiguous, isDuet,
     ...(releaseDate ? { releaseDate } : {}), ...(localAddedDate ? { localAddedDate } : {}),
     ...(localFormat ? { localFormat, localDurationSeconds } : {}),
+    ...(localLyricPairFormat ? { localLyricPairFormat } : {}),
     ...(metadataFields ? { metadataFields: metadataFields.map(field => ({ ...field })) } : {}),
     ...(hostAnnotations ? { hostAnnotations } : {}) },
     media: { id, path: media.path, fingerprint: media.fingerprint, sourcePath: media.sourcePath as string | undefined, ...(dropbox ? { dropbox } : {}) } };
@@ -120,12 +125,17 @@ export function mergeConfiguration(state: ShowState, config: Configuration, find
   const media: StoredMedia[] = [];
   for (const recording of config.localRecordings) {
     const key = mediaPathKey(recording.media.path);
-    const existingId = byHash.get(recording.media.fingerprint) ?? (recording.media.dropbox ? localPaths : dropboxPaths).get(key);
+    const matchingFingerprint = byHash.get(recording.media.fingerprint);
+    const existingId = matchingFingerprint ?? (recording.media.dropbox ? localPaths : dropboxPaths).get(key);
     const id = existingId ?? (versions.has(recording.version.id) ? randomUUID() : recording.version.id);
     // Older configurations did not save annotations. Preserve current annotations when the field is absent.
-    const currentAnnotations = versions.get(id)?.hostAnnotations;
-    versions.set(id, { ...recording.version, id,
-      ...(recording.version.hostAnnotations === undefined && currentAnnotations ? { hostAnnotations: currentAnnotations } : {}) });
+    const current = versions.get(id);
+    const currentAnnotations = current?.hostAnnotations;
+    const { localLyricPairFormat, ...details } = recording.version;
+    const pairFormat = (!existingId || matchingFingerprint ? localLyricPairFormat : undefined) ?? current?.localLyricPairFormat;
+    versions.set(id, { ...details, id,
+      ...(recording.version.hostAnnotations === undefined && currentAnnotations ? { hostAnnotations: currentAnnotations } : {}),
+      ...(pairFormat ? { localLyricPairFormat: pairFormat } : {}) });
     if (!existingId) { const item = { ...recording.media, id }; media.push(item); remember(item, id); }
   }
   return { state: { ...state, versions: [...versions.values()] }, media };

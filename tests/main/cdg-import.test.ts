@@ -77,7 +77,14 @@ test('CDG/MP3 conversion produces a playable MP4 before committing without chang
     assert.equal(spawnSync('ffmpeg', ['-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libmp3lame', audio], { windowsHide: true }).status, 0);
     await writeFile(cdg, graphics); const original = await readFile(audio);
     let committed = '';
-    const job = new CdgImport(join(dir, 'managed'), (path, fingerprint, metadataPath) => { committed = path; assert.equal(metadataPath, cdg); assert.match(fingerprint, /^[a-f0-9]{64}$/); return 'imported'; });
+    const job = new CdgImport(join(dir, 'managed'), (path, fingerprint, metadataPath, selectedPath, format) => {
+      committed = path;
+      assert.equal(metadataPath, cdg);
+      assert.equal(selectedPath, cdg);
+      assert.equal(format, 'cdg');
+      assert.match(fingerprint, /^[a-f0-9]{64}$/);
+      return 'imported';
+    });
     job.start(cdg);
     while (job.active()) await new Promise(resolve => setTimeout(resolve, 30));
     assert.equal(job.snapshot()?.phase, 'completed', job.snapshot()?.message); assert.ok((await stat(committed)).size > 1000);

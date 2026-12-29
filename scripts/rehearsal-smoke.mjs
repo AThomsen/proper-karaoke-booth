@@ -35,12 +35,12 @@ try {
   const host = await hostWindow(app);
   host.on('pageerror', error => console.error('Host error:', error.message));
   await host.evaluate(() => window.tpv.importFiles('files'));
-  await host.getByRole('listbox', { name: 'Songs' }).getByRole('option').first().waitFor();
+  await host.getByRole('list', { name: 'Songs' }).getByRole('listitem').first().waitFor();
   await host.getByRole('button', { name: 'Singers', exact: true }).click();
   await host.getByLabel('Singer name').fill('Rehearsal singer');
   await host.getByRole('button', { name: 'Add singer' }).click();
   await host.getByRole('button', { name: 'Library', exact: true }).click();
-  await host.getByRole('listbox', { name: 'Songs' }).getByRole('option').first().dblclick();
+  await host.getByRole('list', { name: 'Songs' }).getByRole('listitem').first().dblclick();
   const requestDialog = host.getByRole('dialog', { name: 'Add to Queue' });
   const singerId = (await host.evaluate(() => window.tpv.getState())).singers[0].id;
   await requestDialog.getByRole('combobox').selectOption(singerId);

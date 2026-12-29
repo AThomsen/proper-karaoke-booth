@@ -50,7 +50,7 @@ try {
   let host = await launch();
   await host.evaluate(() => window.tpv.importFiles('files'));
   await waitForHostCondition(host, async () => (await window.tpv.imports.status())?.phase === 'completed');
-  await host.getByRole('listbox', { name: 'Songs' }).getByRole('option').first().dblclick();
+  await host.getByRole('list', { name: 'Songs' }).getByRole('listitem').first().dblclick();
   const dialog = host.getByRole('dialog', { name: 'Add to Queue', exact: true });
   assert.equal(await dialog.getByRole('combobox').inputValue(), '');
   assert.equal(await dialog.getByRole('button', { name: 'Add to Queue', exact: true }).isEnabled(), true);
@@ -62,7 +62,7 @@ try {
   await host.locator('[data-queue-list]').getByText('Unassigned', { exact: true }).waitFor();
   assert.equal((await host.evaluate(() => window.tpv.command({ type: 'addSinger', singer: { id: 'optional-manual', name: 'Named Singer' } }))).ok, true);
   const edit = async singerId => {
-    await host.locator('[data-queue-list] [role="option"]').first().click({ button: 'right' });
+    await host.locator('[data-queue-row]').first().click({ button: 'right' });
     await host.getByRole('menuitem', { name: 'Edit track or singer…', exact: true }).click();
     const editor = host.getByRole('dialog', { name: 'Edit Queued Request', exact: true });
     await editor.getByRole('combobox').first().selectOption(singerId ?? '');

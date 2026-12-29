@@ -39,3 +39,14 @@ test('BPM and Key are optional library fields while saved selections are preserv
   assert.ok(!DEFAULT_LIBRARY_RESULT_FIELDS.includes('bpm') && !DEFAULT_LIBRARY_RESULT_FIELDS.includes('key'));
   assert.deepEqual(parseLibraryResultFields(['title', 'bpm', 'key']), ['title', 'bpm', 'key']);
 });
+
+test('Format is opt-in and does not replace an existing filename metadata column', () => {
+  assert.ok(!DEFAULT_LIBRARY_RESULT_FIELDS.includes('format'));
+  const selected = ['title', 'source', 'format', 'custom:format'];
+  assert.deepEqual(parseLibraryResultFields(selected), selected);
+  const columns = libraryColumns([], parseLibraryResultFields(selected));
+  assert.deepEqual(columns.filter(column => selected.slice(2).includes(column.id)), [
+    { id: 'format', label: 'Format' }, { id: 'custom:format', label: 'Format (filename metadata)' },
+  ]);
+  assert.deepEqual(activeLibrarySort(cycleLibrarySort('import-oldest', 'format')), { field: 'format', direction: 'asc' });
+});

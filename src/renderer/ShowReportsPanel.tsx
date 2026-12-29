@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { HistoryEntry } from '../domain/collections';
 import type { ShowReportDetails, ShowReportPage, ShowReportPeriod } from '../domain/show-reports';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 
 export type ShowReportsBridge = {
   page: (period: ShowReportPeriod, page: number) => Promise<ShowReportPage>;
@@ -11,7 +13,11 @@ const formats = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const minutes = (ms: number) => formats.format(ms / 60_000);
 
-export function ShowReportsPanel({ bridge }: { bridge: ShowReportsBridge | undefined }) {
+export function ShowReportsPanel({ bridge, history, onOpenTrack }: {
+  bridge: ShowReportsBridge | undefined;
+  history?: readonly HistoryEntry[];
+  onOpenTrack?: OpenHostTrack;
+}) {
   const [period, setPeriod] = useState<ShowReportPeriod>('all');
   const [page, setPage] = useState(0);
   const [data, setData] = useState<ShowReportPage | null>(null);
@@ -23,6 +29,7 @@ export function ShowReportsPanel({ bridge }: { bridge: ShowReportsBridge | undef
   const [trackError, setTrackError] = useState(false);
   const [finishError, setFinishError] = useState(false);
   const [ending, setEnding] = useState(false);
+  const versionsByGeneration = useMemo(() => new Map(history?.map(item => [item.generationId, item.versionId])), [history]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -88,7 +95,10 @@ export function ShowReportsPanel({ bridge }: { bridge: ShowReportsBridge | undef
             {expanded && (trackError ? <p role="status">Could not read the songs. Try refreshing.</p> :
               !details ? <p role="status">Loading songs…</p> : <>
                 <ul aria-label="Songs played">
-                  {details.tracks.map(track => <li key={track.id}><strong>{track.title}</strong>{track.artist ? ` · ${track.artist}` : ''} · <code>{track.songId}</code></li>)}
+                  {details.tracks.map(track => <li key={track.id}>
+                    <strong><HostTrackTitle track={{ versionId: versionsByGeneration.get(track.id), title: track.title, artist: track.artist }}
+                      onOpen={onOpenTrack} /></strong>{track.artist ? ` · ${track.artist}` : ''} · <code>{track.songId}</code>
+                  </li>)}
                 </ul>
                 <ReportPaging page={details.page} count={details.pageCount} change={setTrackPage} label="Songs" />
               </>)}

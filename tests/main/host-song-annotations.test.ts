@@ -86,7 +86,7 @@ test('annotations survive another edit, verified relink, reopen and private conf
     assert.deepEqual(mergeConfiguration(current, legacy, id => store!.media(id)).state.versions[0].hostAnnotations, annotations);
 
     const cliLibrary = (text: string) => projectControlLibrary(current, current.versions, { text, cursor: null, limit: 50 }).items;
-    assert.deepEqual(cliLibrary(''), [{ id: song.id, title: 'Edited title', artist: song.artist, rating: 'unrated', source: 'local' }]);
+    assert.deepEqual(cliLibrary(''), [{ id: song.id, title: 'Edited title', artist: song.artist, rating: 'unrated', source: 'local', format: 'unknown' }]);
     assert.deepEqual(cliLibrary('warm up'), []);
 
     const remote = store.openRemoteQueue(() => DEFAULT_SETTINGS, next => { current = next; });

@@ -78,6 +78,8 @@ Set **Preferences → Queue & Rooms → Queue Management → Automatically play 
 
 ## Search the Library
 
+Click or keyboard-activate a track title in Song Library, Singer Rotation, the transport, requests or Collections to open its recording details. The details use the exact recording and offer its available actions, such as **Add to Queue**, **Add to Playlist**, or **Edit Metadata**. History can still show the title and artist after a recording is removed. **Escape** or **Close** returns to the title. In Song Library, you can also focus a row and press **Enter**, or double-click its noninteractive area, to add the recording to the queue.
+
 Click an **Artist** or **Brand**, or right-click a song and choose **From the Same Artist** or **From the Same Brand**. This clears the song search, tag and song filters. Browse starts across all enabled sources, and the source picker can narrow the current browse. Typing a new search restores your saved source selection. Source availability, account access, and show policy still apply.
 
 Brand browse finds saved recordings and pages through matching Karaoke Nerds recordings when a creator identifier is available. For streaming catalogs that offer text search only, it also keeps matching results from your preceding search.
@@ -110,6 +112,14 @@ Drag the separators between the sidebar, library and Host Queue, or between the 
 
 Open **Window → Panels** to show or hide the Navigation Sidebar, Library Explorer, Song Queue, Preview Container or Playback Controls. These choices persist across launches. **Reset Visible Panels** shows all five. **Save Current View** keeps the current panel visibility, sizes, and preview position in a named view. Switch views in **Preferences → Appearance → Workspace layout**. **Find Song** restores the sidebar and library if you hid them.
 
+## Account Songbook
+
+Open **Collections → Account Songbook** or **View → Account Songbook** and sign in with the same email or username and password you use in KaraBooth on your phone. Starred songs and playlists saved to that account appear on the desktop. Click **Refresh** to check for a change immediately, or keep the view open to refresh automatically.
+
+Choose a playlist and use **Add to Queue** when this library has an exact recording or the downloaded Karaoke Nerds catalog confirms the video saved on your phone. For a newly published catalog, choose **Refresh** after Discover finishes updating. Choose the singer and submit the request through the usual queue dialog. If the exact recording is unavailable or was saved in another room without a portable recording ID, use **Find in Library** and choose the version you want. KaraBooth matches a room-only reference directly only while the same room is active on this host.
+
+Edit account playlists in **My Music** on your phone. Device-only playlists first need **Import Device Playlists** after Account Sync connects. **Singer Playlists** belongs to the local show and is separate from your account. Show saves, exports and guest views do not include your account Songbook. On a shared desktop, leave **Remember on this computer** off and sign out when you finish.
+
 ## Latest Tracks
 
 Open **Collections → Latest Tracks** to browse new recordings by provider, newest first in each group. **Preferences → Library & Sources → Latest Tracks** controls how many calendar days count as new. The default is 30 days. Set the window to 0 to hide new-track badges and clear the view.
@@ -118,11 +128,27 @@ KaraBooth prefers a full release date captured by a filename template or embedde
 
 A completed performance or adding a track to a regular playlist or KJ Picks removes its **New** badge and its Latest Tracks entry. Removing it from that playlist does not restore the badge. The automatic **Imported** grouping leaves the badge intact.
 
+## Filesystem sources
+
+Go to **Sources → Filesystem**. **Add Files…** accepts individual recordings and **Add Folder…** scans the selected folder and all subfolders. Include MP4 and TPV Kit files, CDG with a matching MP3, LRC with matching audio or a ZIP containing one CD+G pair. [Filename rules](metadata-templates.md) run as each track enters the library.
+
+**Manage Files and Folders…** lists your recordings and source directories. Search for a file or folder and choose **Remove…** or **Remove Folder…**. The folder count in this list covers files directly inside it. The confirmation includes all subfolders. To remove a parent containing only nested folders, choose **Remove Folder…** in Sources or File and select that parent. You can also right-click a local song and choose **Remove Containing Folder…**.
+
+Check the path and count. Finish or remove any affected queue entries first. **Remove from Library** keeps the files on disk and preserves performance history. You can add them again later.
+
+[Filesystem controls](qa/screenshots/desktop-sources-files-night.png) · [Folder manager](qa/screenshots/desktop-files-folders-night.png)
+
 ## Discover
 
-Open **Collections → Discover** to browse the published, reviewed Karaoke Nerds catalog. Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
+Open **Collections → Discover** or **View → Discover**. Expand **Catalog** and choose **My library** to see only saved recordings. **Refresh** and **View → Refresh Discover Metadata** check for updated metadata. The app checks on startup and every six hours while open. It rematches your library after imports or edits. The public catalog is downloaded in verified parts. Your titles, paths and playlists stay on this computer during matching.
 
-**Most listened to** uses ListenBrainz listener counts for the linked original recording and shows total listens with their source. **Most sung here** uses completed performances from the last 90 days on this installation. Original BPM and keys describe the original recording. The karaoke video's tempo and key may differ. **Unclassified** shows reviewed songs whose genre, style and mood remain unknown.
+Matches use the exact video ID or a unique artist and title. For an otherwise unclassified file, a consistent artist match can supply a genre or style. KaraBooth labels artist and release tags and keeps mood estimates specific to the original recording. A missing or ambiguous match can leave some fields blank. Expand **Catalog** to check coverage. A saved edition remains usable when the server is offline. Disabling Karaoke Nerds stops catalog downloads and hides its recordings.
+
+[Catalog and filters](qa/screenshots/desktop-discover-catalog-night.png) · [Library matches](qa/screenshots/desktop-discover-library-night.png)
+
+Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
+
+**Most listened to** uses ListenBrainz listener counts for the linked original recording and shows total listens with their source. **Most sung here** uses completed performances from the last 90 days on this installation. Original BPM and keys describe the original recording. The karaoke video's tempo and key may differ. **Unclassified** shows songs whose genre, style and mood remain unknown.
 
 When available, recording options show the full producer code, duration and verified karaoke arrangement tempo and key separately from the original recording.
 
@@ -172,7 +198,7 @@ The larger sidebar links put **Library**, **Collections** and **Sources** first.
 
 Choose **Import Songs** in the Song Library toolbar, then choose files or a folder. Booth detects MP4 videos, CD+G and LRC pairs, and ZIPs containing one MP3/CDG pair. Folder imports scan subfolders. An explicitly selected audio file needs matching lyrics. CD+G and LRC conversion requires FFmpeg, and LRC also uses FFprobe. The **File** menu and keyboard shortcuts still offer direct entry points. **File → Save Session As…** saves the show database. Back up song media and preferences separately.
 
-Right-click a local song and select **Remove from Library**. Use **Manage library files and folders** in the Song Library toolbar to review indexed songs or folders, import more media, and remove entries. Confirm the song count before removing a folder. The **Review Missing Files** warning icon appears when a scan finds missing media. It also lets you remove a missing song or its saved parent folder. Booth keeps all source files and performance history. Removed songs no longer appear in playlists, and Booth asks you to finish or remove any queued or active requests before removing their media entries.
+Right-click a local song and select **Remove from Library**. Use **Manage library files and folders** in the Song Library toolbar to review indexed songs or folders, import more media, and remove entries. Confirm the song count before removing a folder. The **Review Missing Files** warning icon appears when a scan finds missing media. It also lets you remove a missing song or its saved parent folder. Booth keeps all source files and performance history. For CD+G archives, the initial import reads the song name inside the ZIP. Filename preview skips these archives so the archive name cannot overwrite the song title. Removed songs no longer appear in playlists, and Booth asks you to finish or remove any queued or active requests before removing their media entries.
 
 New CD+G and LRC conversions retain their original source folder and filename so that folder removal and filename sorting include them. Remove an older converted song from its individual row if it was imported before Booth recorded its original location.
 
@@ -254,6 +280,8 @@ Songs added earlier from a Dropbox-synced folder stay in **Filesystem** with the
 The Song Library opens without tracks until you search or choose sources to browse. Open **Source** to select one or more catalogs, including **Filesystem** for imported tracks. Booth remembers your selections on restart. With the filter cleared, typing searches all enabled sources and shows YouTube for songs without another visible match. Online catalogs need a search term to find new tracks. The source switches in Preferences control which providers can contribute results.
 
 Open the caret at the end of the results header or right-click a heading to choose columns or restore the defaults. Booth remembers the selection. Click a heading to cycle ascending, descending and import order. The library starts with **Date Added ↓**, and unknown dates appear last. Set your starting order in **Preferences → Library & Sources → Search Results → Default song sort**. The toolbar’s reset icon restores that order and clears the search and filters. Choose **Filename** in **Sort** to order local tracks by their original filenames, or enable that column to sort directly from its heading. A value Booth could not read sorts after known values. YouTube shows its channel name in **Source** and uses its publication date when available.
+
+Enable **Format** in the column picker to see **Video/MP4**, **CDG/MP3**, **LRC/MP3** or the paired audio type such as **LRC/FLAC**, **KIT** for KaraFun, and **TPVKIT** for KaraStudio. Older imports may show **LRC** or **Lyric pair** when the stored selection leaves the audio or lyric type uncertain. Hover or focus a format for details. Select **TPVKIT** to open the KaraStudio downloads page. [KaraStudio downloads](https://release.thepropervolume.com/studio/)
 
 Choose **Filter → Duets** to show recordings marked with a **Duet** badge. KaraBooth uses the KaraFun catalog flag when available, and you can mark saved recordings as duets in **Edit Metadata**. A saved host choice takes priority. The filter works on saved songs and on the current KaraFun search results.
 

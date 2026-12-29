@@ -12,6 +12,7 @@ import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/
 // reach unrelated main-process capabilities; main still validates every call.
 contextBridge.exposeInMainWorld('tpv', {
   applause: { trigger: () => ipcRenderer.invoke('host:applause-trigger') },
+  openKaraStudio: () => ipcRenderer.invoke('host:open-karastudio'),
   openProviderPlans: (provider: 'karafun' | 'partytyme') => ipcRenderer.invoke('host:provider-plans', provider),
   partyTyme: {
     status: () => ipcRenderer.invoke('host:partytyme-status'),
@@ -204,6 +205,9 @@ contextBridge.exposeInMainWorld('tpv', {
   restoreShow: () => ipcRenderer.invoke('host:restore-show'),
   retryBackupCleanup: () => ipcRenderer.invoke('host:backup-cleanup'),
   getCollections: () => ipcRenderer.invoke('host:get-collections'),
+  desktopSongbookRefresh: () => ipcRenderer.invoke('host:desktop-songbook-refresh'),
+  desktopSongbookSignIn: (input: unknown) => ipcRenderer.invoke('host:desktop-songbook-sign-in', input),
+  desktopSongbookSignOut: () => ipcRenderer.invoke('host:desktop-songbook-sign-out'),
   saveDiscoveredKjPick: (recording: unknown) => ipcRenderer.invoke('host:save-discovered-kj-pick', recording),
   exportPlaylist: (id: string) => ipcRenderer.invoke('host:export-playlist', id),
   previewPlaylist: () => ipcRenderer.invoke('host:preview-playlist'),
@@ -221,7 +225,7 @@ contextBridge.exposeInMainWorld('tpv', {
   cancelMediaReview: (id: string) => ipcRenderer.invoke('host:cancel-media-review', id),
   getSettings: () => ipcRenderer.invoke('host:get-settings'),
   getLatestCommunityTracks: (cursor?: string) => ipcRenderer.invoke('host:latest-community-tracks', cursor),
-  getCatalogDiscover: () => ipcRenderer.invoke('host:catalog-discover') as Promise<import('../domain/discover').DiscoverResult>,
+  getCatalogDiscover: (query: import('../domain/discover').DiscoverQuery) => ipcRenderer.invoke('host:catalog-discover', query) as Promise<import('../domain/discover').DiscoverResult>,
   searchCommunityCatalog: (query: string, cursor?: string, filter?: import('../domain/catalog-browse').CatalogBrowseFilter) =>
     ipcRenderer.invoke('host:karaokenerds-search', query, cursor, filter),
   getProviderCatalogStatus: () => ipcRenderer.invoke('host:provider-catalog-status'),

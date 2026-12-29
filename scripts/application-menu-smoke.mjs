@@ -84,9 +84,9 @@ try {
   await click(['Edit', 'Preferences…']);
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
   await preferences.waitFor();
-  await click(['File', 'Import Video…'], false);
+  await click(['File', 'Import Files…'], false);
   await preferences.getByRole('button', { name: 'Cancel', exact: true }).click();
-  for (const [label, title] of [['Import Video…', 'Import karaoke files'], ['Import Folder…', 'Import karaoke folder'],
+  for (const [label, title] of [['Import Files…', 'Import karaoke files'], ['Import Folder…', 'Import karaoke folder'],
     ['Import CD+G / LRC / ZIP…', 'Import CD+G, LRC or ZIP']]) {
     phase = label;
     await click(['File', label]);
@@ -221,10 +221,11 @@ try {
   await check(() => globalThis.menuQa.external.length === 1);
 
   await click(['Help', "What's New"]);
-  await click(['Help', 'Get KaraBooth for Mobile…']);
+  await click(['Help', 'Resources', 'Download Mobile App']);
+  await click(['Help', 'Resources', 'Download KaraStudio Desktop App']);
   assert.deepEqual(await app.evaluate(() => globalThis.menuQa.external), [
     'https://thepropervolume.com/', 'https://release.thepropervolume.com/booth/latest/RELEASE_NOTES.md',
-    'https://release.thepropervolume.com/booth/#mobile',
+    'https://release.thepropervolume.com/booth/#mobile', 'https://release.thepropervolume.com/studio/',
   ]);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
   phase = 'saved view after a restart';

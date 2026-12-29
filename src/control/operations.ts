@@ -4,10 +4,12 @@ import { TRACK_ADJUSTMENT_LIMITS, type TrackAdjustmentScope } from '../shared/tr
 import { ControlError } from './protocol';
 
 export const CONTROL_READ_OPERATIONS = [
-  'playback.status', 'bumper.status', 'tempo.status', 'key.status', 'singers.list', 'cache.status', 'providers.status', 'reports.list', 'reports.tracks', 'update.status',
+  'playback.status', 'bumper.status', 'tempo.status', 'key.status', 'singers.list', 'cache.status', 'providers.status', 'reports.list', 'reports.tracks', 'update.status', 'songbook.status',
 ] as const;
 export const CONTROL_DESKTOP_OPERATIONS = [...incidentActions,
-  'controller.status', 'controller.settings', 'controller.open', 'controller.copy-url', 'home-assistant.edit', 'home-assistant.entities', 'home-assistant.reload', 'shortcuts.set', 'shortcuts.reset', 'update.check', 'update.download'] as const;
+  'library.sources', 'library.files', 'library.add-files', 'library.add-folder', 'library.remove-file', 'library.remove-folder',
+  'library.discover', 'library.refresh', 'resources.mobile', 'resources.studio',
+  'controller.status', 'controller.settings', 'controller.open', 'controller.copy-url', 'home-assistant.edit', 'home-assistant.entities', 'home-assistant.reload', 'shortcuts.set', 'shortcuts.reset', 'songbook.open', 'update.check', 'update.download'] as const;
 export const CONTROL_PLAYBACK_OPERATIONS = ['playback.play', 'playback.pause', 'playback.stop', 'playback.skip', 'playback.restart', 'playback.seek',
   'playback.rewind', 'playback.forward', 'playback.mute', 'playback.volume-up', 'playback.volume-down',
   'bumper.on', 'bumper.off', 'bumper.toggle', 'key.set', 'key.reset', 'key.save', 'key.check', 'tempo.set', 'tempo.reset', 'tempo.save', 'tempo.check'] as const;

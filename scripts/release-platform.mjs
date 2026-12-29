@@ -59,7 +59,7 @@ export async function verifyPackagedPlatform(repo, platform, version, commit) {
     const extract = name => asar.extractFile(archive, name.replaceAll('/', process.platform === 'win32' ? '\\' : '/'));
     assert.equal(JSON.parse(extract('package.json').toString()).version, version);
     const cliProvenance = controlCliBuildMetadata(repo, commit);
-    for (const entry of ['main/index', 'preload/index', 'preload/queue-display', 'preload/event-logs', 'control']) {
+    for (const entry of ['main/index', 'main/discover-worker', 'preload/index', 'preload/queue-display', 'preload/event-logs', 'control']) {
       const source = entry === 'control' ? 'src/control/entry.ts' : `src/${entry}.ts`;
       const result = await build({ entryPoints: [join(repo, source)], bundle: true, platform: 'node', format: 'cjs', target: 'node24', write: false,
         ...(entry === 'control' ? {} : { external: ['electron', 'cpu-features', '*.node'] }),

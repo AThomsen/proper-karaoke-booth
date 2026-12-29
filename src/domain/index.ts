@@ -13,6 +13,7 @@ import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-
 import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
   type SongOffer, type SongInvitation, type SongInvitationMode } from './song-offers';
 import { validTrackDate } from './latest-tracks';
+import { isLocalLyricPairFormat, type LocalLyricPairFormat } from './library-recording-format';
 import { sourceForVersion } from './source-visibility';
 import { availableSingerName } from './singer-names';
 import { isSingerRequestAdjustments, supportsPlaybackAdjustments, type SingerRequestAdjustments } from '../shared/track-adjustments';
@@ -25,7 +26,8 @@ export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
   metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations;
-  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit'; localDurationSeconds?: number };
+  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit'; localDurationSeconds?: number;
+  localLyricPairFormat?: LocalLyricPairFormat };
 
 /** Portable kits are local media with a bounded manifest duration. */
 export function validLocalKitMetadata(version: { source?: unknown; localFormat?: unknown; localDurationSeconds?: unknown }): boolean {
@@ -327,6 +329,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
           (v.metadataAmbiguous !== undefined && typeof v.metadataAmbiguous !== 'boolean') || (v.metadataTemplate !== undefined && typeof v.metadataTemplate !== 'string') ||
           (v.metadataFields !== undefined && !validCapturedMetadata(v.metadataFields)) ||
           !validTrackDate(v.releaseDate) || !validTrackDate(v.localAddedDate) || v.source !== undefined && v.localAddedDate !== undefined || !validLocalKitMetadata(v) ||
+          (v.localLyricPairFormat !== undefined && (v.source !== undefined || v.localFormat !== undefined || !isLocalLyricPairFormat(v.localLyricPairFormat))) ||
           (v.hostAnnotations !== undefined && (v.source !== undefined || !annotations)) ||
           (v.isDuet !== undefined && typeof v.isDuet !== 'boolean') || v.removedFromLibrary !== undefined || (v.discoveryOrigin !== undefined && (v.discoveryOrigin !== 'karaokenerds' || v.source?.provider !== 'youtube'))) reject('INVALID', 'Invalid version');
       else if (v.source?.provider === 'singa') reject('NOT_AVAILABLE', 'Singa browser turns have been retired.');

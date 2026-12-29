@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readSettings, writeSettings } from '../../src/main/settings';
-import { readInstallerProfileDefaults, saveInstallerProfileDefaults } from '../../src/main/installer-profile-defaults';
+import { readInstallerProfileDefaults, saveInstallerProfileDefaults, saveInstallerPhotoChoice } from '../../src/main/installer-profile-defaults';
 import { DEFAULT_SETTINGS, nextAccentColor, SETTINGS_VERSION, parseSettings } from '../../src/domain/settings';
 import { DEFAULT_LIBRARY_RESULT_FIELDS } from '../../src/domain/library-result-fields';
 
@@ -207,4 +207,20 @@ test('retired built-in tracks migrate to Bumper De Sofá and other choices are p
       assert.equal(readSettings(path).autoBumperTrackId, expected);
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('interactive Windows upgrades can change either photo mode once without changing analytics or overwriting a later choice', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'booth-setup-photo-'));
+  const path = join(dir, 'settings.json');
+  try {
+    const before = writeSettings(path, { ...DEFAULT_SETTINGS, photoReviewRequired: true, shareIncidents: false, masterVolume: 0.45 });
+    saveInstallerPhotoChoice(dir, false);
+    assert.deepEqual(readSettings(path), { ...before, photoReviewRequired: false });
+    assert.deepEqual(readSettings(path), { ...before, photoReviewRequired: false });
+    saveInstallerPhotoChoice(dir, true);
+    assert.deepEqual(readSettings(path), before);
+    saveInstallerPhotoChoice(dir, false);
+    writeSettings(path, { ...before, masterVolume: 0.5 });
+    assert.equal(readSettings(path).photoReviewRequired, true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

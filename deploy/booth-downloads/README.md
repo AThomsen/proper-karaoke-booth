@@ -89,3 +89,9 @@ Run the shared importer's security tests and `python3 deploy/booth-downloads/tes
 
 Pillow is an operator-only validation tool, never an app dependency. Its pinned official wheel retains the included Pillow and bundled-library licenses in the private decoder directory. No third-party decoder code is committed or added to app packages.
 
+
+### Mobile store badges and preview visibility
+
+Install `assets/app-store.svg` and `assets/google-play.png` unchanged alongside `releases.css` under the public `/assets/` directory before deploying the renderer. They are the [Apple-provided download badge](https://developer.apple.com/assets/elements/badges/download-on-the-app-store.svg) and the [Google Play download badge](https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png). Apple and Google retain their respective trademarks. Use these assets only for the corresponding listings. See [Apple’s badge guidance](https://developer.apple.com/app-store/marketing/guidelines/) and [Google Play resources](https://play.google.com/intl/en_us/badges/).
+
+The stable landing page links to a preview only when the current beta landing page references a valid beta manifest whose numeric installer version and target release are both strictly newer than stable. The target is the version in the beta tag. This keeps older builds out of the upgrade path. Direct historical beta URLs remain available.

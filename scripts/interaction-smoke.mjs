@@ -132,21 +132,21 @@ try {
   await addSinger.getByRole('button', { name: 'Add singer', exact: true }).click();
   const singer = (await untilState(state => state.singers.some(s => s.name === 'QA Singer'), 'singer creation')).singers.find(s => s.name === 'QA Singer');
   await host.getByRole('button', { name: 'Library', exact: true }).click();
-  const songs = host.getByRole('listbox', { name: 'Songs' });
+  const songs = host.getByRole('list', { name: 'Songs' });
   // Search the actual filename extension, which is not part of the song metadata.
   const librarySearch = host.getByRole('searchbox', { name: 'Search library' });
   await waitForHostCondition(host, async () => Object.values(await window.tpv.getLibraryFilenames()).some(name => name.endsWith('.mp4')));
   await librarySearch.fill('.mp4');
-  await songs.getByRole('option').filter({ hasText: 'Popular' }).waitFor();
+  await songs.getByRole('listitem').filter({ hasText: 'Popular' }).waitFor();
   await host.getByRole('combobox', { name: 'Filter songs' }).selectOption('missing-artist');
   await host.getByText('No matching songs.', { exact: true }).waitFor();
   await host.getByRole('combobox', { name: 'Filter songs' }).selectOption('all');
   await host.getByRole('combobox', { name: 'Sort songs' }).selectOption('title-asc');
   await librarySearch.clear();
-  const songRow = songs.getByRole('option').filter({ hasText: 'Popular' });
+  const songRow = songs.getByRole('listitem').filter({ hasText: 'Popular' });
   await songRow.click();
-  await host.waitForFunction(() => [...document.querySelectorAll('[role="listbox"][aria-label="Songs"] [role="option"][aria-selected="true"]')].some(row => row.textContent?.includes('Popular')));
-  assert.equal(await songRow.getAttribute('aria-selected'), 'true', 'Single-click must select the song.');
+  await host.waitForFunction(() => [...document.querySelectorAll('[data-song-result][aria-current="true"]')].some(row => row.textContent?.includes('Popular')));
+  assert.equal(await songRow.getAttribute('aria-current'), 'true', 'Single-click must select the song.');
   await songRow.dblclick();
   await host.getByRole('dialog', { name: 'Add to Queue' }).waitFor({ state: 'visible' });
   await host.keyboard.press('Control+f');
@@ -180,8 +180,8 @@ try {
   };
   await requestSong();
   await untilState(state => state.requests.some(r => r.status === 'staged'), 'automatically prepared request');
-  const rotation = host.getByRole('listbox', { name: 'Singer Rotation' });
-  const queued = rotation.getByRole('option').filter({ hasText: 'QA Singer' });
+  const rotation = host.getByRole('list', { name: 'Singer Rotation' });
+  const queued = rotation.getByRole('listitem').filter({ hasText: 'QA Singer' });
   await queued.click();
   await songRow.click();
   await host.keyboard.press('Delete');
@@ -289,7 +289,7 @@ try {
   assert.equal(await host.getByRole('button', { name: 'Play/Pause', exact: true }).isDisabled(), true, 'The inter-song interval must block starting the next song.');
   await host.waitForFunction(() => !document.querySelector('button[aria-label="Play/Pause"]')?.disabled, null, { timeout: 5000 });
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null, 'With automatic advancement explicitly disabled, ending the interval must not autoplay.');
-  await host.getByRole('button', { name: 'Playlists', exact: true }).click();
+  await host.getByRole('button', { name: 'Collections', exact: true }).click();
   await host.getByRole('button', { name: 'History', exact: true }).click();
   await host.getByText('QA Singer', { exact: false }).last().waitFor();
   const collections = await host.evaluate(() => window.tpv.getCollections());

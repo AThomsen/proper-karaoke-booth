@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { BulkCacheStatus } from '../main/karaokenerds-desktop-cache';
 import type { YouTubeDownloadProgress } from '../main/youtube-download';
 import type { CacheUsage } from '../domain/media-cache';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import { HostNotice } from './HostNotice';
 
 export type YouTubeDownloadStatus = {
@@ -31,7 +32,8 @@ export type YouTubeDownloadBridge = {
   cacheUsage(): Promise<CacheUsage>;
 };
 
-export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId, onHideBulk, onViewCacheSettings, onViewCacheDetails }: {
+export function YouTubeDownloadsPanel({ onOpenTrack, bridge, onCached, onStatus, hiddenBulkId, onHideBulk, onViewCacheSettings, onViewCacheDetails }: {
+  onOpenTrack?: OpenHostTrack;
   bridge: YouTubeDownloadBridge;
   onCached(ids: string[]): void;
   onStatus?(value: YouTubeDownloadStatus | null): void;
@@ -119,7 +121,7 @@ export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId
       </>}
       {waiting > 0 && <details>
         <summary>{waiting} video{waiting === 1 ? '' : 's'} waiting</summary>
-        <ul>{queue?.waitingVideos?.slice(0, 5).map(video => <li key={video.versionId}>{video.title}
+        <ul>{queue?.waitingVideos?.slice(0, 5).map(video => <li key={video.versionId}><HostTrackTitle track={video} onOpen={onOpenTrack} />
           <div className="host-notice__actions"><button className="link" type="button" aria-label={'Cancel download for ' + video.title}
             onClick={() => act(() => bridge.cancel(video.versionId), 'Could not cancel the waiting download.')}>Cancel download</button></div>
         </li>)}</ul>
@@ -131,7 +133,7 @@ export function YouTubeDownloadsPanel({ bridge, onCached, onStatus, hiddenBulkId
       {failures.length === 1 ? <div className="host-notice__actions"><button type="button" className="link" disabled={queue?.blocked}
         onClick={() => act(() => bridge.start(failures[0].versionId), 'Could not retry the download.')}>Retry download</button></div> :
         <details><summary>View failed downloads</summary><ul>{failures.map(failure => <li key={failure.versionId}>
-          {failure.title || 'Video'} · {failure.message}
+          <HostTrackTitle track={{versionId:failure.versionId, title:failure.title || 'Video'}} onOpen={onOpenTrack} /> · {failure.message}
           <div className="host-notice__actions"><button type="button" className="link" disabled={queue?.blocked}
             aria-label={'Retry download for ' + (failure.title || 'video')}
             onClick={() => act(() => bridge.start(failure.versionId), 'Could not retry the download.')}>Retry download</button></div>

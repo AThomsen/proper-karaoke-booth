@@ -37,7 +37,7 @@ export const SHOW_MENU_SETTING_KEYS = [...liveQueueSettings, ...betweenSongsSett
 export type ShowMenuSettingKey = typeof SHOW_MENU_SETTING_KEYS[number];
 export type ShowMenuSettings = Partial<Record<ShowMenuSettingKey, boolean>>;
 
-export type ApplicationMenuAction = AppAction | 'viewLiveController' | 'copyControllerUrl' | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
+export type ApplicationMenuAction = AppAction | 'viewLiveController' | 'copyControllerUrl' | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'getKaraStudio' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
   'viewEventLogs' | 'toggleEventLogs' | 'endShow' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' |
   { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction } |
   { type: 'toggleShowSetting'; key: ShowMenuSettingKey };
@@ -140,9 +140,12 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' },
   ] });
   result.push({ label: 'File', submenu: [
-    shortcutItem('Import Video…', 'importVideo', fileEnabled && !context.videoImportBlocked),
+    shortcutItem('Import Files…', 'importVideo', fileEnabled && !context.videoImportBlocked),
     shortcutItem('Import Folder…', 'importDirectory', fileEnabled && !context.videoImportBlocked),
     shortcutItem(`${KARAOKE_PAIR_IMPORT_LABEL}…`, 'importCdg', fileEnabled),
+    { type: 'separator' },
+    { label: 'Manage Files and Folders…', enabled: fileEnabled, click: () => dispatch('manageFiles') },
+    { label: 'Remove Folder…', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('removeFolder') },
     { type: 'separator' },
     shortcutItem('Save Session As…', 'backupShow', fileEnabled),
     shortcutItem('Load Session…', 'restoreShow', fileEnabled),
@@ -177,6 +180,9 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   ] });
   result.push({ label: 'View', submenu: [
     { label: 'My Sources', enabled: fileEnabled, click: () => dispatch('showSources') },
+    { label: 'Account Songbook', enabled: fileEnabled, click: () => dispatch('showAccountSongbook') },
+    { label: 'Discover', enabled: fileEnabled, click: () => dispatch('showDiscover') },
+    { label: 'Refresh Discover Metadata', enabled: fileEnabled, click: () => dispatch('refreshDiscover') },
     { type: 'separator' },
     { label: 'Appearance', enabled: !context.busy, submenu: [
       shortcutItem('Appearance Settings…', 'appearance'),
@@ -262,7 +268,10 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' },
     { label: "What's New", click: () => dispatch('whatsNew') },
     { label: 'Check for Updates', enabled: !context.modal, click: () => dispatch('checkDesktopUpdate') },
-    { label: 'Get KaraBooth for Mobile…', enabled: !context.modal, click: () => dispatch('getMobileApp') },
+    { label: 'Resources', enabled: !context.modal, submenu: [
+      { label: 'Download Mobile App', enabled: !context.modal, click: () => dispatch('getMobileApp') },
+      { label: 'Download KaraStudio Desktop App', enabled: !context.modal, click: () => dispatch('getKaraStudio') },
+    ] },
     { type: 'separator' },
     about,
     { label: `About ${BOOTH_PUBLISHER_NAME}`, enabled: !context.modal, click: () => dispatch('aboutPublisher') },

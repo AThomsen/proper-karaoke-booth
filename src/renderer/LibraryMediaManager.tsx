@@ -3,13 +3,14 @@ import type { Version } from '../domain';
 import type { ImportSelection } from '../domain/import-job';
 import type { LibraryMediaEntry, LibraryMediaRemoval } from '../domain/media-review';
 import { ImportPanel, type ImportBridge } from './ImportPanel';
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import '../styles/library-media-manager.scss';
 
 type ActionResult = { ok: boolean; cancelled?: boolean; error?: string; notice?: string };
 type ManagerBridge = { getLibraryMediaEntries(): Promise<LibraryMediaEntry[]>; imports: ImportBridge };
 const PAGE_SIZE = 40;
 
-export function LibraryMediaManager({ bridge, versions, refresh, importing, fileOperation, onAdd, onRemove, onClose }: {
+export function LibraryMediaManager({ bridge, versions, refresh, importing, fileOperation, onAdd, onRemove, onOpenTrack, onClose }: {
   bridge: ManagerBridge;
   versions: readonly Version[];
   refresh: number;
@@ -17,6 +18,7 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
   fileOperation: boolean;
   onAdd(kind: ImportSelection): Promise<ActionResult>;
   onRemove(input: LibraryMediaRemoval): Promise<ActionResult>;
+  onOpenTrack?: OpenHostTrack;
   onClose(): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -98,9 +100,10 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
         <button type="button" aria-pressed={tab === 'songs'} onClick={() => switchTab('songs')}>Songs ({songs.length})</button>
         <button type="button" aria-pressed={tab === 'folders'} onClick={() => switchTab('folders')}>Folders ({folders.length})</button>
       </div>
-      <div role="group" aria-label="Add to library">
+      <div role="group" aria-label="Manage library files">
         <button type="button" disabled={disabled} onClick={() => void add('files')}>Add Files…</button>
         <button type="button" disabled={disabled} onClick={() => void add('folder')}>Add Folder…</button>
+        <button type="button" disabled={disabled} onClick={() => void remove({ kind: 'folder' })}>Choose Folder to Remove…</button>
       </div>
     </div>
     <label>Find {tab}<input type="search" value={query} autoFocus onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
@@ -111,10 +114,10 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
     {entries !== null && !count && <p className="muted">{term ? 'No matching items.' : tab === 'songs' ? 'No imported songs.' : 'No source folders.'}</p>}
     {count > 0 && <ul className="library-media-manager__list" aria-label={tab === 'songs' ? 'Imported songs' : 'Source folders'}>
       {tab === 'songs' ? matchedSongs.slice(start, start + PAGE_SIZE).map(song => <li className="track-row" key={song.id}>
-        <div><strong>{song.title}</strong>{song.artist && <small>{song.artist}</small>}{song.filename && <small>{song.filename}</small>}</div>
+        <div><strong><HostTrackTitle track={{ versionId: song.id, title: song.title, artist: song.artist }} onOpen={onOpenTrack} /></strong>{song.artist && <small>{song.artist}</small>}{song.filename && <small>{song.filename}</small>}</div>
         <button type="button" disabled={disabled} aria-label={`Remove ${song.title} from library`} onClick={() => void remove({ kind: 'file', id: song.id })}>Remove…</button>
       </li>) : matchedFolders.slice(start, start + PAGE_SIZE).map(folder => <li className="track-row" key={folder.path}>
-        <div><strong>{folder.path}</strong><small>{folder.count} {folder.count === 1 ? 'song' : 'songs'} in this folder</small></div>
+        <div><strong>{folder.path}</strong><small>{folder.count} {folder.count === 1 ? 'song' : 'songs'} directly in this folder. Removal includes subfolders.</small></div>
         <button type="button" disabled={disabled} aria-label={`Remove folder ${folder.path} from library`} onClick={() => void remove({ kind: 'parent', id: folder.id })}>Remove Folder…</button>
       </li>)}
     </ul>}

@@ -2,7 +2,18 @@
 
 Open **Preferences → Library & Sources**. Put the most specific pattern first. The first matching pattern wins. When repeating a built-in field such as `${Artist}` in the filename and a folder, both values must agree after trimming and ignoring case.
 
-These patterns are accepted. Put specific patterns before a catch-all:
+With the default **Artist – Title** setting and a blank template list, KaraBooth tries these four patterns automatically on the first import. **Use built-in templates** fills in the list so you can edit it.
+
+```text
+${DJ Code}-${Track Number} - ${Artist} - ${Title}
+${Artist}/${Artist} - ${Title}
+${Artist} - ${Title}
+${Artist}/${Title}
+```
+
+The last rule uses an artist folder for a title-only filename. Common container names such as MP4 and TPVKIT are ignored. The rules apply to MP4, TPVKIT, CDG, LRC, supported audio companions and CD+G ZIP pairs. The extension is optional. On a matching kit filename, the template supplies its captured fields while the kit supplies missing information.
+
+A custom list replaces the automatic list. Use **Save metadata patterns** before importing. Put more specific patterns above broader ones. You can also combine the following examples.
 
 ```text
 ${DJ Code}-${Track Number} - ${Artist} - ${Title}

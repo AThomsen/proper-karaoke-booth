@@ -1,7 +1,7 @@
 import { metadataFieldKey, validMetadataFieldName, type CapturedMetadataField } from './metadata';
 
 export const LIBRARY_RESULT_FIELDS = {
-  title: 'Name / Title', artist: 'Artist', duration: 'Duration', source: 'Source',
+  title: 'Name / Title', artist: 'Artist', duration: 'Duration', source: 'Source', format: 'Format',
   code: 'DJ Code', brand: 'Brand', trackNumber: 'Track Number', catalogNumber: 'Catalog Number',
   bpm: 'BPM', key: 'Key', date: 'Date Added', filename: 'Filename',
 } as const;
@@ -14,7 +14,8 @@ export const DEFAULT_LIBRARY_RESULT_FIELDS: readonly LibraryResultField[] =
   ['title', 'artist', 'duration', 'source', 'code', 'brand', 'date'];
 export const MAX_LIBRARY_RESULT_FIELDS = 128;
 const builtInColumnIds = Object.keys(LIBRARY_RESULT_FIELDS) as BuiltInLibraryResultField[];
-const builtInCaptureKeys = new Set(Object.values(LIBRARY_RESULT_FIELDS).map(metadataFieldKey));
+// A saved filename template could already use Format before the recording-format column was added.
+const builtInCaptureKeys = new Set(builtInColumnIds.filter(id => id !== 'format').map(id => metadataFieldKey(LIBRARY_RESULT_FIELDS[id])));
 
 export type LibraryColumn = { id: LibraryResultField; label: string };
 
@@ -27,11 +28,12 @@ export function libraryColumns(versions: Iterable<{ metadataFields?: readonly Ca
   const results = new Map<LibraryResultField, string>(builtInColumnIds.map(id => [id, LIBRARY_RESULT_FIELDS[id]]));
   for (const version of versions) for (const field of version.metadataFields ?? []) {
     const key = metadataFieldKey(field.name), id = `custom:${key}` as const;
-    if (!builtInCaptureKeys.has(key) && !results.has(id)) results.set(id, field.name);
+    if (!builtInCaptureKeys.has(key) && !results.has(id)) results.set(id, key === 'format' ? 'Format (filename metadata)' : field.name);
   }
   // Preferences keep columns from previously imported tracks, including a library
   // that was cleared or imported from an older settings snapshot.
-  for (const id of selected) if (isCustomLibraryResultField(id) && !results.has(id)) results.set(id, id.slice(7));
+  for (const id of selected) if (isCustomLibraryResultField(id) && !results.has(id))
+    results.set(id, id === 'custom:format' ? 'Format (filename metadata)' : id.slice(7));
   return [...results].map(([id, label]) => ({ id, label }));
 }
 

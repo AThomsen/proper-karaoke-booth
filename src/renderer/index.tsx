@@ -26,7 +26,7 @@ import { LibrarySortOptions } from './LibrarySortOptions';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
 import { catalogRecording, type CatalogRequestInput, type CatalogRequestTrack } from '../domain/catalog-request';
-import type { DiscoverResult } from '../domain/discover';
+import type { DiscoverQuery, DiscoverResult } from '../domain/discover';
 import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, fittedHostPanels, HOST_PANEL_LIMITS, saveHostWorkspaceView, type HostPanelSizes, type Layout } from '../domain/host-layout';
@@ -40,8 +40,9 @@ import type { MissingSongRequest, MissingSongReview, MissingSongStatus } from '.
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type KjDiscoverySelection } from '../domain/collections';
 import { Icon } from './Icon';
 import { CollectionsPanel, type CollectionView, type CollectionSingerTarget } from './CollectionsPanel';
+import type { DesktopSongbookBridge, DesktopSongbookTrack } from '../domain/desktop-songbook';
 import { initialDiscoverView } from './DiscoverPanel';
-import { sourceForVersion } from '../domain/source-visibility';
+import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
 import { AudioOutputNotice } from './AudioOutputNotice';
@@ -89,7 +90,9 @@ import { estimateQueueWaits, formatQueueWait } from '../domain/queue-wait';
 import { MissingSongReviewPanel } from './MissingSongReviewPanel';
 import { CommunityCatalogPanel } from './CommunityCatalogPanel';
 import { SongResults } from './SongResults';
-import { unifiedSongResults, type SongResult, type SongResultProvider } from './unified-song-results';
+import { HostTrackTitle, type OpenHostTrack, type HostTrackReference, type OpenCatalogHostTrack } from './HostTrackTitle';
+import { HostTrackDetails, type HostTrackAction } from './HostTrackDetails';
+import { unifiedSongResults, RESULT_PROVIDER_LABELS, type SongResult, type SongResultProvider } from './unified-song-results';
 import { RoomShareCard } from './RoomShareCard';
 import { resolveBoothTheme } from '../domain/booth-workspace-settings';
 import { RoomToggleButton } from './RoomToggleButton';
@@ -135,6 +138,7 @@ import '../styles/tooltip.scss';
 import '../styles/import-panel.scss';
 import '../styles/host-panels.scss';
 import '../styles/search-workspace.scss';
+import '../styles/host-track-details.scss';
 
 type BrandSearchResults = {
   scope: string;
@@ -201,6 +205,9 @@ declare global {
       restoreShow: () => Promise<RestoreResult>;
       retryBackupCleanup: () => Promise<BackupResult>;
       getCollections: () => Promise<CollectionsSnapshot>;
+      desktopSongbookRefresh: DesktopSongbookBridge['desktopSongbookRefresh'];
+      desktopSongbookSignIn: DesktopSongbookBridge['desktopSongbookSignIn'];
+      desktopSongbookSignOut: DesktopSongbookBridge['desktopSongbookSignOut'];
       saveDiscoveredKjPick: (input: KjDiscoverySelection) => Promise<CollectionsSnapshot>;
       exportPlaylist: (id: string) => Promise<PlaylistExportResult>;
       previewPlaylist: () => Promise<PlaylistPreviewResult>;
@@ -214,8 +221,9 @@ declare global {
       mutateCollections: (action: CollectionsAction) => Promise<CollectionsSnapshot>;
       getSettings: () => Promise<{ settings: Settings; path: string; created: boolean; systemPrefersDark: boolean }>;
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
-      getCatalogDiscover: () => Promise<DiscoverResult>;
+      getCatalogDiscover: (query: DiscoverQuery) => Promise<DiscoverResult>;
       openKaraokeOnDemandCatalog: () => Promise<void>;
+      openKaraStudio: () => Promise<void>;
       openProviderPlans: (provider: SubscriptionProvider) => Promise<void>;
 
       singerScreens: SingerScreenBridge;
@@ -388,12 +396,19 @@ function App() {
   const searchInput = useRef<HTMLInputElement>(null);
   const preferencesSearchInput = useRef<HTMLInputElement>(null);
   const songList = useRef<HTMLDivElement>(null);
+  const focusRevealedTrack = useRef(false);
   const [searchFocusRequest, setSearchFocusRequest] = useState(0);
   const focusSearch = () => {
     if (settingsOpen) { preferencesSearchInput.current?.focus(); return; }
-    pendingPreferences.current = null; setEditingRequest(null); setQueueMenu(null); setWorkspaceViewOpen(false); setHostPanelsOpen(false); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setMediaManagerOpen(false); setContextMenu(null); navigateWorkspace('library', true); setSearchFocusRequest(value => value + 1);
+    pendingPreferences.current = null; setEditingRequest(null); setQueueMenu(null); setWorkspaceViewOpen(false); setHostPanelsOpen(false); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setMediaManagerOpen(false); setContextMenu(null); setHostTrack(null); navigateWorkspace('library', true); setSearchFocusRequest(value => value + 1);
   };
   const [selectedVersionId, setSelectedVersionId] = useState('');
+  const [hostTrack, setHostTrack] = useState<{ track: HostTrackReference; trigger: HTMLButtonElement } | null>(null);
+  const openHostTrack: OpenHostTrack = (track, trigger) => {
+    setContextMenu(null);
+    setQueueMenu(null);
+    setHostTrack({ track, trigger });
+  };
   const [cachedVideoIds, setCachedVideoIds] = useState<string[]>([]);
   const [downloadStatus, setDownloadStatus] = useState<YouTubeDownloadStatus | null>(null);
   const [hiddenBulkId, setHiddenBulkId] = useState<number | null>(null);
@@ -533,7 +548,7 @@ function App() {
   const openPreferences = (section: SettingsSection = 'general') => {
     if (busy) { pendingPreferences.current = section; setNotice('Preferences will open when the current action finishes.'); return; }
     pendingPreferences.current = null;
-    setEditingRequest(null); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setQueueMenu(null); setContextMenu(null);
+    setEditingRequest(null); setEditingVersion(null); setQueueVersion(null); setPlaylistVersion(null); setQueueMenu(null); setContextMenu(null); setHostTrack(null);
     setWorkspaceViewOpen(false);
     setHostPanelsOpen(false);
     setSettingsSection(section); setSettingsFocusRequest(value => value + 1); setSettingsOpen(true);
@@ -541,7 +556,7 @@ function App() {
   useEffect(() => { if (!busy && pendingPreferences.current) openPreferences(pendingPreferences.current); }, [busy]);
   const [editingVersion, setEditingVersion] = useState<Version | null>(null);
   useEffect(() => { songList.current?.scrollTo(0, 0); }, [search, librarySort, libraryFilter]);
-  const modalOpen = !!(hostSetup || settingsOpen || workspaceViewOpen || hostPanelsOpen || queueVersion || editingRequest || editingVersion || playlistVersion || mediaReviewOpen || mediaManagerOpen);
+  const modalOpen = !!(hostSetup || settingsOpen || workspaceViewOpen || hostPanelsOpen || queueVersion || editingRequest || editingVersion || playlistVersion || mediaReviewOpen || mediaManagerOpen || hostTrack);
 
   useEffect(() => {
     let deadline = state?.nextStartAtMs ?? 0;
@@ -580,7 +595,7 @@ function App() {
   }, [state?.revision, filenameRefresh]);
 
   const versionCount = state?.versions.length;
-  const monitorLocalMedia = screen === 'library' || screen === 'playlists' && (collectionView === 'playlists' || collectionView === 'kj');
+  const monitorLocalMedia = screen === 'library' || screen === 'playlists' && ['playlists', 'kj', 'account-songbook', 'discover'].includes(collectionView);
   useEffect(() => {
     if (!monitorLocalMedia || versionCount === undefined || !settings.sourceVisibility.local) return;
     let active = true, checking = false;
@@ -712,24 +727,9 @@ function App() {
     [settings.latestTrackDays, screen, versions, libraryFilenames]);
   const latestDates = useLibraryResultMetadata(legacyLatestIds, metadataRevision, window.tpv.getLibraryDates);
   const [latestClock, setLatestClock] = useState(() => Date.now());
-  const discoverPerformances = useMemo(() => {
-    const videos = new Map((state?.versions ?? []).flatMap(version =>
-      version.source?.provider === 'youtube' ? [[version.id, version.source.videoId] as const] : []));
-    const counts = new Map<string, number>();
-    const cutoff = latestClock - 90 * 86_400_000;
-    const seen = new Set<string>();
-    for (const entry of collections.history) {
-      const time = Date.parse(entry.at);
-      const video = videos.get(entry.versionId);
-      if (!video || entry.outcome !== 'completed' || seen.has(entry.generationId) || !(time >= cutoff && time <= latestClock)) continue;
-      seen.add(entry.generationId);
-      counts.set(video, (counts.get(video) ?? 0) + 1);
-    }
-    return counts;
-  }, [state?.versions, collections.history, latestClock]);
-  const loadDiscover = useCallback((): Promise<DiscoverResult> => settings.sourceVisibility.karaokenerds
-    ? window.tpv.getCatalogDiscover() : Promise.resolve({ status: 'disabled' }),
-  [settings.sourceVisibility.karaokenerds, settings.songBlacklist, settings.artistBlacklist]);
+  const loadDiscover = useCallback((query: DiscoverQuery): Promise<DiscoverResult> =>
+    window.tpv.getCatalogDiscover(query),
+  [settings.sourceVisibility.karaokenerds, settings.songBlacklist, settings.artistBlacklist, filenameRefresh, state?.versions.length]);
   const discoverSaved = useMemo(() => {
     const visible = new Set(versions.map(version => version.id));
     const saved = new Map<string, Version | null>();
@@ -788,6 +788,13 @@ function App() {
   }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymePlayable, youtubeSearch.result,
     retained, karaFunPlayable, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
     activeLibraryTag, libraryFilter, duetsOnly, libraryFilenames, missingLocalMedia]);
+
+  useEffect(() => {
+    if (!focusRevealedTrack.current || screen !== 'library' || !hostVisiblePanels.library || hostTrack) return;
+    focusRevealedTrack.current = false;
+    const title = songList.current?.querySelector<HTMLButtonElement>('[data-song-result][aria-current="true"] .host-track-title');
+    (title ?? searchInput.current)?.focus();
+  }, [screen, hostVisiblePanels.library, hostTrack, filtered, selectedVersionId]);
 
   const [latestCollectionOpen, setLatestCollectionOpen] = useState(false);
   const [communityLatest, setCommunityLatest] = useState<{
@@ -881,11 +888,40 @@ function App() {
     navigateWorkspace('library');
   }
 
+  // Exact navigation uses a temporary unfiltered view. Saved source preferences
+  // still apply after the next search. Availability and show rules stay in force.
   const selectLibraryVersion = (id: string) => {
     clearLibraryBrowse();
+    setBrowseSession({ facet: null, sources: [], brandResults: null });
+    setSearch('');
+    setLibraryFilter('all');
     setLibraryTagFilter('');
     setSelectedVersionId(id);
     setRevealedLibraryId(id);
+    navigateWorkspace('library');
+  };
+  const songbookVersion = (id: string) => versions.find(version => version.id === id &&
+    !missingLocalMedia.has(id) && sourceIsVisible(version, settings.sourceVisibility));
+  const queueSongbookTrack = (track: DesktopSongbookTrack): QueueSelection | undefined => {
+    if (track.versionId) return songbookVersion(track.versionId);
+    const entry = track.catalogTrack;
+    if (!entry || !discoverAllowed(entry)) return;
+    return discoverSaved.get(entry.youtubeId) ??
+      { ...catalogRecording(entry, 'catalog:youtube:' + entry.youtubeId, 'karaokenerds'), catalogTrack: entry };
+  };
+  const openSongbookTrack = (track: DesktopSongbookTrack, trigger: HTMLButtonElement) => {
+    if (track.catalogTrack && discoverAllowed(track.catalogTrack)) { openExactCatalogTrack(track.catalogTrack, trigger); return; }
+    if (track.versionId && songbookVersion(track.versionId)) { selectLibraryVersion(track.versionId); return; }
+    findTrackByTitle(track.title);
+  };
+  const findTrackByTitle = (title: string) => {
+    clearLibraryBrowse();
+    setBrowseSession({ facet: null, sources: [], brandResults: null });
+    setLibraryTagFilter('');
+    setLibraryFilter('all');
+    setSelectedVersionId('');
+    setRevealedLibraryId('');
+    setSearch(title);
     navigateWorkspace('library');
   };
   const findLatestTrack = (song: SongResult) => {
@@ -898,6 +934,21 @@ function App() {
     setRevealedLibraryId('');
     setSearch(song.title);
     navigateWorkspace('library');
+  };
+  const openExactCatalogTrack: OpenCatalogHostTrack = (track, trigger) => {
+    const saved = discoverSaved.get(track.youtubeId);
+    if (!discoverAllowed(track)) {
+      setNotice('This recording is unavailable under the current source or show settings.', 'error');
+      return;
+    }
+    if (saved) {
+      openHostTrack({ versionId: saved.id, title: saved.title, artist: saved.artist }, trigger);
+      return;
+    }
+    const id = 'catalog:youtube:' + track.youtubeId;
+    openHostTrack({ title: track.title, artist: track.artist, result: {
+      ...catalogRecording(track, id, 'karaokenerds'), catalogTrack: track, resultProvider: 'karaokenerds', persisted: false,
+    } }, trigger);
   };
   const findDiscoverTrack = (track: CatalogRequestTrack) => {
     if (busy || !discoverAllowed(track)) return;
@@ -1019,7 +1070,7 @@ function App() {
       : request.playbackDeferredAt !== undefined ? 'Playback failed · moved back'
       : state?.promotedRequestId === request.id ? 'Promoted · next'
       : settings.rotationMode === 'singer' ? `Round ${request.round}` : 'In request order';
-    return <div className={`queue-row ${request.id === featuredNext?.id ? 'queue-row--featured' : ''} ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="option" aria-selected={selectedRequestId === request.id} tabIndex={(selectedFuture?.id ?? future[0]?.id) === request.id ? 0 : -1} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
+    return <div className={`queue-row ${request.id === featuredNext?.id ? 'queue-row--featured' : ''} ${preparation?.pending ? 'queue-row--preparing' : ''} ${selectedRequestId === request.id ? 'selected' : ''}`} key={request.id} role="listitem" aria-current={selectedRequestId === request.id || undefined} data-queue-row tabIndex={(selectedFuture?.id ?? future[0]?.id) === request.id ? 0 : -1} onClick={() => setSelectedRequestId(request.id)} onFocus={() => setSelectedRequestId(request.id)}
         draggable={!busy && ['accepted', 'staged'].includes(request.status)} onDragStart={event => { draggedRequest.current = request.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', request.id); }} onDragEnd={() => { draggedRequest.current = ''; }}
         onDragOver={event => { if (!busy && ['accepted', 'staged'].includes(request.status) && draggedRequest.current && draggedRequest.current !== request.id) event.preventDefault(); }}
         onDrop={event => { event.preventDefault(); const id = draggedRequest.current; draggedRequest.current = ''; if (!busy && id && id !== request.id && ['accepted', 'staged'].includes(request.status)) void command({ type: 'moveRequest', requestId: id, beforeRequestId: request.id }); }}
@@ -1042,14 +1093,14 @@ function App() {
             default: return;
           }
           event.preventDefault();
-          const row = event.currentTarget.closest('[data-queue-list]')?.querySelectorAll<HTMLElement>('[role="option"]').item(destination);
+          const row = event.currentTarget.closest('[data-queue-list]')?.querySelectorAll<HTMLElement>('[data-queue-row]').item(destination);
           if (row instanceof HTMLElement) row.focus();
         }}>
       <div className="queue-row__head">
         <span className="queue-row__number">{String(index + 1).padStart(2, '0')}</span>
         <div>
           <strong>{item.singer}</strong>
-          <small>{item.title}</small>
+          <small><HostTrackTitle track={{ ...item, versionId: request.versionId, requestId: request.id }} onOpen={openHostTrack} /></small>
           <small>{status}</small>
           {preparation && <small className={preparation.failed ? 'queue-row__preparation is-failed' : 'queue-row__preparation'}>{preparation.label}</small>}
           {wait != null && <small aria-label={`Approximate wait ${formatQueueWait(wait)}`}>{formatQueueWait(wait)}</small>}
@@ -1151,8 +1202,108 @@ function App() {
       row.partyTymeReceipt ? { kind: 'partytyme', ...row.partyTymeReceipt } :
       row.youtubeSearchReceipt ? { kind: 'youtube', ...row.youtubeSearchReceipt } :
       row.catalogTrack ? { kind: 'karaokenerds', track: row.catalogTrack } : undefined;
-  const contextPlayback = contextMenu &&
-    (contextMenu.version.persisted ? contextMenu.version.id : discoverySelection(contextMenu.version));
+  const closeHostTrack = () => {
+    const trigger = hostTrack?.trigger;
+    setHostTrack(null);
+    if (trigger) requestAnimationFrame(() => {
+      if (trigger.isConnected && document.activeElement === document.body) trigger.focus();
+    });
+  };
+  const closeTrackWorkspace = () => {
+    setMediaManagerOpen(false);
+    setMediaReviewOpen(false);
+    setSupport(undefined);
+  };
+  const recordingActions = (song: SongResult, browse: LibraryBrowse | null, leavingDetails?: () => void): HostTrackAction[] => {
+    const { id, persisted, source } = song;
+    const playable = persisted ? id : discoverySelection(song);
+    const invalid = !!state && invalidRecording(state, song);
+    const blocked = missingLocalMedia.has(id) || invalid || supersededVersions.has(id) || source?.provider === 'singa' || persisted && !hostVersionAllowed(id);
+    return [
+      { label: 'Add to Queue', disabled: busy || blocked || !playable, run: () => setQueueVersion(song) },
+      ...(state?.versions.some(item => item.id === id) ? [{
+        label: 'Mark Invalid…', disabled: busy || invalid, run: () => { setSelectedVersionId(id); setSupport('invalid'); },
+      }] : []),
+      { label: 'Play Song Now', disabled: busy || transportBusy || activeSinga || blocked || !playable, run: () => {
+        if (!playable) return;
+        void run(async () => {
+          const result = await window.tpv.playSongNow(playable);
+          if (result.versionId) setSelectedVersionId(result.versionId);
+          return result;
+        });
+      } },
+      { label: 'Add to Playlist', disabled: busy || !persisted, run: () => setPlaylistVersion(song) },
+      { label: 'From the Same Artist', disabled: !song.artist.trim(), run: () => {
+        leavingDetails?.();
+        browseLibrary({ kind: 'artist', label: song.artist });
+      } },
+      { label: 'From the Same Brand', disabled: !browse && song.resultProvider !== 'local', run: () => {
+        if (browse) { leavingDetails?.(); browseLibrary(browse); return; }
+        const intent = ++browseIntent.current;
+        void window.tpv.getLibraryMetadata([id]).then(values => {
+          if (intent !== browseIntent.current) return;
+          const match = brandBrowse(song, values?.[id]);
+          if (match) { leavingDetails?.(); browseLibrary(match); }
+          else setNotice('No karaoke brand is known for this recording.');
+        }).catch(() => { if (intent === browseIntent.current) setNotice('Could not read the recording’s brand.', 'error'); });
+      } },
+      { label: 'Edit Metadata', disabled: busy || !persisted, run: () => setEditingVersion(song) },
+      ...(source?.provider === 'karafun' || source?.provider === 'partytyme' ? [{
+        label: 'Prepare Song / Retry', disabled: busy || !persisted, run: () => void run(async () => {
+          await (source.provider === 'karafun' ? window.tpv.karaFun : window.tpv.partyTyme).retry(id);
+          return { ok: true };
+        }),
+      }] : []),
+      ...(source?.provider === 'youtube' ? [{
+        label: 'Download Video / Retry', disabled: busy || !!song.youtubeSearchReceipt, run: () => void run(async () => {
+          const result = await downloadLibrarySong(song, window.tpv);
+          if (result.ok && result.versionId) setSelectedVersionId(result.versionId);
+          return result;
+        }),
+      }] : []),
+      { label: 'Relink File…', disabled: relinkBusy || !persisted || !!source, run: () => { void relinkSong(id); } },
+      ...(persisted && !source ? [{
+        label: 'Remove Containing Folder…', disabled: busy || relinkBusy || importActive, run: () => { void removeLibraryMedia({ kind: 'parent', id }); },
+      }, {
+        label: 'Remove from Library…', disabled: busy || relinkBusy || importActive, run: () => { void removeLibraryMedia({ kind: 'file', id }); },
+      }] : []),
+      { label: 'Show in Files…', disabled: !persisted || !!source && !cachedVideoIds.includes(id), run: () => { void run(() => window.tpv.revealMedia(id)); } },
+    ];
+  };
+  const savedTrack = hostTrack?.track.versionId ? state?.versions.find(version => version.id === hostTrack.track.versionId) : undefined;
+  const recording: SongResult | undefined = savedTrack
+    ? { ...hostTrack?.track.result, ...savedTrack, persisted: true, resultProvider: sourceForVersion(savedTrack) }
+    : hostTrack?.track.versionId || hostTrack?.track.result?.persisted ? undefined : hostTrack?.track.result;
+  const detailActions: HostTrackAction[] = recording && !recording.removedFromLibrary
+    ? recordingActions(recording, brandBrowse(recording), closeTrackWorkspace) : [];
+  if (state && recording?.persisted && !recording.removedFromLibrary && hostVersionAllowed(recording.id) &&
+    settings.sourceVisibility[recording.resultProvider] && !invalidRecording(state, recording) && recording.source?.provider !== 'singa' &&
+    (recording.source?.provider !== 'karafun' || karaFunPlayable) && (recording.source?.provider !== 'partytyme' || partyTymePlayable)) {
+    detailActions.push({ label: 'Find in Song Library', run: () => {
+      closeTrackWorkspace();
+      focusRevealedTrack.current = true;
+      selectLibraryVersion(recording.id);
+    } });
+  }
+  if (recording?.catalogTrack && !recording.persisted) {
+    const track = recording.catalogTrack;
+    detailActions.push({ label: 'Find in Song Library', disabled: busy || !discoverAllowed(track), run: () => {
+      closeTrackWorkspace();
+      focusRevealedTrack.current = true;
+      findDiscoverTrack(track);
+    } });
+  }
+  const titleOnly = hostTrack && !hostTrack.track.versionId && !hostTrack.track.result;
+  if (titleOnly) {
+    detailActions.push({ label: 'Search Song Library', disabled: busy, run: () => {
+      closeTrackWorkspace();
+      findTrackByTitle(hostTrack.track.title);
+    } });
+  }
+  const owningRequest = hostTrack?.track.requestId && state?.requests.find(item => item.id === hostTrack.track.requestId);
+  if (owningRequest && ['accepted', 'pending', 'staged'].includes(owningRequest.status)) {
+    detailActions.push({ label: 'Edit track or singer…', disabled: busy, run: () => setEditingRequest(owningRequest) });
+  }
   const starButton = (row: SongResult) => {
     const selection = discoverySelection(row);
     if (!row.persisted && !selection) return null;
@@ -1298,9 +1449,19 @@ function App() {
       else void command({ type: 'stop' });
       return;
     }
-    if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
+    if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion || hostTrack) return;
     switch (action) {
+      case 'refreshDiscover':
+      case 'showDiscover': {
+        setCollectionView('discover');
+        if (action === 'refreshDiscover') setDiscoverView(current => ({ ...current, refresh: current.refresh + 1 }));
+        navigateWorkspace('playlists', true);
+        break;
+      }
+      case 'manageFiles': setMediaManagerOpen(true); break;
+      case 'removeFolder': void removeLibraryMedia({ kind: 'folder' }); break;
       case 'showSources': navigateWorkspace('sources', true); break;
+      case 'showAccountSongbook': navigateWorkspace('playlists', true); setCollectionView('account-songbook'); break;
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
       case 'queueMoveUp': moveSelectedQueueItem(-1); break;
       case 'queueMoveDown': moveSelectedQueueItem(1); break;
@@ -1527,7 +1688,7 @@ function App() {
             {partyTymeSearch.result?.status === 'ok' && partyTymeSearch.result.searchId && !partyTymeSearch.result.songs.length && !state.policy.ageRestricted && state.policy.includeVersionIds === null && <Tooltip text="Party Tyme returned no matches for this search. Its catalog and availability can differ from other sources."><span tabIndex={0}>No Party Tyme matches ⓘ</span></Tooltip>}
             {youtubeSearch.result && !['ok', 'disabled', 'cancelled'].includes(youtubeSearch.result.status) && <Tooltip text={youtubeSearch.result.message}><span tabIndex={0}>YouTube unavailable ⓘ</span></Tooltip>}
           </div>
-          <SongResults rows={filtered} newTrackIds={newTracks.visibleIds} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
+          <SongResults onOpenTrack={openHostTrack} rows={filtered} newTrackIds={newTracks.visibleIds} selected={selectedVersionId} listRef={songList} onSelect={setSelectedVersionId} missingMedia={missingLocalMedia}
             searching={librarySearching}
             columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} cachedVideoIds={cachedVideoIds} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
             metadataRevision={metadataRevision}
@@ -1549,13 +1710,24 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2>
+          <section className="filesystem-sources" aria-label="Filesystem">
+            <h3>Filesystem</h3>
+            <p className="muted">Add TPV Kits, MP4 videos, CD+G, LRC or ZIP files. Folders include subfolders. Removing songs keeps your original files.</p>
+            <div className="filesystem-actions">
+              <button disabled={busy || importPickerBusy || importActive || relinkBusy} onClick={() => void beginImport('files')}>Add Files…</button>
+              <button disabled={busy || importPickerBusy || importActive || relinkBusy} onClick={() => void beginImport('folder')}>Add Folder…</button>
+              <button disabled={busy || importPickerBusy || relinkBusy} onClick={() => setMediaManagerOpen(true)}>Manage Files and Folders…</button>
+              <button disabled={busy || importPickerBusy || importActive || relinkBusy} onClick={() => void removeLibraryMedia({ kind: 'folder' })}>Remove Folder…</button>
+            </div>
+          </section>
+          <SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
             <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
-          <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions}
+          <KaraFunPanel onOpenTrack={openHostTrack} bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions}
             openPlans={() => window.tpv.openProviderPlans('karafun')} />
-          <PartyTymePanel bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions}
+          <PartyTymePanel onOpenTrack={openHostTrack} bridge={window.tpv.partyTyme} status={partyTymeAccount} versions={state.versions}
             openPlans={() => window.tpv.openProviderPlans('partytyme')} />
-          <CommunityCatalogPanel scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
+          <CommunityCatalogPanel openTrackDetails={openExactCatalogTrack} scope={communityCatalogScope} search={window.tpv.searchCommunityCatalog} openVideo={window.tpv.openCommunityVideo} addVideo={window.tpv.addYouTube} onAdded={(id, notice) => { selectLibraryVersion(id); setNotice(notice || 'YouTube song saved in the library. Choose a singer and add a request to queue its download.', 'success'); }} />
           {downloadStatus?.bulk && hiddenBulkId === downloadStatus.bulk.id && <section>
             <h3>Karaoke Nerds Cache</h3>
             <button type="button" onClick={() => setHiddenBulkId(null)}>Show Cache Progress</button>
@@ -1563,16 +1735,16 @@ function App() {
         </div>}
         {screen === 'requests' && <>
           <h2>Requests</h2><p className="muted">Review requests before they enter the rotation.</p>
-          {pending.map(request => { const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small>{item.title}{item.artist ? ` · ${item.artist}` : ''}</small></div><div><button disabled={busy} onClick={() => void command({ type: 'accept', requestId: request.id })}>Accept</button> <button disabled={busy} onClick={() => void command({ type: 'rejectRequest', requestId: request.id })}>Reject</button></div></div>; })}
+          {pending.map(request => { const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small><HostTrackTitle track={{ ...item, versionId: request.versionId, requestId: request.id }} onOpen={openHostTrack} />{item.artist ? ` · ${item.artist}` : ''}</small></div><div><button disabled={busy} onClick={() => void command({ type: 'accept', requestId: request.id })}>Accept</button> <button disabled={busy} onClick={() => void command({ type: 'rejectRequest', requestId: request.id })}>Reject</button></div></div>; })}
           {!pending.length && <p className="empty">No requests waiting for review.</p>}
           <details className="workspace-disclosure"><summary>Request history</summary>
             {state.requests.filter(request => ['rejected', 'withdrawn', 'removed', 'completed', 'skipped'].includes(request.status)).slice(-50).reverse().map(request => {
-              const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small>{item.title}{item.artist ? ` · ${item.artist}` : ''} · {request.status}</small></div></div>;
+              const item = describe(request); return <div className="track-row" key={request.id}><div><strong>{item.singer}</strong><small><HostTrackTitle track={{ ...item, versionId: request.versionId }} onOpen={openHostTrack} />{item.artist ? ` · ${item.artist}` : ''} · {request.status}</small></div></div>;
             })}
             {!state.requests.some(request => ['rejected', 'withdrawn', 'removed', 'completed', 'skipped'].includes(request.status)) && <p>No past requests yet.</p>}
             <p className="muted">Showing the 50 most recent past requests.</p>
           </details>
-          <MissingSongReviewPanel bridge={window.tpv} />
+          <MissingSongReviewPanel onOpenTrack={openHostTrack} bridge={window.tpv} />
         </>}
         {screen === 'singers' && <>
           <h2>Singers</h2><form className="inline-form" onSubmit={addSinger}><label>Singer name<input autoComplete="off" value={singerName} onChange={e => setSingerName(e.target.value)} placeholder="Enter a name" maxLength={100} /></label><button className="primary" disabled={busy || !singerName.trim()} type="submit">Add singer</button></form>
@@ -1624,22 +1796,37 @@ function App() {
             </details>;
           })}
         </>}
-        {screen === 'playlists' && <CollectionsPanel view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
+        {screen === 'playlists' && <CollectionsPanel onOpenTrack={openHostTrack} view={collectionView} singerTarget={collectionSinger} setView={setCollectionView} data={collections} latest={newTracks.latest} latestLoading={latestDates.loading || communityLatest.loading} latestError={communityLatest.error}
           onLatestVisibility={setLatestCollectionOpen} findLatestTrack={findLatestTrack}
           loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} singers={state.singers}
           playlistAvailability={{ show: state, availableVersions: versions, superseded: supersededVersions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
-          selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack,
-            recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
+          selectVersion={selectLibraryVersion}
+          accountSongbook={{ bridge: window.tpv, canQueue: track => !!queueSongbookTrack(track), onOpen: openSongbookTrack,
+            onQueue: track => { const version = queueSongbookTrack(track); if (version && !busy) setQueueVersion(version); } }}
+          discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
+            openSaved: selectLibraryVersion, openSavedDetails: openHostTrack, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
     {compactSources && sourceAccountNotices}
-    {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
-      onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
+    <div className="workspace-notices">
+      {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
+        onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
+      <div className="host-notices" aria-label="Notifications">
+        <YouTubeDownloadsPanel onOpenTrack={openHostTrack} bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
+          hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
+          onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
+        {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
+          {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
+          {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
+        </HostNotice>}
+      </div>
+    </div>
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
     {hasRightPanels && <aside className="host-queue-panel" aria-label={hostVisiblePanels.queue ? "Singer rotation" : "Singer preview"} data-preview-position={settings.hostPreviewPosition}>
       {settings.hostPreviewPosition === 'above' && <>{preview}{previewSeparator}</>}
       {hostVisiblePanels.queue && <div className="rotation">
+      <div className="rotation__body">
       <div className="rotation__heading">
         <div><span className="eyebrow">Host queue</span><h2>{settings.rotationMode === 'singer' ? 'Singer Rotation' : 'Request Queue'}</h2></div>
         <Tooltip text="Auto-approve puts incoming song requests directly into the queue. Turn it off to review requests before they enter the rotation.">
@@ -1651,10 +1838,10 @@ function App() {
         <div className="on-stage__status"><span className={`status-dot ${active && stageOccupied && !performancePaused && !activeSinga ? 'is-live' : ''}`} aria-hidden="true" /><span className="eyebrow">On stage</span></div>
         {active ? <>
           <strong>{stageOccupied ? current.singer : 'No singer assigned'}</strong>
-          <small>{current.title} · {activeSinga ? 'Interrupted Singa turn' : performancePaused ? 'Paused' : 'Playing'}</small>
+          <small><HostTrackTitle track={{ ...current, versionId: active.versionId, requestId: active.id }} onOpen={openHostTrack} /> · {activeSinga ? 'Interrupted Singa turn' : performancePaused ? 'Paused' : 'Playing'}</small>
         </> : <span className="muted">No singer on stage</span>}
       </div>
-      <div className="rotation__queue" role="listbox" aria-label="Singer Rotation" data-queue-list>
+      <div className="rotation__queue" role="list" aria-label="Singer Rotation" data-queue-list>
         <div className={featuredNext ? 'rotation__next-card' : 'rotation__next-heading'}>
       <div className="rotation__section-heading"><span className="eyebrow">Up next · {future.length} waiting</span>
         {future.length > 0 && <Tooltip text="Waits are approximate. Booth adds the current song’s remaining time, about four minutes per queued song, and the gap between songs. Estimates depend on uninterrupted playback, automatic advance, and ready songs and singers."><span tabIndex={0} aria-label="About wait estimates">ⓘ</span></Tooltip>}
@@ -1665,10 +1852,14 @@ function App() {
           request.id === featuredNext?.id ? null : renderQueueRow(request, index))}</div>
       </div>
       {!future.length && <p className="empty">Accepted requests will appear here.</p>}
+      </div>
       <div className="rotation__actions">
         <div className="rotation__action-row">
-          <label className="rotation__automatic-order"><input type="checkbox" checked={automaticQueueOrder} disabled={busy || automaticQueueOrder && !future.length}
-            onChange={event => setAutomaticQueueOrder(event.target.checked)} /> Automatic Order</label>
+          <Tooltip text="In manual order, new requests follow the arranged queue.">
+            <label className="rotation__automatic-order"><input type="checkbox" checked={automaticQueueOrder} disabled={busy || automaticQueueOrder && !future.length}
+              aria-description="In manual order, new requests follow the arranged queue."
+              onChange={event => setAutomaticQueueOrder(event.target.checked)} /> Automatic Order</label>
+          </Tooltip>
           <div className="rotation__action-icons">
             <Tooltip text="Move up in the queue" placement="above"><button type="button" className="icon-button" aria-label="Move Up"
               disabled={busy || !canMoveQueueUp} onClick={() => moveSelectedQueueItem(-1)}><Icon name="arrow-up" /></button></Tooltip>
@@ -1692,7 +1883,7 @@ function App() {
         if (playbackGeneration) void run(() => window.tpv.singa.finish({ generationId: playbackGeneration, outcome }));
       }} />}
     {hostVisiblePanels.playback && !activeSinga && <footer className="transport" aria-label="Playback controls">
-      <div className="transport__track"><span className="eyebrow">{active ? 'Now playing' : staged ? 'Next in queue' : 'Player ready'}</span><strong>{active ? current.title : staged ? stage.title : 'No song selected'}</strong><small>{active ? current.singer : staged ? stage.singer : 'Add a song to begin'}</small></div>
+      <div className="transport__track"><span className="eyebrow">{active ? 'Now playing' : staged ? 'Next in queue' : 'Player ready'}</span><strong>{active || staged ? <HostTrackTitle track={{ ...(active ? current : stage), versionId: (active ?? staged)?.versionId, requestId: (active ?? staged)?.id }} onOpen={openHostTrack} /> : 'No song selected'}</strong><small>{active ? current.singer : staged ? stage.singer : 'Add a song to begin'}</small></div>
       <div className="transport__controls">
         <KaraFunMixControl bridge={window.tpv.karaFunMix} generation={playbackGeneration} />
         <TrackAdjustmentsControl bridge={window.tpv.trackAdjustments} generation={playbackGeneration} current={trackAdjustments} />
@@ -1728,7 +1919,7 @@ function App() {
       <button role="menuitem" disabled={queueMenu.request.singerId === null} onClick={() => { navigateWorkspace('singers'); setQueueMenu(null); }}>Singer availability…</button>
       <button role="menuitem" disabled={busy} onClick={() => removeQueuedSong(queueMenu.request)}>Remove request</button>
     </div>}
-    {support && state && <IncidentDialog panel={support} state={state} selected={selectedVersionId} close={() => setSupport(undefined)} />}
+    {support && state && <IncidentDialog onOpenTrack={openHostTrack} panel={support} state={state} selected={selectedVersionId} close={() => setSupport(undefined)} />}
     {editingRequest && state && <QueueEditDialog request={editingRequest} singers={state.singers.filter(s => !s.archived)} versions={versions} onClose={() => setEditingRequest(null)} onSave={async (singerId, versionId, additionalSingerIds) => {
       const result = await window.tpv.command({ type: 'editRequest', requestId: editingRequest.id, singerId, versionId, additionalSingerIds });
       if (!result.ok) throw new Error(result.error || 'The request could not be updated.');
@@ -1750,40 +1941,14 @@ function App() {
       if (!result.ok) throw new Error(result.error || 'The song could not be updated.');
     }} />}
     {contextMenu && <div className="song-menu" role="menu" style={{ left: contextMenu.x, top: contextMenu.y, maxHeight: `calc(100vh - ${contextMenu.y + 8}px)` }}>
-      <button role="menuitem" disabled={busy || missingLocalMedia.has(contextMenu.version.id)} onClick={() => { setQueueVersion(contextMenu.version); setContextMenu(null); }}>Add to Queue</button>
-      {state?.versions.some(item => item.id === contextMenu.version.id) &&
-        <button role="menuitem" disabled={busy} onClick={() => { setSelectedVersionId(contextMenu.version.id); setContextMenu(null); setSupport('invalid'); }}>Mark Invalid…</button>}
-      <button role="menuitem" disabled={busy || transportBusy || activeSinga || contextMenu.version.source?.provider === 'singa' || !contextPlayback || missingLocalMedia.has(contextMenu.version.id)} onClick={() => {
-        if (!contextPlayback) return;
-        setContextMenu(null);
-        void run(async () => {
-          const result = await window.tpv.playSongNow(contextPlayback);
-          if (result.versionId) setSelectedVersionId(result.versionId);
-          return result;
-        });
-      }}>Play Song Now</button>
-      <button role="menuitem" disabled={busy || !contextMenu.version.persisted} onClick={() => { setPlaylistVersion(contextMenu.version); setContextMenu(null); }}>Add to Playlist</button>
-      <button role="menuitem" disabled={!contextMenu.version.artist.trim()} onClick={() => browseLibrary({ kind: 'artist', label: contextMenu.version.artist })}>From the Same Artist</button>
-      <button role="menuitem" disabled={!contextMenu.browse && contextMenu.version.resultProvider !== 'local'} onClick={() => {
-        const { browse, version } = contextMenu;
-        if (browse) { browseLibrary(browse); return; }
-        setContextMenu(null);
-        const intent = ++browseIntent.current;
-        void window.tpv.getLibraryMetadata([version.id]).then(values => {
-          if (intent !== browseIntent.current) return;
-          const match = brandBrowse(version, values?.[version.id]);
-          if (match) browseLibrary(match);
-          else setNotice('No karaoke brand is known for this recording.');
-        }).catch(() => { if (intent === browseIntent.current) setNotice('Could not read the recording’s brand.', 'error'); });
-      }}>From the Same Brand</button>
-      <button role="menuitem" disabled={busy || !contextMenu.version.persisted} onClick={() => { setEditingVersion(contextMenu.version); setContextMenu(null); }}>Edit Metadata</button>
-      {contextMenu.version.source?.provider === 'karafun' && <button role="menuitem" disabled={busy || !contextMenu.version.persisted} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(async () => { await window.tpv.karaFun.retry(id); return { ok: true }; }); }}>Prepare Song / Retry</button>}
-      {contextMenu.version.source?.provider === 'partytyme' && <button role="menuitem" disabled={busy || !contextMenu.version.persisted} onClick={() => { const id=contextMenu.version.id;setContextMenu(null);void run(async()=>{await window.tpv.partyTyme.retry(id);return{ok:true};}); }}>Prepare Song / Retry</button>}
-      {contextMenu.version.source?.provider === 'youtube' && <button role="menuitem" disabled={busy || !!contextMenu.version.youtubeSearchReceipt} onClick={() => { const version = contextMenu.version; setContextMenu(null); void run(async () => { const result = await downloadLibrarySong(version, window.tpv); if (result.ok && result.versionId) setSelectedVersionId(result.versionId); return result; }); }}>Download Video / Retry</button>}
-      <button role="menuitem" disabled={relinkBusy || !contextMenu.version.persisted || !!contextMenu.version.source} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void relinkSong(id); }}>Relink File…</button>
-      {contextMenu.version.persisted && !contextMenu.version.source && <button role="menuitem" disabled={busy || relinkBusy} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void removeLibraryMedia({ kind: 'file', id }); }}>Remove from Library…</button>}
-      <button role="menuitem" disabled={!contextMenu.version.persisted || !!contextMenu.version.source && !cachedVideoIds.includes(contextMenu.version.id)} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(() => window.tpv.revealMedia(id)); }}>Show in Files…</button>
+      {recordingActions(contextMenu.version, contextMenu.browse).map(action =>
+        <button key={action.label} role="menuitem" disabled={action.disabled} onClick={() => { setContextMenu(null); action.run(); }}>{action.label}</button>)}
     </div>}
+    {hostTrack && <HostTrackDetails title={recording?.title ?? hostTrack.track.title} artist={recording?.artist ?? hostTrack.track.artist}
+      source={recording && RESULT_PROVIDER_LABELS[recording.resultProvider]}
+      notice={titleOnly ? 'Select a recording from the search results before queueing this song.' : !recording || recording.removedFromLibrary ? 'This recording is no longer available in the library.'
+        : missingLocalMedia.has(recording.id) ? 'The source file is unavailable.' : undefined}
+      actions={detailActions.map(action => ({ ...action, run: () => { setHostTrack(null); action.run(); } }))} onClose={closeHostTrack} />}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
       singers={state.singers.filter(s => !s.archived)} onClose={() => setQueueVersion(null)} onSubmit={async (choice, singerCreated, additionalSingerIds, adjustments) => {
       if (supersededVersions.has(queueVersion.id)) throw new Error(SUPERSEDED_RECORDING);
@@ -1808,18 +1973,9 @@ function App() {
       setNotice(queueNotice || (settings.autoApprove ? 'Song added to the queue.' : 'Request submitted for review.'), 'success');
     }} />}
     {playlistVersion && state && <AddToPlaylistDialog song={playlistVersion} singers={state.singers.filter(s => !s.archived)} playlists={collections.playlists} onClose={() => setPlaylistVersion(null)} onSave={async playlistId => { if (!await mutateCollections({ type: 'add', playlistId, versionId: playlistVersion.id })) throw new Error('Could not add the song.'); }} />}
-    <div className="host-notices" aria-label="Notifications">
-      <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
-        hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
-        onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
-      {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
-        {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
-        {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
-      </HostNotice>}
-    </div>
-    {mediaManagerOpen && state && <LibraryMediaManager bridge={window.tpv} versions={state.versions} refresh={filenameRefresh}
+    {mediaManagerOpen && state && <LibraryMediaManager onOpenTrack={openHostTrack} bridge={window.tpv} versions={state.versions} refresh={filenameRefresh}
       importing={importActive || importPickerBusy} fileOperation={relinkBusy} onAdd={beginImport} onRemove={removeLibraryMedia} onClose={() => setMediaManagerOpen(false)} />}
-    {mediaReviewOpen && <MediaReviewDialog bridge={window.tpv} versions={versions} onRelink={relinkSong} onRemove={removeLibraryMedia} onClose={() => setMediaReviewOpen(false)} />}
+    {mediaReviewOpen && <MediaReviewDialog onOpenTrack={openHostTrack} bridge={window.tpv} versions={versions} onRelink={relinkSong} onRemove={removeLibraryMedia} onClose={() => setMediaReviewOpen(false)} />}
   </div>;
 }
 

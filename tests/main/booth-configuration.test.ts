@@ -13,7 +13,7 @@ import type { InternetSessionStatus } from '../../src/remote/internet-session-co
 test('configuration retains preferences and local metadata and merges identical recordings without duplication', () => {
   const directory = mkdtempSync(join(tmpdir(), 'karabooth-config-test-'));
   try {
-    const version: Version = { id: 'one', title: 'Edited title', artist: 'Artist', rating: 'unrated', djCode: 'TPV' };
+    const version: Version = { id: 'one', title: 'Edited title', artist: 'Artist', rating: 'unrated', djCode: 'TPV', localLyricPairFormat: 'lrc-flac' };
     const source = { id: version.id, path: join(directory, 'song.mp4'), fingerprint: 'a'.repeat(64) };
     const privateCookiePath = join(directory, 'private-cookie-export.txt');
     const bundle = makeConfiguration({ ...DEFAULT_SETTINGS, hostZoom: 120,
@@ -26,11 +26,17 @@ test('configuration retains preferences and local metadata and merges identical 
     assert.equal(imported.preferences.ytDlpCookiesFile, '');
     assert.equal(imported.preferences.ytDlpCookiesEnabled, DEFAULT_SETTINGS.ytDlpCookiesEnabled);
     assert.equal(imported.localRecordings[0].media.path, source.path);
+    assert.equal(imported.localRecordings[0].version.localLyricPairFormat, 'lrc-flac');
     const first = mergeConfiguration(createInitialState('show', 'host'), imported, () => undefined);
     const second = mergeConfiguration(first.state, imported, () => first.media[0]);
     assert.equal(second.state.versions.length, 1);
     assert.equal(second.state.versions[0].title, 'Edited title');
+    const legacy = parseConfiguration({ ...bundle, localRecordings: [{ version: { ...version, localLyricPairFormat: undefined }, media: source }] });
+    assert.equal(mergeConfiguration(first.state, legacy, () => first.media[0]).state.versions[0].localLyricPairFormat, 'lrc-flac');
     assert.deepEqual(second.media, []);
+    assert.throws(() => parseConfiguration({ ...bundle, localRecordings: [
+      { version: { ...version, localLyricPairFormat: 'lrc-unknown' }, media: source },
+    ] }), /invalid local/i);
     assert.throws(() => parseConfiguration({ ...bundle, localRecordings: [
       { version, media: { ...source, path: 'relative.mp4' } },
     ] }), /invalid local/i);

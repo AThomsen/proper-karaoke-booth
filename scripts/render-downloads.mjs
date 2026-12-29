@@ -184,6 +184,28 @@ async function loadNotes(input, manifest, { earlierVersions, publicDirectory }) 
   return notes;
 }
 
+/** Read the exact beta that the public landing page actually points at. A
+ * prerelease of the stable version is older, regardless of its build number. */
+export async function newerPublishedBeta(publicDirectory, stable) {
+  const root = join(await realpath(publicDirectory), 'beta');
+  try {
+    if (!(await lstat(root)).isDirectory()) return false;
+    const page = await readReleaseFile(root, 'index.html', 2 * 1024 * 1024);
+    const match = page?.toString('utf8').match(/href="\.\/v(\d+\.\d+\.\d+)\/release-manifest\.json"/);
+    if (!match) return false;
+    const version = releaseVersion(match[1]);
+    const directory = join(root, 'v' + version);
+    if (!(await lstat(directory)).isDirectory()) return false;
+    const bytes = await readReleaseFile(directory, 'release-manifest.json', MAX_RELEASE_MANIFEST_BYTES);
+    if (!bytes) return false;
+    const manifest = JSON.parse(bytes.toString('utf8'));
+    if (manifest.channel !== 'beta' || manifest.version !== version) return false;
+    manifestRecords(manifest, version);
+    const target = releaseBetaTag(manifest.tag).slice(1).split('-')[0];
+    return newestFirst(version, releaseVersion(stable)) < 0 && newestFirst(target, stable) < 0;
+  } catch { return false; } // An absent or incomplete preview cannot block stable publication.
+}
+
 export async function renderDownloads(manifest, { versionPage = false, earlierVersions = [], archivedVersions = [], notes = new Map(), gallery = null,
   betaAvailable = false } = {}) {
   const version = releaseVersion(manifest.version);
@@ -281,9 +303,9 @@ export async function renderDownloads(manifest, { versionPage = false, earlierVe
         <p class="muted">Join a show and request songs from your phone.</p>
       </div>
       <div>
-        <ul class="mobile-links">
-          <li><a href="https://apps.apple.com/app/id6838505810">Download on the App Store</a></li>
-          <li><a href="https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke">Get it on Google Play</a></li>
+        <ul class="mobile-links" style="align-items:center;gap:8px 12px">
+          <li><a href="https://apps.apple.com/app/id6838505810"><img src="/assets/app-store.svg" height="44" width="132" alt="Download on the App Store"></a></li>
+          <li><a href="https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke"><img src="/assets/google-play.png" height="66" width="171" alt="Get it on Google Play"></a></li>
           <li><a href="https://queue.thepropervolume.com/app/">Open Live Queue in your browser</a></li>
         </ul>
       </div>
@@ -338,10 +360,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const gallery = galleryRoot ? await readScreenshotGallery(join(galleryRoot, version), 'booth', version,
     { optional: true, sourceCommit: manifest.sourceCommit }) : null;
   const betaAvailable = publicDirectory && !versionPage && manifest.channel !== 'beta' &&
-    await lstat(join(publicDirectory, 'beta', 'index.html')).then(info => info.isFile(), error => {
-      if (error.code === 'ENOENT') return false;
-      throw error;
-    });
+    await newerPublishedBeta(publicDirectory, version);
   await writeFile(output, await renderDownloads(manifest, { versionPage, earlierVersions, archivedVersions, notes, gallery,
     betaAvailable }), 'utf8');
 }

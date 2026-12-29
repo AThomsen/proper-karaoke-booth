@@ -48,6 +48,25 @@ Visibility alone grants no access. Save **Allow Home Assistant to use additional
 
 Ordinary scalar preferences are switches, numbers or selects. Volume uses 0–100 percent. The settings shortcuts open the matching desktop panel, including the controller, audio, cache, updates and Home Assistant settings. Complete complex edits, credentials, consent and file pickers on the host. Operating-system editing, quitting the app, installing updates and reloading automation permissions stay local. End Show opens the desktop confirmation. Broker messages never contain an arbitrary CLI command, path, private incident, password or singer roster.
 
+## File management and downloads
+
+These authenticated CLI commands open controls on the running desktop. Choose files on the host and confirm removals there. The CLI never takes an arbitrary file path for these actions. An `opened` response acknowledges the request to open a desktop control. Check import progress and final removal results in KaraBooth.
+
+```sh
+karabooth-cli library sources
+karabooth-cli library files
+karabooth-cli library add-files
+karabooth-cli library add-folder
+karabooth-cli library remove-file
+karabooth-cli library remove-folder
+karabooth-cli library discover
+karabooth-cli library refresh
+karabooth-cli resources mobile
+karabooth-cli resources studio
+```
+
+For a search term identical to a command, use `karabooth-cli library search "files"`.
+
 ## CLI usage
 
 ```text
@@ -66,7 +85,7 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | Command | Function |
 | --- | --- |
 | `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
-| `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
+| `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs and recording formats in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
 | `singers [list] [--page N]` | Find current show singer IDs, 100 per page. The first page is zero. |
 | `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID] [--key SEMITONES] [--tempo PERCENT]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |
 | `queue edit REQUEST_ID VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID]` | Set a request’s recording and singer assignments. Omitting the singer clears the assignment. |
@@ -99,6 +118,8 @@ Update independently installed CLI packages through their package manager or arc
 
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
+karabooth-cli songbook status
+karabooth-cli songbook open
 karabooth-cli singers list --page 0
 karabooth-cli queue add VERSION_ID --singer SINGER_ID --key -2 --tempo 110
 karabooth-cli settings get hostZoom
@@ -240,7 +261,7 @@ The [OpenAPI 3.1 document](local-control-openapi.yaml) describes the routes, req
 | `GET /v1/settings/definitions[?key=KEY]` | `definitions` containing key, type, description, default, write/toggle availability, and choices or bounds where applicable. Definitions omit current private values. |
 | `POST /v1/settings` | Exact `{"action":"set","key":"hostZoom","value":120}` or `{"action":"toggle","key":"showRoomQr"}`. Returns `{key,value,changed}` after normal desktop preference validation and application. |
 | `GET /v1/shortcuts` | Effective desktop bindings. |
-| `GET /v1/library` | Saved recording search with `q`, `cursor`, and `limit` from 1–100. Rows omit media paths. |
+| `GET /v1/library` | Saved recording search with `q`, `cursor`, and `limit` from 1–100. Rows include the original recording format ID, for example `cdg`, `lrc-flac`, `kit`, or `tpvkit`, and omit media paths. Older imports can report `lrc` or `lyric-pair` when their original type is uncertain. |
 | `GET /v1/queue` | Show ID, epoch, revision, and up to 100 pending/upcoming requests. `truncated` indicates more. |
 | `POST /v1/queue/commands` | Revisioned `request`, `editRequest`, `accept`, `rejectRequest`, `removeRequest`, `moveRequest`, `promoteRequest`, or `resetQueueOrder`. Requires the queue opt-in. Request and edit commands accept optional `coSingerId`. |
 | `GET /v1/home-assistant[?includeToken=true]` | Read the registered bridge origin and device ID. Explicit owner-only token export is available for pairing. |

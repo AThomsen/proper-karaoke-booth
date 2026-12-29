@@ -235,7 +235,7 @@ try {
   await host.evaluate(() => window.tpv.importFiles('files'));
   await untilHost(async () => (await window.tpv.imports.status())?.phase === 'completed');
   await search.fill('');
-  const song = host.getByRole('listbox', { name: 'Songs', exact: true }).getByRole('option').first();
+  const song = host.getByRole('list', { name: 'Songs', exact: true }).getByRole('listitem').first();
   const star = song.getByRole('button', { name: 'Star Workspace Shortcuts in KJ Picks', exact: true });
   await star.click();
   await song.getByRole('button', { name: 'Remove Workspace Shortcuts from KJ Picks', pressed: true }).waitFor();
@@ -251,8 +251,8 @@ try {
       const result = await window.tpv.command(command); if (!result.ok) throw Error(result.error);
     }
   }, versionId);
-  const queue = host.getByRole('listbox', { name: 'Singer Rotation', exact: true });
-  await queue.getByRole('option').first().click(); await host.keyboard.press('Delete');
+  const queue = host.getByRole('list', { name: 'Singer Rotation', exact: true });
+  await queue.getByRole('listitem').first().click(); await host.keyboard.press('Delete');
   assert.ok(['accepted', 'staged'].includes((await host.evaluate(() => window.tpv.getState())).requests.find(value => value.id === 'shortcut-request').status));
   await app.close(); app = undefined;
 
@@ -270,7 +270,7 @@ try {
   await persistedStar.click();
   await host.getByRole('button', { name: 'Star Workspace Shortcuts in KJ Picks', pressed: false }).waitFor();
   assert.equal((await host.evaluate(() => window.tpv.getCollections())).items.length, 0);
-  await host.getByRole('listbox', { name: 'Singer Rotation', exact: true }).getByRole('option').first().click(); await host.keyboard.press('Delete');
+  await host.getByRole('list', { name: 'Singer Rotation', exact: true }).getByRole('listitem').first().click(); await host.keyboard.press('Delete');
   await untilHost(async () => (await window.tpv.getState()).requests.find(value => value.id === 'shortcut-request')?.status === 'removed');
 
   const nav = host.getByRole('navigation', { name: 'Workspace' });
@@ -290,7 +290,7 @@ try {
   assert.ok((await nav.getByRole('button', { name: 'Requests', exact: true }).boundingBox()).y > (await sources.boundingBox()).y);
 
   // Actual native menu callbacks route through the shared action bus.
-  for (const [label, expected] of [['Import Video…', 'Import karaoke files'], ['Import Folder…', 'Import karaoke folder'], ['Import CD+G / LRC / ZIP…', 'Import CD+G, LRC or ZIP']]) {
+  for (const [label, expected] of [['Import Files…', 'Import karaoke files'], ['Import Folder…', 'Import karaoke folder'], ['Import CD+G / LRC / ZIP…', 'Import CD+G, LRC or ZIP']]) {
     const before = await app.evaluate((_electron, title) => globalThis.workspaceQa.dialogs.filter(value => value.title === title).length, expected);
     await clickMenu(['File', label]);
     try {

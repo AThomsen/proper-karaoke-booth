@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -41,4 +41,35 @@ export function readInstallerProfileDefaults(directory: string): InstallerProfil
 
 export function clearInstallerProfileDefaults(directory: string): void {
   try { unlinkSync(join(directory, receiptName)); } catch { /* Saved settings take precedence over an old receipt. */ }
+}
+
+const photoReceipt = 'windows-photo-choice.json';
+const digest = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
+
+/** Stage just an interactive upgrade choice. Never replace a live app's settings. */
+export function saveInstallerPhotoChoice(directory: string, photoReviewRequired: boolean): void {
+  const path = join(directory, 'settings.json');
+  if (!lstatSync(directory).isDirectory() || !lstatSync(path).isFile()) throw new Error('Invalid profile.');
+  const raw = readFileSync(path, 'utf8');
+  const settings = JSON.parse(raw);
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('Invalid settings.');
+  const destination = join(directory, photoReceipt);
+  const temporary = destination + '.' + randomUUID() + '.tmp';
+  try {
+    writeFileSync(temporary, JSON.stringify({ version: 1, expected: digest(raw), photoReviewRequired }), { flag: 'wx', mode: 0o600 });
+    renameSync(temporary, destination);
+  } finally { try { unlinkSync(temporary); } catch { /* Committed or not staged. */ } }
+}
+
+/** A subsequent manual preference change wins over any pending installer choice. */
+export function takeInstallerPhotoChoice(directory: string, raw: string): boolean | undefined {
+  const path = join(directory, photoReceipt);
+  try {
+    const info = lstatSync(path);
+    if (!info.isFile() || info.size > 256) return;
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    unlinkSync(path);
+    if (value?.version === 1 && value.expected === digest(raw) && typeof value.photoReviewRequired === 'boolean')
+      return value.photoReviewRequired;
+  } catch { /* Keep the working profile on an absent or malformed receipt. */ }
 }

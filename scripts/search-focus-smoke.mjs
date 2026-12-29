@@ -29,7 +29,7 @@ try {
   await buildUi({ root: repo, configFile: join(repo, 'vite.config.mts'), build: { outDir: join(stage, 'ui'), emptyOutDir: true }, logLevel: 'warn' });
   await writeFile(join(profile, 'settings.json'), JSON.stringify({ settingsVersion: 2, appearance: 'day',
     sharedCatalogEnabled: false, providerCatalogEnabled: false, youtubeSearchEnabled: false,
-    autoBumper: false, bumperOnLaunch: false, autoAdvance: false, masterVolume: 0 }));
+    autoBumper: false, bumperOnLaunch: false, autoStartQueued: false, autoAdvance: false, masterVolume: 0 }));
   const bootstrap = join(temp, 'bootstrap.cjs');
   const fixture = join(temp, 'Synthetic Artist - Keyboard Queue.mp4');
   execFileSync('ffmpeg', ['-hide_banner', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', fixture]);
@@ -80,7 +80,7 @@ require(process.env.TPV_FOCUS_ENTRY);`);
     await host.mouse.move(5, 5);
     await host.screenshot({ path: join(screenshots, `${appearance}-${accentColor}-focus.png`) });
   }
-  for (const section of ['Singers', 'Playlists']) {
+  for (const section of ['Singers', 'Collections']) {
     await host.getByRole('button', { name: section, exact: true }).click(); await host.keyboard.press('Control+f');
     assert.equal(await search.evaluate(input => document.activeElement === input), true);
   }
@@ -99,16 +99,20 @@ require(process.env.TPV_FOCUS_ENTRY);`);
       }
     }
   });
-  const queue = host.getByRole('listbox', { name: 'Singer Rotation', exact: true });
-  const rows = queue.getByRole('option');
-  const queueFocus = () => queue.evaluate(list => Array.from(list.children).findIndex(row => row === document.activeElement && row.getAttribute('aria-selected') === 'true'));
+  const queue = host.getByRole('list', { name: 'Singer Rotation', exact: true });
+  const rows = queue.getByRole('listitem');
+  const queueFocus = () => queue.evaluate(list => Array.from(list.querySelectorAll('[data-queue-row]')).findIndex(row => row === document.activeElement && row.getAttribute('aria-current') === 'true'));
+  await waitForHostCondition(host, async () => {
+    const { requests } = await window.tpv.getState();
+    return requests.map(request => request.status).sort().join(',') === 'accepted,accepted,staged';
+  });
   await rows.nth(2).waitFor(); await rows.first().focus();
   for (const [key, position] of [['ArrowUp', 0], ['ArrowDown', 1], ['End', 2], ['ArrowDown', 2], ['ArrowUp', 1], ['Home', 0]]) {
     await host.keyboard.press(key); assert.equal(await queueFocus(), position, `Queue focus after ${key}`);
   }
-  const rating = rows.first().getByRole('button', { name: /^Rate Keyboard Queue/ });
-  await rating.focus(); await host.keyboard.press('ArrowDown');
-  assert.equal(await rating.evaluate(button => document.activeElement === button), true, 'Queue navigation leaves the rating control focused.');
+  const trackTitle = rows.first().getByRole('button', { name: 'Keyboard Queue', exact: true });
+  await trackTitle.focus(); await host.keyboard.press('ArrowDown');
+  assert.equal(await trackTitle.evaluate(button => document.activeElement === button), true, 'Queue navigation leaves the track title focused.');
 
   await host.evaluate(() => window.tpv.openDisplay());
   await waitForHostCondition(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window => window.webContents.getURL().endsWith('/display/index.html')));
@@ -121,6 +125,7 @@ require(process.env.TPV_FOCUS_ENTRY);`);
   const preferences = host.getByRole('dialog', { name: 'Preferences', exact: true });
   const chooseFont = async (value, submit) => {
     await host.getByRole('button', { name: 'Preferences', exact: true }).click();
+    await preferences.getByRole('searchbox', { name: 'Search preferences' }).fill('font');
     await preferences.getByRole('combobox', { name: 'Font', exact: true }).selectOption(value);
     await preferences.getByRole('button', { name: submit ? 'Save preferences' : 'Cancel', exact: true }).click();
     await preferences.waitFor({ state: 'hidden' });
@@ -139,7 +144,7 @@ require(process.env.TPV_FOCUS_ENTRY);`);
   assert.equal((await host.evaluate(() => window.tpv.getState())).playback, null);
   assert.equal(await app.evaluate(() => globalThis.__focusQaNetwork), 0); assert.deepEqual(pageErrors, []);
   await writeFile(join(screenshots, 'focus-verification.json'), JSON.stringify({ version: metadata.version, passed: true, observations, appearanceFonts: { originalFonts, serifFonts } }, null, 2) + '\n');
-  console.log(`PASS: search and queue focus, rating control isolation, and live persisted font changes in both windows. Evidence: ${screenshots}`);
+  console.log(`PASS: search and queue focus, track title isolation, and live persisted font changes in both windows. Evidence: ${screenshots}`);
 } catch (error) {
   if (host) { await host.screenshot({ path: join(screenshots, 'failure.png') }).catch(() => {}); console.error(JSON.stringify(await inspectForFailure(host))); }
   throw error;

@@ -48,3 +48,22 @@ test('new unbranded Karaoke Nerds recordings preserve discovery origin without r
  const reused=catalogRequest(fromYoutube.state,{...input,requestId:'request2'},DEFAULT_SETTINGS,{versionId:'another',commandId:'second'},2);
  assert.equal(reused.state.versions[0].discoveryOrigin,undefined);
 });
+
+test('excluding an unsaved catalog ID while the queue dialog is open blocks import and substitution', () => {
+  const state = setup();
+  state.policy.excludeVersionIds.push('catalog:youtube:' + input.track.youtubeId);
+  for (const origin of ['karaokenerds', 'youtube'] as const) {
+    const denied = catalogRequest(state, input, DEFAULT_SETTINGS, ids, 123, undefined, origin,
+      () => assert.fail('A blocked video cannot select a substitute'));
+    assert.equal(denied.result.ok, false);
+    assert.equal(denied.state, state);
+    assert.equal(state.requests.length, 0);
+    assert.equal(state.versions.length, 0);
+  }
+  const previous = catalogRequest(setup(), input, DEFAULT_SETTINGS, ids, 121);
+  previous.state.policy.excludeVersionIds.push('catalog:youtube:' + input.track.youtubeId);
+  const retry = catalogRequest(previous.state, input, DEFAULT_SETTINGS, ids, 124);
+  assert.equal(retry.result.ok, true);
+  assert.equal(retry.state, previous.state);
+  assert.equal(retry.state.requests.length, 1);
+});
