@@ -1,7 +1,7 @@
 /** Public CC0 Wikidata candidates only. Root reviews a digest-bound plan before promotion. */
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { songCreditKey } from './enrichment-model';
 import type { ReviewedCreditClassification } from './discover-projection';
@@ -36,9 +36,12 @@ export type WikidataBinding = Record<string, WikidataTerm>;
 export type WikidataResponse = { head: { vars: string[] }; results: { bindings: WikidataBinding[] } };
 export type WikidataQueryEvidence = { querySha256: string; observedAt: string; licence: 'CC0-1.0'; licenceUrl: string; endpoint: string };
 export type WikidataQueryResult = WikidataQueryEvidence & { response: WikidataResponse; cached: boolean };
+export type WikidataArtistObservation = WikidataQueryEvidence & { artist: string; artistKey: string; rows: WikidataBinding[]; requestedArtists?: string[] };
 export type WikidataQueryClient = { query(query: string): Promise<WikidataQueryResult>;
   /** Fresh validated cache only; never falls back to HTTP or changes a cooldown. */
-  lookup?(query: string): Promise<WikidataQueryResult> };
+  lookup?(query: string): Promise<WikidataQueryResult>;
+  artistObservations?(artists: readonly string[]): Promise<WikidataArtistObservation[]>;
+  rememberArtists?(artists: readonly string[], result: WikidataQueryResult): Promise<WikidataArtistObservation[]> };
 export class WikidataCacheMiss extends Error {
   constructor() { super('No fresh validated Wikidata query cache is available.'); this.name = 'WikidataCacheMiss'; }
 }
@@ -127,6 +130,114 @@ export function createWikidataQueryClient(options: WikidataQueryOptions): Wikida
         process.getuid && info.uid !== process.getuid())
       throw new Error('Wikidata cache must be an owned private directory.');
   })();
+  const artistDirectory = join(directory, 'artists-v1');
+  let artistReady: Promise<void> | undefined;
+  const prepareArtists = () => artistReady ??= (async () => {
+    await ready; await mkdir(artistDirectory, { recursive: true, mode: 0o700 }); const info = await lstat(artistDirectory);
+    if (!info.isDirectory() || info.isSymbolicLink() || process.platform !== 'win32' && (info.mode & 0o077) !== 0 || process.getuid && info.uid !== process.getuid())
+      throw new Error('Wikidata artist observations require private custody.');
+  })();
+  const canonicalRows = (rows: WikidataBinding[]) => [...new Map(rows.map(row => {
+    if (Object.keys(row).some(key => !['requested', 'artist', 'artistLabel', 'mbid', 'genre', 'genreLabel'].includes(key))) throw new Error('Invalid artist observation fields.');
+    const entries = Object.entries(row).sort(([a], [b]) => compare(a, b)).map(([key, cell]) => {
+      return [key, Object.fromEntries(Object.entries(cell).sort(([a], [b]) => compare(a, b)))] as const;
+    });
+    const canonical = Object.fromEntries(entries) as WikidataBinding;
+    return [JSON.stringify(canonical), canonical] as const;
+  })).entries()].sort(([a], [b]) => compare(a, b)).map(([, row]) => row);
+  const evidence = (value: unknown): WikidataQueryEvidence => {
+    if (!object(value) || !SHA.test(String(value.querySha256)) || !validTime(value.observedAt) || value.endpoint !== WIKIDATA_ENDPOINT ||
+        value.licence !== 'CC0-1.0' || value.licenceUrl !== WIKIDATA_LICENCE) throw new Error('Invalid artist observation provenance.');
+    return { querySha256: String(value.querySha256), observedAt: value.observedAt, endpoint: WIKIDATA_ENDPOINT, licence: 'CC0-1.0', licenceUrl: WIKIDATA_LICENCE };
+  };
+  const fresh = (observedAt: string) => { const age = clock() - Date.parse(observedAt); return age >= 0 && age < cacheTtl; };
+  const parseObservation = (value: unknown, expectedKey: string): WikidataArtistObservation => {
+    if (!object(value) || Object.keys(value).filter(key => key !== 'requestedArtists').sort().join(',') !== 'artist,artistKey,endpoint,licence,licenceUrl,observedAt,querySha256,rows,rowsSha256,version' ||
+        value.version !== 1 || !text(value.artist) || value.artistKey !== expectedKey || wikidataArtistKey(value.artist) !== expectedKey || !Array.isArray(value.rows) ||
+        value.rowsSha256 !== digest(JSON.stringify(value.rows))) throw new Error('Invalid stable Wikidata artist observation.');
+    const rows = response({ head: { vars: ['requested', 'artist', 'artistLabel', 'mbid', 'genre', 'genreLabel'] }, results: { bindings: value.rows } }).results.bindings;
+    if (JSON.stringify(canonicalRows(rows)) !== JSON.stringify(rows) || rows.some(row => !label(row.requested, 500) ||
+        wikidataArtistKey(label(row.requested, 500)!) !== expectedKey || !entity(row.artist))) throw new Error('Invalid stable artist identity.');
+    const membership = value.requestedArtists;
+    if (membership !== undefined && (!Array.isArray(membership) || !membership.length || membership.length > 25 || membership.some(name => !text(name)) ||
+        !membership.some(name => wikidataArtistKey(name as string) === expectedKey) || digest(wikidataArtistQuery(membership as string[])) !== value.querySha256))
+      throw new Error('Stable artist observation query membership does not match.');
+    return { ...evidence(value), artist: value.artist, artistKey: expectedKey, rows, ...(membership === undefined ? {} : { requestedArtists: membership as string[] }) };
+  };
+  const readObservation = async (key: string) => {
+    const value = await privateJSON(join(artistDirectory, digest(key) + '.json'), MAX_BYTES + 32_768);
+    if (value === undefined) return undefined;
+    const observation = parseObservation(value, key);
+    // A legacy empty response cannot prove that an absent name was requested.
+    // Recover it from an exact batch SHA during bootstrap, or leave it unobserved.
+    if (!observation.rows.length && !observation.requestedArtists) return undefined;
+    if (fresh(observation.observedAt)) {
+      const source = parseQueryCache(await privateJSON(join(directory, observation.querySha256 + '.json'), MAX_BYTES + 32_768), observation.querySha256);
+      if (!source || source.observedAt !== observation.observedAt || JSON.stringify(canonicalRows(source.response.results.bindings.filter(row =>
+          label(row.requested, 500) && wikidataArtistKey(label(row.requested, 500)!) === key))) !== JSON.stringify(observation.rows))
+        throw new Error('Stable artist observation does not match its original query evidence.');
+    }
+    return observation;
+  };
+  const saveObservation = async (value: WikidataArtistObservation) => {
+    const prior = await readObservation(value.artistKey);
+    if (prior && fresh(prior.observedAt)) {
+      if (prior.observedAt === value.observedAt && JSON.stringify(prior.rows) !== JSON.stringify(value.rows)) throw new Error('Conflicting stable Wikidata artist observations.');
+      if (Date.parse(prior.observedAt) >= Date.parse(value.observedAt)) return prior;
+    }
+    await atomicJSON(artistDirectory, digest(value.artistKey) + '.json', { version: 1, ...value, rowsSha256: digest(JSON.stringify(value.rows)) });
+    return value;
+  };
+  const parseQueryCache = (value: unknown, querySha256: string): WikidataQueryResult | undefined => {
+    if (!object(value) || Object.keys(value).sort().join(',') !== 'endpoint,licence,licenceUrl,observedAt,querySha256,response,responseSha256,version' ||
+        value.version !== 1 || value.querySha256 !== querySha256 || value.responseSha256 !== digest(JSON.stringify(value.response))) throw new Error('Invalid bootstrap Wikidata query cache.');
+    const ev = evidence(value), parsed = response(value.response);
+    return fresh(ev.observedAt) ? { ...ev, response: parsed, cached: true } : undefined;
+  };
+  const groupObservations = (names: readonly string[] | undefined, result: WikidataQueryResult): WikidataArtistObservation[] => {
+    const ev = evidence(result), requested = names && new Map(names.map(name => [wikidataArtistKey(name), name]));
+    const groups = new Map<string, { artist: string; rows: WikidataBinding[] }>();
+    for (const name of names ?? []) groups.set(wikidataArtistKey(name), { artist: name, rows: [] });
+    for (const row of result.response.results.bindings) {
+      const name = label(row.requested, 500);
+      if (!name || !entity(row.artist) || requested && !requested.has(wikidataArtistKey(name))) throw new Error('Unexpected bootstrap artist identity.');
+      const key = wikidataArtistKey(name), group = groups.get(key) ?? { artist: name, rows: [] }; group.rows.push(row); groups.set(key, group);
+    }
+    return [...groups].map(([artistKey, group]) => ({ ...ev, artist: group.artist, artistKey, rows: canonicalRows(group.rows),
+      ...(names === undefined ? {} : { requestedArtists: [...names] }) }));
+  };
+  const rememberArtists = async (names: readonly string[], result: WikidataQueryResult) => {
+    if (!names.length || names.length > 25 || names.some(name => !text(name)) || result.querySha256 !== digest(wikidataArtistQuery(names))) throw new Error('Artist observation query pin does not match requested names.');
+    await prepareArtists(); response(result.response);
+    const values = groupObservations(names, result), output: WikidataArtistObservation[] = [];
+    for (const value of values) output.push(await saveObservation(value));
+    return output;
+  };
+  const artistObservations = async (names: readonly string[]) => {
+    if (names.length > 40_000 || names.some(name => !text(name))) throw new Error('Invalid bounded artist observation request.');
+    await prepareArtists();
+    const wanted = new Map(names.map(name => [wikidataArtistKey(name), name])), selected = new Map<string, WikidataArtistObservation>();
+    for (const key of wanted.keys()) { const prior = await readObservation(key); if (prior && fresh(prior.observedAt)) selected.set(key, prior); }
+    // Recover legacy positive groups from their original validated responses.
+    // Empty groups are recovered only when the exact original query SHA matches
+    // a known requested-name batch; no absent names are inferred from rows.
+    const files = (await readdir(directory)).filter(name => /^[a-f0-9]{64}\.json$/.test(name));
+    if (files.length > 100_000) throw new Error('Wikidata query cache index exceeds its bound.');
+    const memberships = new Map(chunks([...wanted.values()].sort(compare)).map(batch => [digest(wikidataArtistQuery(batch)), batch]));
+    const bootstrapped = new Map<string, WikidataArtistObservation>();
+    for (const file of files.sort(compare)) {
+      const querySha = file.slice(0, -5), result = parseQueryCache(await privateJSON(join(directory, file), MAX_BYTES + 32_768), querySha);
+      if (!result || !result.response.head.vars.includes('mbid') || !result.response.head.vars.includes('requested') || result.response.head.vars.includes('work')) continue;
+      for (const value of groupObservations(memberships.get(querySha), result)) {
+        if (!wanted.has(value.artistKey)) continue;
+        const prior = bootstrapped.get(value.artistKey) ?? selected.get(value.artistKey);
+        if (prior && prior.observedAt === value.observedAt && JSON.stringify(prior.rows) !== JSON.stringify(value.rows)) throw new Error('Conflicting legacy Wikidata artist observations.');
+        if (!prior || Date.parse(value.observedAt) > Date.parse(prior.observedAt)) bootstrapped.set(value.artistKey, value);
+      }
+    }
+    for (const value of bootstrapped.values()) selected.set(value.artistKey, await saveObservation(value));
+    return [...selected.values()].sort((a, b) => compare(a.artistKey, b.artistKey));
+  };
   async function execute(query: string, cacheOnly = false): Promise<WikidataQueryResult> {
     if (!text(query, 80_000)) throw new Error('Invalid bounded Wikidata query.');
     await ready;
@@ -203,7 +314,7 @@ export function createWikidataQueryClient(options: WikidataQueryOptions): Wikida
   const enqueue = (query: string, cacheOnly = false) => {
     const task = lane.tail.then(() => execute(query, cacheOnly)); lane.tail = task.catch(() => {}); return task;
   };
-  return { query: query => enqueue(query), lookup: query => enqueue(query, true) };
+  return { query: query => enqueue(query), lookup: query => enqueue(query, true), artistObservations, rememberArtists };
 }
 
 const PREFIX = 'PREFIX wd: <http://www.wikidata.org/entity/> PREFIX wdt: <http://www.wikidata.org/prop/direct/> ' +
@@ -286,6 +397,7 @@ export type WikidataCreditEvidence = { creditKey: string; basis: 'artist-fallbac
   genres: WikidataGenre[]; queryEvidence: WikidataQueryEvidence[] };
 export type WikidataCatalogResult = { version: 1; source: 'wikidata'; decision: 'candidate'; licence: 'CC0-1.0'; licenceUrl: string;
   artistReferences: PublicWikidataArtistReference[]; credits: ReviewedCreditClassification[]; evidence: WikidataCreditEvidence[];
+  unobservedArtistKeys: string[]; unobservedCreditKeys: string[];
   genreGraph: WikidataGenreGraph; queries: WikidataQueryEvidence[];
   providerCoverage: { mode: 'complete' | 'partial'; selectedArtists: number; observedArtists: number; unobservedArtists: number;
     totalArtistBatches: number; observedArtistBatches: number; cachedArtistBatches: number; networkArtistBatches: number;
@@ -353,21 +465,14 @@ export async function enrichWikidataCatalog(catalog: readonly { artist: string; 
   const artists = new Map<string, string>(); for (const row of credits.values()) artists.set(wikidataArtistKey(row.artist), row.artist);
   if (artists.size > (options.maxArtists ?? 40_000)) throw new Error('Too many public artist names.');
   const groups = new Map<string, ArtistGroup>(), queries: WikidataQueryEvidence[] = [], quarantined = new Set<string>();
-  let quarantinedArtistRows = 0, cachedArtistBatches = 0, networkArtistBatches = 0;
+  let quarantinedArtistRows = 0, networkArtistBatches = 0;
+  const cachedArtistQueries = new Set<string>(), seenQueries = new Set<string>();
+  const addQuery = (ev: WikidataQueryEvidence) => { if (!seenQueries.has(ev.querySha256)) {
+    seenQueries.add(ev.querySha256); queries.push({ querySha256: ev.querySha256, observedAt: ev.observedAt, endpoint: ev.endpoint, licence: ev.licence, licenceUrl: ev.licenceUrl });
+  } };
   const observedArtists = new Set<string>(), artistBatches = chunks([...artists.values()].sort(compare));
-  for (const names of artistBatches.slice(0, maxArtistBatches)) {
-    const query = wikidataArtistQuery(names); let result: WikidataQueryResult;
-    if (networkArtistBatches >= maxNetworkArtistBatches) {
-      if (!options.client.lookup) throw new Error('Validated Wikidata cache lookup is unavailable.');
-      try { result = await options.client.lookup(query); }
-      catch (error) { if (error instanceof WikidataCacheMiss) continue; throw error; }
-      if (!result.cached) throw new Error('Wikidata cache lookup returned an unverified network result.');
-    } else result = await options.client.query(query);
-    if (result.cached) cachedArtistBatches++; else networkArtistBatches++;
-    for (const name of names) observedArtists.add(wikidataArtistKey(name));
-    const ev = provenance(result); queries.push(ev);
-    const requested = new Set(names.map(wikidataArtistKey));
-    for (const row of result.response.results.bindings) {
+  const applyRows = (rows: readonly WikidataBinding[], ev: WikidataQueryEvidence, requested: Set<string>) => {
+    for (const row of rows) {
       const name = label(row.requested, 500), qid = entity(row.artist), mbid = row.mbid?.value;
       if (!name || !requested.has(wikidataArtistKey(name)) || !qid) throw new Error('Unexpected Wikidata artist identity.');
       const key = wikidataArtistKey(name);
@@ -379,6 +484,34 @@ export async function enrichWikidataCatalog(catalog: readonly { artist: string; 
       group.qids.add(qid); group.mbids.add(mbid); group.label = label(row.artistLabel) ?? name;
       const genre = entity(row.genre), genreLabel = label(row.genreLabel); if (genre && genreLabel) group.genres.set(genre, genreLabel);
       if (!group.evidence.some(e => e.querySha256 === ev.querySha256)) group.evidence.push(ev); groups.set(key, group);
+    }
+  };
+  for (const observation of await options.client.artistObservations?.([...artists.values()]) ?? []) {
+    if (!artists.has(observation.artistKey) || wikidataArtistKey(observation.artist) !== observation.artistKey || observedArtists.has(observation.artistKey))
+      throw new Error('Unexpected stable public artist observation.');
+    observedArtists.add(observation.artistKey); cachedArtistQueries.add(observation.querySha256); addQuery(observation);
+    applyRows(observation.rows, observation, new Set([observation.artistKey]));
+  }
+  // Batch only identities without a fresh observation. Adding or reordering a
+  // public artist cannot change the membership of observations already proved.
+  const missingNames = [...artists.values()].filter(name => !observedArtists.has(wikidataArtistKey(name))).sort(compare);
+  for (const names of chunks(missingNames).slice(0, maxArtistBatches)) {
+    const query = wikidataArtistQuery(names); let result: WikidataQueryResult;
+    if (networkArtistBatches >= maxNetworkArtistBatches) {
+      if (!options.client.lookup) throw new Error('Validated Wikidata cache lookup is unavailable.');
+      try { result = await options.client.lookup(query); }
+      catch (error) { if (error instanceof WikidataCacheMiss) continue; throw error; }
+      if (!result.cached) throw new Error('Wikidata cache lookup returned an unverified network result.');
+    } else result = await options.client.query(query);
+    if (result.cached) cachedArtistQueries.add(result.querySha256); else networkArtistBatches++;
+    const remembered = await options.client.rememberArtists?.(names, result);
+    if (remembered && (remembered.length !== names.length || new Set(remembered.map(value => value.artistKey)).size !== names.length ||
+        remembered.some(value => !names.some(name => wikidataArtistKey(name) === value.artistKey)))) throw new Error('Unexpected remembered artist observations.');
+    if (remembered) for (const observation of remembered) {
+      observedArtists.add(observation.artistKey); addQuery(observation); applyRows(observation.rows, observation, new Set([observation.artistKey]));
+    } else {
+      for (const name of names) observedArtists.add(wikidataArtistKey(name));
+      const ev = provenance(result); addQuery(ev); applyRows(result.response.results.bindings, ev, new Set(names.map(wikidataArtistKey)));
     }
   }
   const references: PublicWikidataArtistReference[] = [], referenceMap = new Map<string, PublicWikidataArtistReference>(); let ambiguousArtists = 0;
@@ -445,10 +578,12 @@ export async function enrichWikidataCatalog(catalog: readonly { artist: string; 
   }
   return { version: 1, source: 'wikidata', decision: 'candidate', licence: 'CC0-1.0', licenceUrl: WIKIDATA_LICENCE,
     artistReferences: references.sort((a, b) => compare(a.artistKey, b.artistKey)), credits: classified, evidence, genreGraph: graph, queries,
+    unobservedArtistKeys: [...artists.keys()].filter(key => !observedArtists.has(key)).sort(compare),
+    unobservedCreditKeys: [...credits].filter(([, credit]) => !observedArtists.has(wikidataArtistKey(credit.artist))).map(([key]) => key).sort(compare),
     providerCoverage: { mode: observedArtists.size === artists.size ? 'complete' : 'partial', selectedArtists: artists.size,
       observedArtists: observedArtists.size, unobservedArtists: artists.size - observedArtists.size,
-      totalArtistBatches: artistBatches.length, observedArtistBatches: cachedArtistBatches + networkArtistBatches,
-      cachedArtistBatches, networkArtistBatches, maxArtistBatches, maxNetworkArtistBatches,
+      totalArtistBatches: artistBatches.length, observedArtistBatches: cachedArtistQueries.size + networkArtistBatches,
+      cachedArtistBatches: cachedArtistQueries.size, networkArtistBatches, maxArtistBatches, maxNetworkArtistBatches,
       genreGraphComplete: true, genreEntitiesQueried: resolvedGraph.queriedNodes, genreBatchesQueried: resolvedGraph.queries.length },
     counts: { inputCredits: catalog.length, uniqueCredits: credits.size, uniqueArtists: artists.size, matchedArtists: references.length,
       observedArtists: observedArtists.size, unobservedArtists: artists.size - observedArtists.size,

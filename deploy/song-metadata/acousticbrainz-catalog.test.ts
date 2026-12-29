@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -30,6 +30,20 @@ async function runFixture(t: { after: (fn: () => Promise<unknown>) => void }, so
   await writeFile(inputFile, JSON.stringify({ version: 1, source: 'karaoke-nerds-public-projection', catalogRevision,
     sourceDataSha256: hash(JSON.stringify({ catalogRevision, records })), records }));
   return { musicBrainzFile, musicBrainzSha256: hash(bytes), inputFile, cacheDirectory: join(dir, 'cache'), outputFile: join(dir, 'output.json') };
+}
+const record = (n: number, artist = 'Artist ' + String(n).padStart(4, '0')) => ({
+  id: '00000000-0000-0000-0000-' + n.toString(16).padStart(12, '0'), artist, title: 'Song'
+});
+async function replaceFixture(paths: Awaited<ReturnType<typeof runFixture>>, records: Manifest['records']) {
+  const bytes = Buffer.from(JSON.stringify(source(records))); await writeFile(paths.musicBrainzFile, bytes);
+  const catalogRecords = records.map((row, index) => ({ youtubeId: 'public-' + index, artist: row.artist, title: row.title })), catalogRevision = '38';
+  await writeFile(paths.inputFile, JSON.stringify({ version: 1, source: 'karaoke-nerds-public-projection', catalogRevision,
+    sourceDataSha256: hash(JSON.stringify({ catalogRevision, records: catalogRecords })), records: catalogRecords }));
+  return { ...paths, musicBrainzSha256: hash(bytes) };
+}
+function happyFetcher(calls: string[][]): typeof fetch {
+  return async input => { const ids = new URL(String(input)).searchParams.get('recording_ids')!.split(';'); calls.push(ids);
+    return response(Object.fromEntries(ids.map(id => [id, { 0: { highlevel: { mood_happy: { value: 'happy', probability: .8 } } } }]))); };
 }
 
 test('high-level projection retains source mood fields only and accepts explicit empty responses', () => {
@@ -176,7 +190,7 @@ test('bad frozen source hash stops before any provider work', async t => {
 test('bounded transient retries resume and permanent schema errors do not retry or write output', async t => {
   for (const kind of ['transient', 'schema', 'repeated']) {
     const paths = await runFixture(t), time = clock(); let calls = 0;
-    const base = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: async () => response() });
+    const base = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: async () => response(), ...time });
     const client = { async query(ids: readonly string[]) {
       calls++; if (kind === 'schema') throw new AcousticBrainzError('schema');
       if (calls === 1 || kind === 'repeated') throw new AcousticBrainzError('http', new Date(time.now() + 120_000).toISOString(), 503);
@@ -219,4 +233,128 @@ test('prefix budget and absent cache leave unobserved records unknown rather tha
 test('frozen source symlinks are rejected', { skip: process.platform === 'win32' }, async t => {
   const paths = await runFixture(t), link = join(paths.musicBrainzFile, '..', 'source-link'); await symlink(paths.musicBrainzFile, link);
   await assert.rejects(runPublicAcousticBrainzCatalog({ ...paths, musicBrainzFile: link }), AcousticBrainzError);
+});
+
+test('stable recording observations survive insertion, reorder, removal and reintroduction without changing proof age', async t => {
+  let paths = await runFixture(t, Array.from({ length: 12 }, (_, n) => record(n + 1)));
+  const time = clock(), calls: string[][] = [], client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: happyFetcher(calls), ...time });
+  const first = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, maxNetworkBatches: 1 });
+  time.advance(120_000);
+  paths = await replaceFixture(paths, [record(99, 'A first inserted artist'), ...Array.from({ length: 12 }, (_, n) => record(12 - n))]);
+  const inserted = await runPublicAcousticBrainzCatalog({ ...paths, outputFile: paths.outputFile + '.inserted', client, ...time, maxNetworkBatches: 1 });
+  assert.equal(inserted.credits.length, 13); assert.equal(calls.length, 2); assert.deepEqual(calls[1], [record(99).id]);
+  for (const prior of first.evidence) assert.deepEqual(inserted.evidence.find(row => row.mbid === prior.mbid), prior);
+  assert.deepEqual(inserted.unobservedRecordings, []);
+  paths = await replaceFixture(paths, [record(99, 'A first inserted artist')]);
+  assert.equal((await runPublicAcousticBrainzCatalog({ ...paths, outputFile: paths.outputFile + '.removed', client, ...time, cacheOnly: true })).credits.length, 1);
+  paths = await replaceFixture(paths, [record(1), record(99, 'A first inserted artist')]);
+  const returned = await runPublicAcousticBrainzCatalog({ ...paths, outputFile: paths.outputFile + '.returned', client, ...time, cacheOnly: true });
+  assert.equal(returned.credits.length, 2); assert.equal(calls.length, 2);
+  assert.deepEqual(returned.evidence.find(row => row.mbid === record(1).id), first.evidence.find(row => row.mbid === record(1).id));
+  assert.ok(returned.queries.every(row => Object.keys(row).sort().join(',') === 'endpoint,licence,licenceUrl,observedAt,querySha256,responseSha256'));
+});
+
+test('legacy batches bootstrap individual positive and omitted observations across changed cohort without renewing freshness', async t => {
+  const paths = await runFixture(t, [record(1), record(2), record(3)]), time = clock(); let calls = 0;
+  const client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, ...time, fetch: async () => { calls++;
+    return response({ [record(1).id]: { 0: { highlevel: { mood_happy: { value: 'happy', probability: .8 } } } } }); } });
+  const original = await client.query([record(1).id, record(2).id]);
+  time.advance(120_000);
+  const result = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheOnly: true });
+  assert.equal(calls, 1); assert.equal(result.counts.queriedRecordings, 2); assert.equal(result.counts.noPositiveMoodCredits, 1);
+  assert.deepEqual(result.unobservedRecordings, [{ creditKey: songCreditKey(record(3)), mbid: record(3).id }]);
+  assert.deepEqual(result.queries, [{ querySha256: original.querySha256, responseSha256: original.responseSha256,
+    observedAt: original.observedAt, endpoint: original.endpoint, licence: original.licence, licenceUrl: original.licenceUrl }]);
+  const empty = JSON.parse(await readFile(join(paths.cacheDirectory, 'recordings-v1', record(2).id + '.json'), 'utf8'));
+  assert.equal(empty.status, 'empty'); assert.equal(empty.observedAt, original.observedAt);
+  const rerun = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheOnly: true, outputFile: paths.outputFile + '.again' });
+  assert.equal(rerun.counts.queriedRecordings, 2); assert.equal(calls, 1); assert.deepEqual(rerun.queries, result.queries);
+});
+
+test('expired observations are explicitly unobserved until bounded eventual catchup, without retaining old mood evidence', async t => {
+  const paths = await runFixture(t, Array.from({ length: 13 }, (_, n) => record(n + 1))), time = clock(), calls: string[][] = [];
+  const client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: happyFetcher(calls), ...time, cacheTtlMs: 3_600_000 });
+  const first = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheTtlMs: 3_600_000 });
+  assert.equal(first.credits.length, 13);
+  const entry = join(paths.cacheDirectory, 'recordings-v1', record(1).id + '.json'), old = await readFile(entry);
+  time.advance(3_600_000);
+  const stale = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheTtlMs: 3_600_000, cacheOnly: true, outputFile: paths.outputFile + '.stale' });
+  assert.equal(stale.unobservedRecordings.length, 13); assert.equal(stale.credits.length, 0); assert.equal(stale.counts.noPositiveMoodCredits, 0);
+  assert.deepEqual(await readFile(entry), old);
+  const partial = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheTtlMs: 3_600_000, maxNetworkBatches: 1, outputFile: paths.outputFile + '.partial' });
+  assert.equal(partial.credits.length, 12); assert.equal(partial.unobservedRecordings.length, 1);
+  const final = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheTtlMs: 3_600_000, maxNetworkBatches: 1, outputFile: paths.outputFile + '.final' });
+  assert.equal(final.credits.length, 13); assert.deepEqual(final.unobservedRecordings, []); assert.equal(calls.length, 4);
+});
+
+test('changed or ambiguous MBID mappings cannot reuse old observations or mislabel unobserved identities', async t => {
+  let paths = await runFixture(t, [record(1)]); const time = clock(), calls: string[][] = [];
+  const client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: happyFetcher(calls), ...time });
+  await runPublicAcousticBrainzCatalog({ ...paths, client, ...time });
+  paths = await replaceFixture(paths, [{ ...record(1), id: record(2).id }]);
+  const changed = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheOnly: true, outputFile: paths.outputFile + '.changed' });
+  assert.deepEqual(changed.unobservedRecordings, [{ creditKey: songCreditKey(record(1)), mbid: record(2).id }]); assert.equal(changed.credits.length, 0);
+  paths = await replaceFixture(paths, [record(1), { ...record(1), id: record(2).id }]);
+  const ambiguous = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheOnly: true, outputFile: paths.outputFile + '.ambiguous' });
+  assert.equal(ambiguous.counts.ambiguousCredits, 1); assert.deepEqual(ambiguous.unobservedRecordings, []); assert.equal(calls.length, 1);
+});
+
+test('per-recording proof, reference binding and unsafe link corruption reject before provider access', async t => {
+  for (const kind of ['proof', 'binding', 'hardlink']) {
+    const paths = await runFixture(t, [record(1)]), time = clock(), calls: string[][] = [];
+    const client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: happyFetcher(calls), ...time });
+    await runPublicAcousticBrainzCatalog({ ...paths, client, ...time });
+    const file = join(paths.cacheDirectory, 'recordings-v1', record(1).id + '.json'), value = JSON.parse(await readFile(file, 'utf8'));
+    if (kind === 'proof') await writeFile(join(paths.cacheDirectory, 'recording-proofs-v1', value.proofSha256 + '.json'), '{}');
+    else if (kind === 'binding') { value.recordingMbid = record(2).id; await writeFile(file, JSON.stringify(value)); }
+    else await link(file, file + '.link');
+    await assert.rejects(runPublicAcousticBrainzCatalog({ ...paths, client, ...time, outputFile: paths.outputFile + '.unsafe' }), AcousticBrainzError);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('freshest original observation wins and conflicting same-time proofs fail closed', async t => {
+  for (const sameTime of [false, true]) {
+    const paths = await runFixture(t, [record(1), record(2)]), time = clock(); let calls = 0;
+    const client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, ...time, fetch: async input => {
+      calls++; const ids = new URL(String(input)).searchParams.get('recording_ids')!.split(';');
+      return response({ [record(1).id]: { 0: { highlevel: { mood_happy: { value: calls === 1 ? 'happy' : 'sad', probability: .8 } } } } }); } });
+    const prior = await client.query([record(1).id]);
+    const priorBytes = await readFile(join(paths.cacheDirectory, prior.querySha256 + '.json'));
+    if (!sameTime) time.advance(120_000);
+    const next = await client.query([record(1).id, record(2).id]);
+    if (sameTime) {
+      // The client enforces pacing; reproduce two separately valid source observations at the same UTC instant.
+      const file = join(paths.cacheDirectory, next.querySha256 + '.json'), data = JSON.parse(await readFile(file, 'utf8'));
+      data.observedAt = prior.observedAt; await writeFile(file, JSON.stringify(data));
+      await assert.rejects(runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheOnly: true }), AcousticBrainzError);
+    } else {
+      const result = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheOnly: true });
+      assert.deepEqual(result.credits[0].moods, ['sad']); assert.equal(result.evidence[0].observedAt, next.observedAt);
+    }
+    assert.deepEqual(await readFile(join(paths.cacheDirectory, prior.querySha256 + '.json')), priorBytes); assert.equal(calls, 2);
+  }
+});
+
+test('default60 newly successful batches cap holds while an inserted record preserves all prior observations', async t => {
+  let paths = await runFixture(t, Array.from({ length: 721 }, (_, n) => record(n + 1))), time = clock(), calls: string[][] = [];
+  const client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, fetch: happyFetcher(calls), ...time });
+  const first = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time });
+  assert.equal(first.credits.length, 720); assert.equal(first.unobservedRecordings.length, 1); assert.equal(calls.length, 60);
+  paths = await replaceFixture(paths, [record(999, 'A first inserted artist'), ...Array.from({ length: 721 }, (_, n) => record(n + 1))]);
+  const next = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, maxNetworkBatches: 1, outputFile: paths.outputFile + '.inserted' });
+  assert.equal(next.credits.length, 722); assert.equal(calls.length, 61); assert.deepEqual(calls[60], [record(721).id, record(999).id]);
+  await assert.rejects(runPublicAcousticBrainzCatalog({ ...paths, client, ...time, maxNetworkBatches: 61, outputFile: paths.outputFile + '.invalid' }), /budget/);
+});
+
+test('an observation that expires during another provider request is unobserved at final classification', async t => {
+  let paths = await runFixture(t, [record(1)]); const time = clock(), calls: string[][] = [];
+  const happy = happyFetcher(calls), client = createAcousticBrainzClient({ cacheDirectory: paths.cacheDirectory, ...time, cacheTtlMs: 3_600_000,
+    fetch: async (input, init) => { if (calls.length) time.advance(1000); return happy(input, init); } });
+  await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheTtlMs: 3_600_000 });
+  time.advance(3_599_500); paths = await replaceFixture(paths, [record(1), record(2)]);
+  const result = await runPublicAcousticBrainzCatalog({ ...paths, client, ...time, cacheTtlMs: 3_600_000, outputFile: paths.outputFile + '.late' });
+  assert.equal(calls.length, 2); assert.deepEqual(calls[1], [record(2).id]);
+  assert.deepEqual(result.unobservedRecordings, [{ creditKey: songCreditKey(record(1)), mbid: record(1).id }]);
+  assert.equal(result.credits.length, 1); assert.equal(result.evidence[0].mbid, record(2).id);
 });

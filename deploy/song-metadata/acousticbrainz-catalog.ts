@@ -2,7 +2,7 @@ import { isOperatorEntrypoint } from './operator-entrypoint';
 /** Public recording mood candidates. No audio, accounts, database or identity promotion. */
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mbid, parseManifest, songCreditKey, type EnrichmentRecord, type Manifest } from './enrichment-model';
@@ -44,6 +44,27 @@ export class AcousticBrainzError extends Error {
 export type AcousticClientOptions = { cacheDirectory: string; fetch?: typeof globalThis.fetch; now?: () => number;
   sleep?: (ms: number) => Promise<void>; intervalMs?: number; timeoutMs?: number; failureCooldownMs?: number; cacheTtlMs?: number };
 
+const queryIdentity = (input: readonly string[]) => {
+  if (!input.length || input.length > 12 || input.some(id => !mbid.test(id)) || new Set(input).size !== input.length) throw new AcousticBrainzError('schema');
+  const ids = [...input].sort(), url = new URL(ACOUSTICBRAINZ_HIGH_LEVEL_ENDPOINT);
+  url.searchParams.set('recording_ids', ids.join(';')); return { ids, url, querySha256: hash(url.href) };
+};
+const evidenceOf = (value: AcousticQueryEvidence): AcousticQueryEvidence => ({ querySha256: value.querySha256, responseSha256: value.responseSha256,
+  observedAt: value.observedAt, endpoint: value.endpoint, licence: value.licence, licenceUrl: value.licenceUrl });
+type AcousticBatch = AcousticQueryEvidence & { version: 1; ids: string[]; high: AcousticHigh };
+function parseCachedBatch(value: unknown, expectedSha?: string): AcousticBatch {
+  if (!object(value) || Object.keys(value).sort().join(',') !== 'endpoint,high,ids,licence,licenceUrl,observedAt,querySha256,responseSha256,version' ||
+      value.version !== 1 || !Array.isArray(value.ids) || !value.ids.every(id => typeof id === 'string') ||
+      value.endpoint !== ACOUSTICBRAINZ_HIGH_LEVEL_ENDPOINT || value.licence !== 'CC0-1.0' || value.licenceUrl !== LICENCE_URL ||
+      !validTime(value.observedAt) || typeof value.responseSha256 !== 'string' || !SHA.test(value.responseSha256)) throw new AcousticBrainzError('storage');
+  const identity = queryIdentity(value.ids as string[]);
+  if (JSON.stringify(identity.ids) !== JSON.stringify(value.ids) || value.querySha256 !== identity.querySha256 ||
+      expectedSha !== undefined && value.querySha256 !== expectedSha) throw new AcousticBrainzError('storage');
+  const high = normalizeAcousticHigh(value.high, identity.ids);
+  if (JSON.stringify(high) !== JSON.stringify(value.high) || value.responseSha256 !== hash(JSON.stringify(high))) throw new AcousticBrainzError('storage');
+  return { version: 1, ...evidenceOf(value as AcousticBatch), ids: identity.ids, high };
+}
+
 /** Only requested MBIDs and source mood value/probability are retained; metadata and other models are discarded. */
 export function normalizeAcousticHigh(value: unknown, ids: readonly string[]): AcousticHigh {
   // Official bulk API includes mbid_mapping for caller-to-normalized IDs:
@@ -76,28 +97,42 @@ export function normalizeAcousticHigh(value: unknown, ids: readonly string[]): A
 async function boundedFile(file: string, limit: number, privateMode = false): Promise<Buffer> {
   const before = await lstat(file);
   if (!before.isFile() || before.isSymbolicLink() || before.size < 1 || before.size > limit ||
-      privateMode && process.platform !== 'win32' && (before.mode & 0o077) !== 0) throw new AcousticBrainzError('storage');
+      privateMode && (before.nlink !== 1 || process.platform !== 'win32' && ((before.mode & 0o077) !== 0 || before.uid !== process.getuid?.()))) throw new AcousticBrainzError('storage');
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.ino !== before.ino || info.dev !== before.dev || info.size !== before.size ||
         privateMode && process.platform !== 'win32' && (info.mode & 0o077) !== 0) throw new AcousticBrainzError('storage');
-    const bytes = await handle.readFile(), after = await handle.stat();
-    if (bytes.length !== before.size || bytes.length > limit || after.mtimeMs !== before.mtimeMs) throw new AcousticBrainzError('storage');
-    return bytes;
+    const buffer = Buffer.alloc(before.size + 1); let length = 0;
+    while (length < buffer.length) { const read = await handle.read(buffer, length, buffer.length - length, length); if (!read.bytesRead) break; length += read.bytesRead; }
+    const after = await handle.stat(), named = await lstat(file);
+    if (length !== before.size || length > limit || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs ||
+        named.isSymbolicLink() || named.dev !== before.dev || named.ino !== before.ino || after.size !== before.size ||
+        privateMode && (after.nlink !== 1 || named.nlink !== 1 || after.uid !== before.uid || after.mode !== before.mode)) throw new AcousticBrainzError('storage');
+    return buffer.subarray(0, length);
   } finally { await handle.close(); }
 }
 async function privateJSON(file: string, limit: number): Promise<unknown | undefined> {
   try { return JSON.parse((await boundedFile(file, limit, true)).toString('utf8')); }
   catch (error) { if (missing(error)) return undefined; throw new AcousticBrainzError('storage'); }
 }
-async function atomicJSON(directory: string, name: string, value: unknown) {
+async function atomicJSON(directory: string, name: string, value: unknown, immutable = false) {
   const pending = join(directory, '.' + name + '.' + randomUUID() + '.tmp');
+  const bytes = Buffer.from(JSON.stringify(value) + '\n'); if (bytes.length > MAX_RESPONSE + 32768) throw new AcousticBrainzError('storage');
   const handle = await open(pending, 'wx', 0o600);
-  try { await handle.writeFile(JSON.stringify(value) + '\n'); await handle.sync(); }
+  try { await handle.writeFile(bytes); await handle.sync(); }
   finally { await handle.close(); }
-  try { await rename(pending, join(directory, name)); }
-  catch (error) { await unlink(pending).catch(() => {}); throw error; }
+  try {
+    if (immutable) {
+      // Content-addressed same-directory rename avoids a crash window with a
+      // two-link proof. Existing proofs must already be exactly identical.
+      let exists = false;
+      try { if (!(await boundedFile(join(directory, name), MAX_RESPONSE + 32768, true)).equals(bytes)) throw new AcousticBrainzError('storage'); exists = true; }
+      catch (error) { if (!missing(error)) throw error; }
+      if (exists) await unlink(pending); else await rename(pending, join(directory, name));
+    } else await rename(pending, join(directory, name));
+    const dir = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); try { await dir.sync(); } finally { await dir.close(); }
+  } finally { await unlink(pending).catch(error => { if (!missing(error)) throw error; }); }
 }
 const lanes = new WeakMap<typeof globalThis.fetch, { tail: Promise<unknown>; next: number; blocked: number }>();
 export function createAcousticBrainzClient(options: AcousticClientOptions): AcousticQueryClient {
@@ -110,7 +145,8 @@ export function createAcousticBrainzClient(options: AcousticClientOptions): Acou
       !Number.isSafeInteger(cooldown) || cooldown < 1000 || cooldown > DAY || !Number.isSafeInteger(ttl) || ttl < 3_600_000 || ttl > 90 * DAY)
     throw new Error('Invalid AcousticBrainz request bounds.');
   const lane = lanes.get(fetcher) ?? { tail: Promise.resolve(), next: 0, blocked: 0 }; lanes.set(fetcher, lane);
-  const ready = (async () => {
+  let ready: Promise<void> | undefined;
+  const initialize = () => ready ??= (async () => {
     await mkdir(directory, { recursive: true, mode: 0o700 }); const info = await lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink() || process.platform !== 'win32' && (info.mode & 0o077) !== 0 ||
         process.getuid && info.uid !== process.getuid()) throw new AcousticBrainzError('storage');
@@ -119,7 +155,7 @@ export function createAcousticBrainzClient(options: AcousticClientOptions): Acou
     if (!input.length || input.length > 12 || input.some(id => !mbid.test(id)) || new Set(input).size !== input.length) throw new AcousticBrainzError('schema');
     const ids = [...input].sort(); const url = new URL(ACOUSTICBRAINZ_HIGH_LEVEL_ENDPOINT);
     url.searchParams.set('recording_ids', ids.join(';')); const querySha256 = hash(url.href);
-    await ready;
+    await initialize();
     const prior = await privateJSON(join(directory, querySha256 + '.json'), MAX_RESPONSE);
     if (prior !== undefined) {
       if (!object(prior) || Object.keys(prior).sort().join(',') !== 'endpoint,high,ids,licence,licenceUrl,observedAt,querySha256,responseSha256,version' ||
@@ -181,6 +217,99 @@ export function createAcousticBrainzClient(options: AcousticClientOptions): Acou
   return { query: ids => enqueue(ids), lookup: ids => enqueue(ids, true) };
 }
 
+type RecordingObservation = AcousticQueryEvidence & { recordingMbid: string; high: AcousticHigh };
+const observationKey = (value: AcousticQueryEvidence) => value.querySha256 + ':' + value.responseSha256 + ':' + value.observedAt;
+function recordingHigh(batch: AcousticBatch, id: string): AcousticHigh {
+  const highlevel = batch.high[id]?.['0']?.highlevel;
+  return highlevel && Object.keys(highlevel).length ? { [id]: { '0': { highlevel } } } : {};
+}
+
+/** Stable identity cache: original query snapshots are deduplicated immutable proofs. */
+async function recordingCache(directory: string, selected: readonly EnrichmentRecord[], clock: () => number, ttl: number) {
+  const root = resolve(directory), entries = join(root, 'recordings-v1'), proofs = join(root, 'recording-proofs-v1');
+  for (const path of [root, entries, proofs]) {
+    await mkdir(path, { recursive: true, mode: 0o700 }); const info = await lstat(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || process.platform !== 'win32' && (info.mode & 0o077) ||
+        process.getuid && info.uid !== process.getuid()) throw new AcousticBrainzError('storage');
+  }
+  const wanted = new Set(selected.map(row => row.id)), fresh = new Map<string, RecordingObservation>();
+  const proofCache = new Map<string, AcousticBatch>(); let retainedBytes = 0;
+  const freshTime = (value: AcousticQueryEvidence) => { const age = clock() - Date.parse(value.observedAt); return age >= 0 && age < ttl; };
+  const put = (value: RecordingObservation) => {
+    const prior = fresh.get(value.recordingMbid);
+    if (prior) retainedBytes -= Buffer.byteLength(JSON.stringify(prior));
+    retainedBytes += Buffer.byteLength(JSON.stringify(value));
+    if (retainedBytes > 64 * 1024 * 1024) throw new AcousticBrainzError('storage');
+    fresh.set(value.recordingMbid, value);
+  };
+  async function proof(sha: string) {
+    const existing = proofCache.get(sha); if (existing) return existing;
+    const bytes = await boundedFile(join(proofs, sha + '.json'), MAX_RESPONSE + 32768, true);
+    if (hash(bytes) !== sha) throw new AcousticBrainzError('storage');
+    const batch = parseCachedBatch(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+    if (!bytes.equals(Buffer.from(JSON.stringify(batch) + '\n'))) throw new AcousticBrainzError('storage');
+    proofCache.set(sha, batch); if (proofCache.size > 16) proofCache.delete(proofCache.keys().next().value!);
+    return batch;
+  }
+  async function read(id: string) {
+    const value = await privateJSON(join(entries, id + '.json'), 4096); if (value === undefined) return;
+    if (!object(value) || Object.keys(value).sort().join(',') !== 'highSha256,observedAt,proofSha256,querySha256,recordingMbid,responseSha256,status,version' ||
+        value.version !== 1 || value.recordingMbid !== id || !validTime(value.observedAt) ||
+        !['empty', 'features'].includes(String(value.status)) ||
+        !['proofSha256', 'querySha256', 'responseSha256', 'highSha256'].every(key => typeof value[key] === 'string' && SHA.test(value[key] as string)))
+      throw new AcousticBrainzError('storage');
+    const batch = await proof(String(value.proofSha256));
+    if (!batch.ids.includes(id) || value.querySha256 !== batch.querySha256 || value.responseSha256 !== batch.responseSha256 || value.observedAt !== batch.observedAt)
+      throw new AcousticBrainzError('storage');
+    const high = recordingHigh(batch, id);
+    if (value.highSha256 !== hash(JSON.stringify(high)) || value.status !== (Object.keys(high).length ? 'features' : 'empty')) throw new AcousticBrainzError('storage');
+    if (freshTime(batch)) put({ ...evidenceOf(batch), recordingMbid: id, high });
+  }
+  async function accept(batch: AcousticBatch) {
+    if (!freshTime(batch)) return;
+    const updates: { id: string; high: AcousticHigh }[] = [];
+    for (const id of batch.ids) {
+      if (!wanted.has(id)) continue;
+      const high = recordingHigh(batch, id), prior = fresh.get(id);
+      if (prior && Date.parse(prior.observedAt) > Date.parse(batch.observedAt)) continue;
+      if (prior && prior.observedAt === batch.observedAt) {
+        if (JSON.stringify(prior.high) !== JSON.stringify(high)) throw new AcousticBrainzError('storage');
+        continue;
+      }
+      updates.push({ id, high });
+    }
+    if (!updates.length) return;
+    const proofSha256 = hash(Buffer.from(JSON.stringify(batch) + '\n'));
+    await atomicJSON(proofs, proofSha256 + '.json', batch, true);
+    for (const { id, high } of updates) {
+      await atomicJSON(entries, id + '.json', { version: 1, recordingMbid: id, proofSha256, ...{
+        querySha256: batch.querySha256, responseSha256: batch.responseSha256, observedAt: batch.observedAt },
+        highSha256: hash(JSON.stringify(high)), status: Object.keys(high).length ? 'features' : 'empty' });
+      put({ ...evidenceOf(batch), recordingMbid: id, high });
+    }
+  }
+  for (const id of wanted) await read(id);
+  {
+    // Legacy query caches are accepted only after complete ID/query/response
+    // validation. Source timestamps survive bootstrap; cache reads never renew TTL.
+    let count = 0, scannedBytes = 0, scannedEntries = 0;
+    for await (const entry of await opendir(root, { bufferSize: 32 })) {
+      if (++scannedEntries > 100_000) throw new AcousticBrainzError('storage');
+      if (!/^[0-9a-f]{64}\.json$/.test(entry.name)) continue;
+      if (++count > 20_000) throw new AcousticBrainzError('storage');
+      const bytes = await boundedFile(join(root, entry.name), MAX_RESPONSE, true); scannedBytes += bytes.length;
+      if (scannedBytes > 256 * 1024 * 1024) throw new AcousticBrainzError('storage');
+      const batch = parseCachedBatch(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), entry.name.slice(0, 64));
+      await accept(batch);
+    }
+  }
+  return { fresh, async save(result: AcousticQueryResult, ids: readonly string[]) {
+    if (typeof result.cached !== 'boolean') throw new AcousticBrainzError('schema');
+    const batch = parseCachedBatch({ version: 1, ...evidenceOf(result), ids: queryIdentity(ids).ids, high: result.high });
+    if (!freshTime(batch)) throw new AcousticBrainzError('storage'); await accept(batch);
+  } };
+}
+
 export function selectPublicAcousticRecordings(catalog: readonly { artist: string; title: string }[], source: Manifest) {
   if (source.source !== 'musicbrainz') throw new Error('Use a validated public MusicBrainz manifest.');
   const groups = new Map<string, EnrichmentRecord[]>();
@@ -203,7 +332,8 @@ export type AcousticCatalogResult = { version: 1; source: 'acousticbrainz'; deci
   providerCoverage: { mode: 'complete' | 'partial'; selectedRecordings: number; queriedRecordings: number; unobservedRecordings: number;
     completedBatches: number; cacheMissBatches: number; budgetSkippedBatches: number; cacheOnly: boolean; maxNetworkBatches: number };
   credits: ReviewedCreditClassification[]; evidence: { creditKey: string; mbid: string; moods: { label: string; probability: number }[];
-    querySha256: string; observedAt: string }[]; queries: AcousticQueryEvidence[];
+    querySha256: string; responseSha256: string; observedAt: string }[]; queries: AcousticQueryEvidence[];
+  unobservedRecordings: { creditKey: string; mbid: string }[];
   counts: { inputCredits: number; uniqueCredits: number; matchedCredits: number; ambiguousCredits: number; unmatchedCredits: number;
     unsupportedCredits: number; queriedRecordings: number; unobservedCredits: number; classifiedCredits: number; noPositiveMoodCredits: number; cachedBatches: number; networkBatches: number } };
 export type AcousticProgress = { phase: 'input' | 'batch' | 'cooldown' | 'complete'; matchedCredits?: number; ambiguousCredits?: number;
@@ -212,11 +342,11 @@ export type AcousticProgress = { phase: 'input' | 'batch' | 'cooldown' | 'comple
   queriedRecordings?: number; unobservedRecordings?: number; providerCoverage?: 'complete' | 'partial' };
 export type AcousticRunOptions = { inputFile: string; musicBrainzFile: string; musicBrainzSha256: string; cacheDirectory: string; outputFile: string;
   client?: AcousticQueryClient; onProgress?: (value: AcousticProgress) => void; now?: () => number; sleep?: (ms: number) => Promise<void>;
-  maxWaitMs?: number; maxFailuresPerQuery?: number; cacheOnly?: boolean; maxNetworkBatches?: number; maxBatches?: number };
+  maxWaitMs?: number; maxFailuresPerQuery?: number; cacheOnly?: boolean; maxNetworkBatches?: number; maxBatches?: number; cacheTtlMs?: number };
 
 export async function runPublicAcousticBrainzCatalog(options: AcousticRunOptions): Promise<AcousticCatalogResult> {
   const maxNetwork = options.maxNetworkBatches ?? 60, maxBatches = options.maxBatches ?? 20_834;
-  if (!Number.isSafeInteger(maxNetwork) || maxNetwork < 0 || maxNetwork > 20_834 || !Number.isSafeInteger(maxBatches) || maxBatches < 1 || maxBatches > 20_834)
+  if (!Number.isSafeInteger(maxNetwork) || maxNetwork < 0 || maxNetwork > 60 || !Number.isSafeInteger(maxBatches) || maxBatches < 1 || maxBatches > 20_834)
     throw new Error('Invalid bounded public batch budget.');
   if (![options.inputFile, options.musicBrainzFile, options.cacheDirectory, options.outputFile].every(isAbsolute) || !SHA.test(options.musicBrainzSha256) ||
       [resolve(options.inputFile), resolve(options.musicBrainzFile)].includes(resolve(options.outputFile))) throw new Error('Use distinct absolute public input/output paths and a pinned MusicBrainz SHA.');
@@ -229,15 +359,21 @@ export async function runPublicAcousticBrainzCatalog(options: AcousticRunOptions
   const counters = { batchesCompleted: 0, cachedBatches: 0, networkBatches: 0 };
   options.onProgress?.({ phase: 'input', ...counters, matchedCredits: selected.counts.matchedCredits,
     ambiguousCredits: selected.counts.ambiguousCredits, unmatchedCredits: selected.counts.unmatchedCredits });
-  const client = options.client ?? createAcousticBrainzClient({ cacheDirectory: options.cacheDirectory });
+  const clock = options.now ?? Date.now, ttl = options.cacheTtlMs ?? 30 * DAY;
+  if (!Number.isSafeInteger(ttl) || ttl < 3_600_000 || ttl > 90 * DAY) throw new Error('Invalid public observation TTL.');
+  const client = options.client ?? createAcousticBrainzClient({ cacheDirectory: options.cacheDirectory, cacheTtlMs: ttl, now: options.now, sleep: options.sleep });
   if (!client.lookup && (options.cacheOnly || maxNetwork === 0)) throw new Error('Validated cache-only lookup is unavailable.');
-  const clock = options.now ?? Date.now, sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const maxWait = options.maxWaitMs ?? 15 * 60_000, maxFailures = options.maxFailuresPerQuery ?? 3;
   if (!Number.isSafeInteger(maxWait) || maxWait < 0 || maxWait > 900_000 || !Number.isSafeInteger(maxFailures) || maxFailures < 1 || maxFailures > 3) throw new Error('Invalid bounded retry limits.');
-  let waited = 0, queriedRecordings = 0, cacheMissBatches = 0, budgetSkippedBatches = 0;
+  const store = await recordingCache(options.cacheDirectory, selected.records, clock, ttl);
+  const cachedSources = new Set([...store.fresh.values()].map(observationKey));
+  counters.cachedBatches = cachedSources.size; counters.batchesCompleted = counters.cachedBatches;
+  let waited = 0, cacheMissBatches = 0, budgetSkippedBatches = 0;
   const credits: ReviewedCreditClassification[] = [], evidence: AcousticCatalogResult['evidence'] = [], queries: AcousticQueryEvidence[] = [];
-  for (let at = 0; at < Math.min(selected.records.length, maxBatches * 12); at += 12) {
-    const batch = selected.records.slice(at, at + 12); let result: AcousticQueryResult | undefined, failures = 0;
+  const absent = selected.records.filter(row => !store.fresh.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
+  for (let at = 0; at < Math.min(absent.length, maxBatches * 12); at += 12) {
+    const batch = absent.slice(at, at + 12); let result: AcousticQueryResult | undefined, failures = 0;
     const cacheOnly = options.cacheOnly === true || counters.networkBatches >= maxNetwork;
     for (;;) {
       try {
@@ -262,21 +398,37 @@ export async function runPublicAcousticBrainzCatalog(options: AcousticRunOptions
       }
     }
     if (!result) continue;
-    queriedRecordings += batch.length;
-    counters.batchesCompleted++; if (result.cached) counters.cachedBatches++; else counters.networkBatches++;
-    const { high, cached: _cached, ...queryEvidence } = result; queries.push(queryEvidence);
-    for (const feature of recordingFeatures(batch, {}, high)) {
+    await store.save(result, batch.map(row => row.id));
+    if (result.cached) cachedSources.add(observationKey(result)); else counters.networkBatches++;
+    counters.cachedBatches = cachedSources.size; counters.batchesCompleted = counters.cachedBatches + counters.networkBatches;
+    options.onProgress?.({ phase: 'batch', ...counters });
+  }
+  const sourceEvidence = new Map<string, AcousticQueryEvidence>();
+  // Provider pacing/cooldowns may cross an observation's original expiry.
+  // A late expiry stays unknown until a later bounded refresh; do not renew it.
+  const finalTime = clock();
+  for (const [id, observation] of store.fresh) {
+    const age = finalTime - Date.parse(observation.observedAt);
+    if (age < 0 || age >= ttl) store.fresh.delete(id);
+  }
+  for (const record of selected.records) {
+    const observation = store.fresh.get(record.id); if (!observation) continue;
+    sourceEvidence.set(observationKey(observation), evidenceOf(observation));
+    for (const feature of recordingFeatures([record], {}, observation.high)) {
       if (!feature.moods?.length) continue;
       const creditKey = songCreditKey(feature);
       credits.push({ creditKey, genres: [], styles: [], moods: feature.moods.map(mood => mood.label),
         metadataEvidence: { moods: { basis: 'model-estimate', source: 'acousticbrainz', ids: [feature.id] } } });
-      evidence.push({ creditKey, mbid: feature.id, moods: feature.moods, querySha256: result.querySha256, observedAt: result.observedAt });
+      evidence.push({ creditKey, mbid: feature.id, moods: feature.moods, querySha256: observation.querySha256,
+        responseSha256: observation.responseSha256, observedAt: observation.observedAt });
     }
-    options.onProgress?.({ phase: 'batch', ...counters, classifiedCredits: credits.length });
   }
+  queries.push(...sourceEvidence.values());
+  const unobservedRecordings = selected.records.filter(row => !store.fresh.has(row.id)).map(row => ({ creditKey: songCreditKey(row), mbid: row.id }));
+  const queriedRecordings = selected.records.length - unobservedRecordings.length;
   const output: AcousticCatalogResult = { version: 1, source: 'acousticbrainz', decision: 'candidate', licence: 'CC0-1.0', licenceUrl: LICENCE_URL,
     catalogRevision: prepared.catalogRevision, catalogSourceDataSha256: prepared.sourceDataSha256,
-    sourceMusicBrainz: { sha256: options.musicBrainzSha256, dataset: manifest.dataset, observedAt: manifest.observedAt }, credits, evidence, queries,
+    sourceMusicBrainz: { sha256: options.musicBrainzSha256, dataset: manifest.dataset, observedAt: manifest.observedAt }, credits, evidence, queries, unobservedRecordings,
     providerCoverage: { mode: queriedRecordings === selected.records.length ? 'complete' : 'partial', selectedRecordings: selected.records.length,
       queriedRecordings, unobservedRecordings: selected.records.length - queriedRecordings, completedBatches: counters.batchesCompleted,
       cacheMissBatches, budgetSkippedBatches, cacheOnly: options.cacheOnly === true, maxNetworkBatches: maxNetwork },

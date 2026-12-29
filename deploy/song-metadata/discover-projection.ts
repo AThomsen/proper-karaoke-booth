@@ -8,7 +8,7 @@ export type CatalogVersion = CatalogRequestTrack & { videoEntityId?: string };
 export type DiscoverBinding = CatalogVersion & {
   videoEntityId: string; kind: 'work' | 'original_recording'; objectId: string; namespace: string; externalId: string;
 };
-export type DiscoverFact = { objectId: string; field: string; value: string; source?: string };
+export type DiscoverFact = { objectId: string; field: string; value: string; source?: string; rightsUntil?: string | null };
 export type DiscoverPopularity = { objectId: string; listens: string; listeners: string; observedAt: string };
 export type DiscoverMetadataEvidence = { basis: 'reviewed' | 'release-context' | 'artist-fallback' | 'model-estimate';
   source: 'tpv' | 'discogs' | 'wikidata' | 'acousticbrainz'; ids?: string[] };
@@ -44,7 +44,7 @@ export function validDiscoverEvidence(value: unknown): value is DiscoverEvidence
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !(taxonomy as readonly string[]).includes(key))) return false;
   const bases = { tpv: ['reviewed'], discogs: ['reviewed', 'release-context', 'artist-fallback'],
     wikidata: ['reviewed', 'artist-fallback'], acousticbrainz: ['model-estimate'] } as const;
-  const ids = { discogs: /^[1-9]\d*$/, wikidata: /^Q[1-9]\d*$/,
+  const ids = { discogs: /^[1-9][0-9]{0,17}$/, wikidata: /^Q[1-9][0-9]{0,17}$/,
     acousticbrainz: /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/ };
   return Object.values(value).every(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||

@@ -40,7 +40,7 @@ test('artist evidence cannot invent moods or mislabel missing provenance', () =>
 });
 test('positive recording mood estimates keep separate source evidence', () => {
   const result = mergePublicClassifications(records, { wikidata: wikidata(), acousticbrainz: { version: 1, source: 'acousticbrainz',
-    decision: 'candidate', licence: 'CC0-1.0', catalogRevision: '37', credits: [{ creditKey: discoverCreditKey(records[0]),
+    decision: 'candidate', licence: 'CC0-1.0', catalogRevision: '37', catalogSourceDataSha256: catalog().sourceDataSha256, credits: [{ creditKey: discoverCreditKey(records[0]),
       genres: [], styles: [], moods: ['Happy'], metadataEvidence: { moods: { basis: 'model-estimate', source: 'acousticbrainz',
         ids: ['00000000-0000-4000-8000-000000000001'] } } }] } });
   assert.deepEqual(result.credits[0].moods, ['Happy']);
@@ -54,12 +54,31 @@ test('classification precedence is per field and rejects a stale current-catalog
   const discogs = { version: 1, source: 'discogs-bulk', scope: 'release-context', decision: 'candidate',
     provenance: { licence: 'CC0-1.0', sha256: 'a'.repeat(64) }, candidates: [{ ...records[0],
       scope: 'release-context', decision: 'candidate', genres: ['Release genre'], styles: ['Release style'],
-      support: [{ releaseId: '123', artistCredit: records[0].artist, trackTitle: records[0].title }] }] } as unknown as DiscogsBulkResult;
+      support: [{ releaseId: '123', artistCredit: records[0].artist, trackTitle: records[0].title, genres: ['Release genre'], styles: ['Release style'] }] }] } as unknown as DiscogsBulkResult;
   const result = mergePublicClassifications(records, { wikidata: wd, discogs });
   assert.equal(result.credits[0].creditKey, creditKey);
   assert.deepEqual(result.credits[0].genres, ['Rock']);
   assert.deepEqual(result.credits[0].styles, ['Release style']);
   assert.equal(result.credits[0].metadataEvidence?.styles?.basis, 'release-context');
   assert.throws(() => buildEnrichedDiscover({ catalog: catalog(), reviewed, generatedAt: '2026-12-29T00:00:00.000Z', acousticbrainz: {
-    version: 1, source: 'acousticbrainz', decision: 'candidate', licence: 'CC0-1.0', catalogRevision: '36', credits: [] } }), /different current catalog/);
+    version: 1, source: 'acousticbrainz', decision: 'candidate', licence: 'CC0-1.0', catalogRevision: '36', catalogSourceDataSha256: catalog().sourceDataSha256, credits: [] } }), /different current catalog/);
+});
+test('each Discogs field cites only releases that actually contain that field', () => {
+  const support = Array.from({ length: 5 }, (_, i) => ({ releaseId: String(i + 1), artistCredit: records[0].artist,
+    trackTitle: records[0].title, genres: i < 4 ? ['Rock'] : [], styles: i === 4 ? ['Pop Rock'] : [] }));
+  const result = mergePublicClassifications(records, { discogs: { version: 1, source: 'discogs-bulk', scope: 'release-context', decision: 'candidate',
+    provenance: { licence: 'CC0-1.0', sha256: 'a'.repeat(64) }, candidates: [{ ...records[0], scope: 'release-context', decision: 'candidate',
+      genres: ['Rock'], styles: ['Pop Rock'], support }] } as unknown as DiscogsBulkResult });
+  assert.deepEqual(result.credits[0].metadataEvidence?.genres?.ids, ['1', '2', '3', '4']);
+  assert.deepEqual(result.credits[0].metadataEvidence?.styles?.ids, ['5']);
+});
+test('wrong mood source hash and legacy/timed frozen rights fail closed', () => {
+  const args = { catalog: catalog(), reviewed, generatedAt: '2026-12-29T00:00:00.000Z' };
+  assert.throws(() => buildEnrichedDiscover({ ...args, acousticbrainz: { version: 1, source: 'acousticbrainz', decision: 'candidate',
+    licence: 'CC0-1.0', catalogRevision: '37', catalogSourceDataSha256: 'a'.repeat(64), credits: [] } }), /different current catalog/);
+  for (const rights of [{}, { rightsUntil: '2099-12-31T00:00:00.000Z' }, { rightsUntil: '2000-01-01T00:00:00.000Z' }])
+    assert.throws(() => buildEnrichedDiscover({ ...args, reviewed: { ...reviewed,
+      facts: [{ objectId: '1', field: 'genre', value: '"Rock"', ...rights }] } }), /perpetual rights/);
+  assert.equal(buildEnrichedDiscover({ ...args, reviewed: { ...reviewed,
+    facts: [{ objectId: '1', field: 'genre', value: '"Rock"', rightsUntil: null }] } }).manifest.coverage.recordings, 2);
 });

@@ -44,9 +44,9 @@ export async function readDiscoverInput(pool: Pool): Promise<DiscoverProjectionI
       "JOIN tpv_sm_entity o ON o.entity_id = r.object_id WHERE k.last_seen_run = ? AND e.identity_namespace = 'youtube' AND " +
       clauses + ' ORDER BY e.identity_value, r.object_id', [runs[0].run_id]);
     const [facts] = await connection.execute<(DiscoverFact & RowDataPacket)[]>(
-      'SELECT CAST(a.entity_id AS CHAR) AS objectId, a.field_name AS field, CAST(a.value_json AS CHAR CHARACTER SET utf8mb4) AS value, a.source_key AS source ' +
+      'SELECT CAST(a.entity_id AS CHAR) AS objectId, a.field_name AS field, CAST(a.value_json AS CHAR CHARACTER SET utf8mb4) AS value, a.source_key AS source, a.rights_until AS rightsUntil ' +
       "FROM tpv_sm_assertion a WHERE a.decision = 'accepted' AND a.reuse_scope = 'publishable' " +
-      'AND (a.rights_until IS NULL OR a.rights_until > UTC_TIMESTAMP(3)) AND (' +
+      'AND a.rights_until IS NULL AND (' +
       "(a.field_name IN ('title','artist_credit','genre','style','mood','release_date','bpm','keys') AND EXISTS (" +
       'SELECT 1 FROM tpv_sm_relationship r JOIN tpv_sm_karaoke_nerds k ON k.entity_id = r.subject_id WHERE r.object_id = a.entity_id AND k.last_seen_run = ? AND ' +
       clauses + ")) OR (a.field_name IN ('producer_track_code','duration_seconds','bpm','keys','genre','style','mood') AND EXISTS (" +

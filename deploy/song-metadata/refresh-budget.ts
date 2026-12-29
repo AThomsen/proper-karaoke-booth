@@ -1,12 +1,12 @@
 /** Metadata-only admission checks. Caller holds the refresh kernel job lock. Never deletes or reads file contents. */
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, opendir, realpath, statfs } from 'node:fs/promises';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const MiB = 1024 ** 2, GiB = 1024 ** 3;
 export const REFRESH_FREE_FLOOR = 5 * GiB;
 export const REFRESH_WORKSPACE_MARGIN = 512 * MiB;
-const defaults = { cacheBytes: 256 * MiB, workBytes: 256 * MiB, privateBytes: 512 * MiB, privateFiles: 20_000,
+const defaults = { cacheBytes: 256 * MiB, workBytes: 256 * MiB, privateBytes: 512 * MiB, privateFiles: 100_000,
   receiptBytes: 256 * MiB, receiptFiles: 20_000, publicBytes: 2 * GiB, publicFiles: 5_000,
   directories: 20_000, depth: 32, rescanEveryChecks: 100 } as const;
 type Limits = { [K in keyof typeof defaults]: number };
@@ -64,6 +64,7 @@ function publicName(name: string, info: Stats) {
  */
 export function createRefreshBudget(options: RefreshBudgetOptions) {
   const uid = options.expectedOwnerUid ?? process.getuid?.() ?? 0, publicUid = options.publicOwnerUid ?? uid;
+  const readableGroups = new Set([process.getgid?.(), ...(process.getgroups?.() ?? [])]);
   const limits: Limits = { ...defaults, ...options.limits };
   if (process.platform !== 'linux' || !validUid(uid) || !validUid(publicUid)) fail('UNSAFE', 'Refresh budgets require a Linux operator and valid owner UID.');
   for (const path of [options.stateDirectory, options.publicDirectory])
@@ -132,7 +133,16 @@ export function createRefreshBudget(options: RefreshBudgetOptions) {
             if (category === 'public') fail('UNSAFE', 'Unexpected public Discover directory.');
             directorySafe(info, owner, true); await walk(named, category, owner, true, depth + 1, info); continue;
           }
-          if (!info.isFile() || info.nlink !== 1 || ![owner, ...(category === 'public' ? [0] : [])].includes(info.uid) || info.mode & 0o022)
+          const reconciliation = category === 'receipts' && /^discover-\d{8}T\d{9}Z-[a-f0-9]{12}-[a-f0-9]{8}\/reconciliation\.json$/
+            .test(relative(join(options.stateDirectory, 'promotion-receipts'), named).split(sep).join('/'));
+          // Only this exact private publisher role may belong to root while
+          // the worker owns its parents. Publisher subsequently validates its
+          // schema and exact intent/content hashes; this scan reads metadata only.
+          const rootReconciliation = reconciliation && info.uid === 0 && info.size > 0 && info.size <= 4096 &&
+            ([0o444, 0o644].includes(info.mode & 0o777) || [0o440, 0o640].includes(info.mode & 0o777) && readableGroups.has(info.gid));
+          const ownerAllowed = reconciliation && owner !== 0 ? rootReconciliation :
+            info.uid === owner || category === 'public' && info.uid === 0;
+          if (!info.isFile() || info.nlink !== 1 || !ownerAllowed || info.mode & 0o022)
             fail('UNSAFE', 'Refresh storage contains an unsafe file, hard link or nonregular entry.');
           if (category === 'public') publicName(entry.name, info);
           if (seen.has(inode(info))) fail('UNSAFE', 'Duplicate refresh file identity.'); seen.add(inode(info));

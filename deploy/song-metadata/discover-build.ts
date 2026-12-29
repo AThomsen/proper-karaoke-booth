@@ -9,7 +9,7 @@ import type { WikidataCatalogResult } from './wikidata-catalog';
 import { createDiscoverPublication } from './discover-shards';
 
 type AcousticCreditResult = { version: 1; source: 'acousticbrainz'; decision: 'candidate'; licence: 'CC0-1.0';
-  catalogRevision: string; credits: ReviewedCreditClassification[] };
+  catalogRevision: string; catalogSourceDataSha256: string; credits: ReviewedCreditClassification[] };
 export type CurrentPublicCatalog = { version: 1; source: 'karaoke-nerds-public-projection'; catalogRevision: string;
   sourceDataSha256: string; records: CatalogVersion[] };
 const fields = ['genres', 'styles', 'moods'] as const;
@@ -68,10 +68,13 @@ export function mergePublicClassifications(catalog: readonly CatalogVersion[], i
             !/^[1-9][0-9]{0,19}$/.test(row.releaseId) || songCreditKey({ artist: row.artistCredit, title: row.trackTitle }) !== creditKey))
         throw new Error('Invalid or ambiguous Discogs release context.');
       seen.add(creditKey);
-      const ids = [...new Set(candidate.support.map(row => row.releaseId))].sort(compare).slice(0, 4);
       const metadataEvidence: DiscoverEvidence = {};
-      for (const field of ['genres', 'styles'] as const) if (candidate[field].length)
+      for (const field of ['genres', 'styles'] as const) if (candidate[field].length) {
+        const ids = [...new Set(candidate.support.filter(row => row[field].length &&
+          candidate[field].every(label => row[field].includes(label))).map(row => row.releaseId))].sort(compare).slice(0, 4);
+        if (!ids.length) throw new Error('Discogs field lacks supporting release evidence.');
         metadataEvidence[field] = { source: 'discogs', basis: 'release-context', ids };
+      }
       accept({ creditKey, genres: candidate.genres, styles: candidate.styles, moods: [], metadataEvidence }, 'discogs');
     }
   }
@@ -90,11 +93,13 @@ export function buildEnrichedDiscover(input: { catalog: CurrentPublicCatalog; re
   generatedAt: string; wikidata?: WikidataCatalogResult; discogs?: DiscogsBulkResult; acousticbrainz?: AcousticCreditResult;
   artistReferences?: NonNullable<Parameters<typeof createDiscoverPublication>[0]['artistReferences']> }) {
   const { catalog, reviewed, generatedAt } = input;
+  assertPerpetualDiscoverFacts(reviewed);
   if (catalog.version !== 1 || catalog.source !== 'karaoke-nerds-public-projection' || !/^[1-9]\d{0,18}$/.test(catalog.catalogRevision) ||
       !Array.isArray(catalog.records) || catalog.records.length > 250000 ||
       catalog.sourceDataSha256 !== sha(JSON.stringify({ catalogRevision: catalog.catalogRevision, records: catalog.records })))
     throw new Error('Current public catalog pin is invalid.');
-  if (input.acousticbrainz && input.acousticbrainz.catalogRevision !== catalog.catalogRevision ||
+  if (input.acousticbrainz && (input.acousticbrainz.catalogRevision !== catalog.catalogRevision ||
+        input.acousticbrainz.catalogSourceDataSha256 !== catalog.sourceDataSha256) ||
       input.wikidata && 'catalogRevision' in input.wikidata && input.wikidata.catalogRevision !== catalog.catalogRevision ||
       input.wikidata && 'catalogSourceDataSha256' in input.wikidata && input.wikidata.catalogSourceDataSha256 !== catalog.sourceDataSha256)
     throw new Error('Classification input refers to a different current catalog.');
@@ -104,4 +109,10 @@ export function buildEnrichedDiscover(input: { catalog: CurrentPublicCatalog; re
   if (input.artistReferences) full.artistReferences = input.artistReferences;
   const publication = createDiscoverPublication(full, reviewedDiscoverProjection(current), generatedAt);
   return { ...publication, classifications: merged.counts };
+}
+
+/** Frozen scheduled inputs may contain only explicitly perpetual facts; legacy omissions fail closed. */
+export function assertPerpetualDiscoverFacts(input: DiscoverProjectionInput): void {
+  if (!input || !Array.isArray(input.facts) || input.facts.some(fact => !fact || !Object.hasOwn(fact, 'rightsUntil') || fact.rightsUntil !== null))
+    throw new Error('Frozen Discover facts must explicitly declare perpetual rights. Re-export reviewed inputs.');
 }

@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, statfs, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { readCatalogReaderToken, readCurrentCatalog } from './catalog-source';
-import { buildEnrichedDiscover, type CurrentPublicCatalog } from './discover-build';
+import { assertPerpetualDiscoverFacts, buildEnrichedDiscover, type CurrentPublicCatalog } from './discover-build';
 import { assertDiscoverReceiptsReconciled, DISCOVER_MANIFEST_FILE, promoteDiscoverBundle, stageDiscoverPublication, validateDiscoverBundle } from './discover-publish';
 import type { DiscoverProjectionInput } from './discover-projection';
 import type { DiscogsBulkResult } from './discogs-bulk';
@@ -13,6 +13,7 @@ import { withKernelFileLock } from './operator-file-lock';
 import { createAcousticBrainzClient, runPublicAcousticBrainzCatalog } from './acousticbrainz-catalog';
 import { createWikidataQueryClient } from './wikidata-catalog';
 import { createRefreshBudget } from './refresh-budget';
+import { assertNoUnobservedDiscoverRegression } from './discover-regression';
 
 export type DiscoverRefreshConfig = { version: 1; mode: 'stage' | 'publish'; stateDirectory: string; publicDirectory: string;
   reviewedInputFile: string; discogsEvidenceFile?: string; acousticEvidenceFile?: string;
@@ -72,6 +73,7 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
   progress?: (counts: Record<string, unknown>) => void;
 }) {
   parseDiscoverRefreshConfig(config);
+  assertPerpetualDiscoverFacts(dependencies.reviewed);
   const state = await realpath(config.stateDirectory), stateInfo = await lstat(state);
   if (state !== config.stateDirectory || !stateInfo.isDirectory() || stateInfo.uid !== process.getuid?.() || stateInfo.mode & 0o077)
     throw new Error('Refresh state requires an owned private canonical directory.');
@@ -100,6 +102,8 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
     ...(wdProvider ? { client: { query: (query: string) => budget.query(() => wdProvider.query(query)),
       lookup: (query: string) => budget.query(() => wdProvider.lookup!(query)) } } : {}),
     onProgress: counts => dependencies.progress?.({ provider: 'wikidata', ...counts }) });
+  if ('providerCoverage' in wikidata && wikidata.providerCoverage?.mode === 'partial' &&
+      !Array.isArray(wikidata.unobservedArtistKeys)) throw new Error('Partial artist observations lack an explicit unobserved scope.');
   await budget.check({ fullScan: true });
   const abProvider = config.musicBrainzFile && !dependencies.acoustic ? createAcousticBrainzClient({ cacheDirectory: join(state, 'acousticbrainz-cache') }) : undefined;
   const acousticbrainz = config.musicBrainzFile ? await (dependencies.acoustic ?? runPublicAcousticBrainzCatalog)({ inputFile,
@@ -108,6 +112,10 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
     ...(abProvider ? { client: { query: (ids: readonly string[]) => budget.query(() => abProvider.query(ids)),
       lookup: (ids: readonly string[]) => budget.query(() => abProvider.lookup!(ids)) } } : {}),
     onProgress: counts => dependencies.progress?.({ provider: 'acousticbrainz', ...counts }) }) : dependencies.acousticbrainz;
+  if (acousticbrainz && 'providerCoverage' in acousticbrainz &&
+      (acousticbrainz.providerCoverage as { mode?: string } | undefined)?.mode === 'partial' &&
+      !('unobservedRecordings' in acousticbrainz && Array.isArray(acousticbrainz.unobservedRecordings)))
+    throw new Error('Partial mood observations lack an explicit unobserved scope.');
   await budget.check({ fullScan: true });
   const publication = buildEnrichedDiscover({ catalog, reviewed: dependencies.reviewed,
     generatedAt: (dependencies.now?.() ?? new Date()).toISOString(), wikidata,
@@ -125,6 +133,10 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
     await lstat(join(config.publicDirectory, DISCOVER_MANIFEST_FILE));
     const current = await validateDiscoverBundle(config.publicDirectory, { allowUnreferencedFiles: true });
     currentHash = current.manifestSha256; currentMetadata = current.manifest.metadataRevision;
+    assertNoUnobservedDiscoverRegression(current.publication.parts.map(part => part.snapshot), publication.parts.map(part => part.snapshot), {
+      artistKeys: 'unobservedArtistKeys' in wikidata ? wikidata.unobservedArtistKeys as string[] : [],
+      recordings: acousticbrainz && 'unobservedRecordings' in acousticbrainz ? acousticbrainz.unobservedRecordings as { creditKey: string; mbid: string }[] : [],
+    });
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   const unchanged = currentMetadata === candidate.manifest.metadataRevision;
   let result;
@@ -139,7 +151,9 @@ export async function refreshDiscover(config: DiscoverRefreshConfig, dependencie
       receiptDirectory: promotionReceipts, expectedManifestSha256: currentHash, expectedCandidateManifestSha256: candidate.manifestSha256 });
   }
   const receipt = { version: 1, mode: config.mode, outcome: unchanged ? 'unchanged' : config.mode === 'publish' ? 'published' : 'staged',
-    catalogRevision: catalog.catalogRevision, metadataRevision: candidate.manifest.metadataRevision, manifestSha256: candidate.manifestSha256,
+    catalogRevision: catalog.catalogRevision, metadataRevision: candidate.manifest.metadataRevision,
+    candidateManifestSha256: candidate.manifestSha256,
+    servedManifestSha256: config.mode === 'publish' && !unchanged ? candidate.manifestSha256 : currentHash,
     coverage: candidate.manifest.coverage, classifications: publication.classifications,
     parts: candidate.manifest.parts.length, bytes: candidate.manifest.parts.reduce((sum, part) => sum + part.bytes, 0),
     ...(result ? { promotion: result } : {}) };

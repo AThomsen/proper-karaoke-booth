@@ -189,6 +189,9 @@ test('pure validator rejects unsafe refs, duplicate JSON keys, forged revision, 
   const manifest = current.manifest;
   assert.throws(() => validateDiscoverPublication(json({ ...manifest, metadataRevision: 'a'.repeat(64) }), parts), invalid);
   assert.throws(() => validateDiscoverPublication(json({ ...manifest, coverage: { ...manifest.coverage, recordings: 0 } }), parts), invalid);
+  assert.throws(() => validateDiscoverPublication(json({ ...manifest, coverage: {
+    songs: 0, recordings: 0, genres: 0, styles: 0, moods: 0, unclassified: 0,
+  } }), parts), invalid);
   assert.throws(() => validateDiscoverPublication(json({ ...manifest, parts: [{ ...manifest.parts[0], file: '../escape.json' }] }), parts), invalid);
   assert.throws(() => validateDiscoverPublication(Buffer.from(json(manifest).toString().replace('"version":1', '"version":1,"version":1')), parts), invalid);
   assert.throws(() => validateDiscoverPublication(json({ ...manifest, unexpected: true }), parts), invalid);

@@ -38,7 +38,9 @@ function canonicalSong(song: ExportDiscoverSong, revision: string): ExportDiscov
   if (!parsed || song.metadataEvidence !== undefined && (!validDiscoverEvidence(song.metadataEvidence) ||
       Object.keys(song.metadataEvidence).some(field => !song[field as 'genres' | 'styles' | 'moods'].length)))
     throw new Error('Invalid Discover publication song.');
-  return { ...parsed.songs[0], recordings: [...parsed.songs[0].recordings].sort((a, b) => a.youtubeId < b.youtubeId ? -1 : a.youtubeId > b.youtubeId ? 1 : 0),
+  // 1.3 ignores this field; 1.4 parses it before popularity. Pin its serialized position independently of either parser.
+  const { metadataEvidence: _parsedEvidence, ...publicSong } = parsed.songs[0] as ExportDiscoverSong;
+  return { ...publicSong, recordings: [...publicSong.recordings].sort((a, b) => a.youtubeId < b.youtubeId ? -1 : a.youtubeId > b.youtubeId ? 1 : 0),
     ...(song.metadataEvidence ? { metadataEvidence: canonicalDiscoverEvidence(song.metadataEvidence) } : {}) };
 }
 
@@ -49,6 +51,7 @@ export function createDiscoverPublication(full: ExportDiscoverSnapshot, reviewed
       full.version !== 1 || !/^[1-9]\d{0,18}$/.test(full.catalogRevision) || reviewed && reviewed.catalogRevision !== full.catalogRevision)
     throw new Error('Invalid Discover publication header.');
   const coverage = discoverCoverage(full.songs);
+  if (coverage.songs < 1 || coverage.recordings < 1) throw new Error('A complete Discover publication must contain songs and recordings.');
   if (coverage.songs > DISCOVER_PUBLICATION_MAX_RECORDS || coverage.recordings > DISCOVER_PUBLICATION_MAX_RECORDS)
     throw new Error('Discover publication exceeds the aggregate recording limit.');
   const songs = full.songs.map(song => canonicalSong(song, full.catalogRevision)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

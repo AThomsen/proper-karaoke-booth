@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmod, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, chown, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { build } from 'esbuild';
 import test from 'node:test';
 import { createRefreshBudget, REFRESH_FREE_FLOOR, REFRESH_WORKSPACE_MARGIN, RefreshBudgetError } from './refresh-budget';
 
@@ -189,5 +194,57 @@ test('projected publication headroom holds before adding parts and never prunes 
     await assert.rejects(budget.check({ additionalPublicFiles: 66 }), errorCode('UNSAFE'));
     const small = createRefreshBudget({ ...f.options, limits: { publicFiles: 2 } });
     await assert.rejects(small.check({ additionalPublicFiles: 2 }), errorCode('LIMIT'));
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test('actual nobody accepts only protected root reconciliation and publisher verifies the exact intent pin', {
+  skip: process.platform !== 'linux' || process.getuid?.() !== 0 ? 'Requires root and the existing nobody account.' : false,
+}, async () => {
+  const exec = promisify(execFile); const f = await fixture(), uid = 65534, gid = 65534;
+  try {
+    const identity = await exec('/usr/bin/id', ['-u', 'nobody']); assert.equal(Number(identity.stdout.trim()), uid);
+    await chmod(f.root, 0o711); await chown(f.state, uid, gid); await chown(f.publicRoot, uid, gid);
+    const receipts = await directory(f.state, 'promotion-receipts'); await chown(receipts, uid, gid);
+    const receipt = await directory(receipts, 'discover-20261229T000000000Z-aaaaaaaaaaaa-bbbbbbbb'); await chown(receipt, uid, gid);
+    const intent = { version: 1, createdAt: '2026-12-29T00:00:00.000Z', outputRoot: f.publicRoot, expectedManifestSha256: null,
+      candidateManifestSha256: 'a'.repeat(64), legacySha256: null,
+      parts: [{ file: 'discover-' + 'b'.repeat(64) + '.json', sha256: 'b'.repeat(64), bytes: 1 }] };
+    const intentData = Buffer.from(JSON.stringify(intent) + '\n'), intentFile = join(receipt, 'intent.json');
+    await writeFile(intentFile, intentData, { mode: 0o600 }); await chown(intentFile, uid, gid);
+    const proof = { version: 1, resolution: 'not-promoted', intentSha256: createHash('sha256').update(intentData).digest('hex'),
+      observedManifestSha256: null, reconciledAt: '2026-12-29T00:01:00.000Z' };
+    const reconciliation = join(receipt, 'reconciliation.json'), bundle = join(f.root, 'nonroot-proof.cjs');
+    await build({ stdin: { resolveDir: process.cwd(), contents:
+      'import {createRefreshBudget} from ' + JSON.stringify(resolve('deploy/song-metadata/refresh-budget.ts')) + ';' +
+      'import {assertDiscoverReceiptsReconciled} from ' + JSON.stringify(resolve('deploy/song-metadata/discover-publish.ts')) + ';' +
+      '(async()=>{const [state,pub]=process.argv.slice(2);const out={budget:"",publisher:""};' +
+      'try{await createRefreshBudget({stateDirectory:state,publicDirectory:pub,availableBytes:async()=>1e12}).check({fullScan:true});out.budget="ok"}catch(e){out.budget=e.code||"rejected"}' +
+      'try{await assertDiscoverReceiptsReconciled(state+"/promotion-receipts",{outputRoot:pub});out.publisher="ok"}catch(e){out.publisher=e.code||"rejected"}' +
+      'console.log(JSON.stringify(out));})().catch(()=>process.exitCode=1);' },
+      outfile: bundle, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
+    await chmod(bundle, 0o444);
+    // The pinned development Node may live under private /root/.nvm. Copy only
+    // that executable into this owned fixture; installation and permissions stay unchanged.
+    const node = join(f.root, 'fixture-node'); await copyFile(process.execPath, node); await chmod(node, 0o555);
+    const digest = async (path: string) => { const hash = createHash('sha256'); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest('hex'); };
+    assert.equal(await digest(node), await digest(process.execPath));
+    const run = async () => JSON.parse((await exec('/usr/sbin/runuser', ['--user', 'nobody', '--', node, bundle, f.state, f.publicRoot], { timeout: 15000 })).stdout);
+    await writeFile(reconciliation, JSON.stringify(proof), { mode: 0o444 }); await chown(reconciliation, uid, gid);
+    const spoof = await run(); assert.equal(spoof.budget, 'UNSAFE'); assert.equal(spoof.publisher, 'UNCONFIRMED');
+    await chown(reconciliation, 0, 0); await chmod(reconciliation, 0o644);
+    assert.deepEqual(await run(), { budget: 'ok', publisher: 'ok' });
+    await chown(reconciliation, 0, gid); await chmod(reconciliation, 0o640);
+    assert.deepEqual(await run(), { budget: 'ok', publisher: 'ok' });
+    await chmod(reconciliation, 0o440); assert.deepEqual(await run(), { budget: 'ok', publisher: 'ok' });
+    await chown(reconciliation, 0, 0); await chmod(reconciliation, 0o640);
+    const wrongGroup = await run(); assert.equal(wrongGroup.budget, 'UNSAFE'); assert.equal(wrongGroup.publisher, 'EACCES');
+    await chmod(reconciliation, 0o644);
+    await writeFile(reconciliation, JSON.stringify({ ...proof, intentSha256: '0'.repeat(64) }));
+    const wrongPin = await run(); assert.equal(wrongPin.budget, 'ok'); assert.equal(wrongPin.publisher, 'UNCONFIRMED');
+    await writeFile(reconciliation, JSON.stringify(proof));
+    await chmod(reconciliation, 0o666); assert.equal((await run()).budget, 'UNSAFE'); await chmod(reconciliation, 0o444);
+    const alias = join(f.root, 'root-proof-link'); await link(reconciliation, alias); assert.equal((await run()).budget, 'UNSAFE'); await rm(alias);
+    const other = join(receipt, 'failure.json'); await file(other, '{}', 0o644); assert.equal((await run()).budget, 'UNSAFE');
+    assert.equal((await lstat(reconciliation)).uid, 0); assert.equal(await readFile(other, 'utf8'), '{}');
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });

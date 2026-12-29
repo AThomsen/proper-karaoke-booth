@@ -152,6 +152,20 @@ test('content-addressed shards preserve evidence, exact hashes and full legacy c
   assert.deepEqual(later.parts.map(part => part.file), publication.parts.map(part => part.file));
 });
 
+test('canonical evidence serialization stays after popularity across old and new v1 parser order', () => {
+  const full = fullDiscoverProjection(input([row(1)]));
+  const { metadataEvidence: _ignored, ...base } = full.songs[0];
+  const evidence = { genres: { basis: 'reviewed' as const, source: 'wikidata' as const, ids: ['Q45'] } };
+  const popularity = { listens: 20, listeners: 10, observedAt: generatedAt };
+  const before = { ...base, genres: ['Rock'], metadataEvidence: evidence, popularity };
+  const after = { ...base, genres: ['Rock'], popularity, metadataEvidence: evidence };
+  const first = createDiscoverPublication({ ...full, songs: [before] }, undefined, generatedAt);
+  const second = createDiscoverPublication({ ...full, songs: [after] }, undefined, generatedAt);
+  assert.deepEqual(first.parts[0].data, second.parts[0].data);
+  const serialized = first.parts[0].data.toString('utf8');
+  assert.ok(serialized.indexOf('"popularity"') < serialized.indexOf('"metadataEvidence"'));
+});
+
 test('large full catalogs shard within old part limits while keeping the reviewed legacy projection', () => {
   const catalog = Array.from({ length: 50001 }, (_, index) => row(index + 1, 'Fictional Song ' + index));
   const data = input(catalog, [work(catalog[0])], [fact('101', 'genre', 'Reviewed')]);
@@ -194,7 +208,9 @@ test('evidence identifiers and bases stay typed to their public provider', () =>
   for (const evidence of [
     { genres: { basis: 'reviewed', source: 'tpv' } },
     { genres: { basis: 'release-context', source: 'discogs', ids: ['123'] } },
+    { genres: { basis: 'release-context', source: 'discogs', ids: ['123456789012345678'] } },
     { genres: { basis: 'artist-fallback', source: 'wikidata', ids: ['Q45'] } },
+    { genres: { basis: 'artist-fallback', source: 'wikidata', ids: ['Q123456789012345678'] } },
     { moods: { basis: 'model-estimate', source: 'acousticbrainz', ids: [mbid] } },
   ]) assert.equal(validDiscoverEvidence(evidence), true);
   for (const evidence of [
@@ -205,6 +221,8 @@ test('evidence identifiers and bases stay typed to their public provider', () =>
     { genres: { basis: 'release-context', source: 'discogs', ids: ['https://discogs.com/release/123'] } },
     { genres: { basis: 'reviewed', source: 'wikidata', ids: ['123'] } },
     { genres: { basis: 'reviewed', source: 'wikidata', ids: ['Q0'] } },
+    { genres: { basis: 'reviewed', source: 'wikidata', ids: ['Q1234567890123456789'] } },
+    { genres: { basis: 'release-context', source: 'discogs', ids: ['1234567890123456789'] } },
     { moods: { basis: 'model-estimate', source: 'acousticbrainz', ids: [mbid.toUpperCase()] } },
     { moods: { basis: 'reviewed', source: 'acousticbrainz' } },
     { genres: { basis: 'model-estimate', source: 'discogs' } },
@@ -239,10 +257,8 @@ test('public artist fallback references use separate bounded v1 parts and affect
   assert.equal(after.parts[1].snapshot.songs.length, 0);
   assert.equal(JSON.parse(after.parts[1].data.toString()).artistReferences[0].artist, 'Fictional Artist');
   checkParts(after);
-  const referenceOnly = createDiscoverPublication({ ...full, songs: [] }, undefined, generatedAt);
-  assert.equal(referenceOnly.parts.length, 1);
-  assert.equal(referenceOnly.manifest.coverage.songs, 0);
-  assert.ok(parseDiscoverSnapshot(JSON.parse(referenceOnly.parts[0].data.toString())));
+  assert.ok(parseDiscoverSnapshot(JSON.parse(after.parts[1].data.toString())));
+  assert.throws(() => createDiscoverPublication({ ...full, songs: [] }, undefined, generatedAt), /must contain songs and recordings/);
 });
 
 test('artist references reject duplicate normalized identities, moods and unlabelled estimates', () => {
@@ -256,6 +272,9 @@ test('artist references reject duplicate normalized identities, moods and unlabe
     genres: { basis: 'reviewed', source: 'wikidata', ids: ['Q45'] },
   } }] }, undefined, generatedAt), /Invalid public/);
   assert.throws(() => createDiscoverPublication({ ...full, artistReferences: Array(100001).fill(reference) }, undefined, generatedAt), /artist-reference limit/);
+  assert.throws(() => createDiscoverPublication({ ...full, artistReferences: [{ ...reference, metadataEvidence: {
+    genres: { basis: 'artist-fallback', source: 'wikidata', ids: ['Q1234567890123456789'] },
+  } }] }, undefined, generatedAt), /Invalid public/);
 });
 
 test('read-only input query includes all current recordings and independently reviewed version taxonomy', async () => {
@@ -272,7 +291,9 @@ test('read-only input query includes all current recordings and independently re
   const assertions = queries.find(sql => sql.includes('FROM tpv_sm_assertion'))!;
   assert.ok(assertions.includes("a.decision = 'accepted'"));
   assert.ok(assertions.includes("a.reuse_scope = 'publishable'"));
-  assert.ok(assertions.includes('rights_until > UTC_TIMESTAMP(3)'));
+  assert.ok(assertions.includes('a.rights_until IS NULL'));
+  assert.ok(assertions.includes('a.rights_until AS rightsUntil'));
+  assert.equal(assertions.includes('rights_until > UTC_TIMESTAMP(3)'), false);
   assert.ok(assertions.includes("'keys','genre','style','mood'"));
   assert.ok(assertions.includes('SELECT 1 FROM tpv_sm_karaoke_nerds k WHERE k.entity_id = a.entity_id'));
   // The legacy public API still accepts the old call shape.

@@ -41,7 +41,8 @@ function validateManifest(value: unknown): DiscoverManifest {
       !Number.isFinite(Date.parse(value.generatedAt)) || new Date(value.generatedAt).toISOString() !== value.generatedAt ||
       !Array.isArray(value.parts) || !value.parts.length || value.parts.length > DISCOVER_PUBLICATION_MAX_PARTS ||
       !record(value.coverage) || !exact(value.coverage, coverageFields) ||
-      coverageFields.some(field => !integer((value.coverage as Record<string, unknown>)[field], 0, DISCOVER_PUBLICATION_MAX_RECORDS)))
+      coverageFields.some(field => !integer((value.coverage as Record<string, unknown>)[field], 0, DISCOVER_PUBLICATION_MAX_RECORDS)) ||
+      (value.coverage as Record<string, number>).songs < 1 || (value.coverage as Record<string, number>).recordings < 1)
     throw new DiscoverPublishError('INVALID', 'Invalid Discover manifest header or coverage.');
   const filenames = new Set<string>();
   let total = 0;
@@ -207,7 +208,7 @@ export async function assertDiscoverReceiptsReconciled(receiptDirectory: string,
         !(intent.legacySha256 === null || hex(intent.legacySha256))) hold(path);
     try {
       validateManifest({ version: 1, metadataRevision: '0'.repeat(64), catalogRevision: '1', generatedAt: intent.createdAt,
-        parts: intent.parts, coverage: { songs: 0, recordings: 0, genres: 0, styles: 0, moods: 0, unclassified: 0 } });
+        parts: intent.parts, coverage: { songs: 1, recordings: 1, genres: 0, styles: 0, moods: 0, unclassified: 1 } });
     } catch { hold(path); }
     const prior = await safeRead(receipt, 'prior-manifest.json', MANIFEST_MAX_BYTES, true);
     const legacy = await safeRead(receipt, 'prior-legacy-v1.json', DISCOVER_MAX_BYTES, true);

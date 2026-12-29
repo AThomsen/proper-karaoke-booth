@@ -48,9 +48,12 @@ test('confirmed publication catches up once, retains legacy, and cleans only its
   await writeFile(join(config.publicDirectory, 'discover-v1.json'), legacy);
   const dependencies = { catalog: async () => catalog, reviewed, wikidata: async () => wd,
     now: () => new Date('2026-12-29T00:00:00.000Z') };
-  assert.equal((await refreshDiscover(config, dependencies)).outcome, 'published');
+  const published = await refreshDiscover(config, dependencies);
+  assert.equal(published.outcome, 'published'); assert.equal(published.servedManifestSha256, published.candidateManifestSha256);
   const first = await readFile(join(config.publicDirectory, 'discover-manifest-v1.json'));
-  assert.equal((await refreshDiscover(config, dependencies)).outcome, 'unchanged');
+  const unchanged = await refreshDiscover(config, { ...dependencies, now: () => new Date('2026-12-30T00:00:00.000Z') });
+  assert.equal(unchanged.outcome, 'unchanged'); assert.equal(unchanged.servedManifestSha256, published.servedManifestSha256);
+  assert.notEqual(unchanged.candidateManifestSha256, unchanged.servedManifestSha256);
   assert.deepEqual(await readFile(join(config.publicDirectory, 'discover-manifest-v1.json')), first);
   assert.deepEqual(await readFile(join(config.publicDirectory, 'discover-v1.json')), legacy);
   assert.deepEqual(await readdir(join(config.stateDirectory, 'work')), []);

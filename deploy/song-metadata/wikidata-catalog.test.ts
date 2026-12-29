@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { songCreditKey } from './enrichment-model';
 import { validDiscoverEvidence } from './discover-projection';
 import { classifyWikidataGenres, createWikidataQueryClient, enrichWikidataCatalog, wikidataArtistQuery,
-  wikidataGenreQuery, resolveWikidataGenreGraph, wikidataSongQuery, WikidataCooldownError, WikidataQueryError, WikidataCacheMiss, WIKIDATA_ENDPOINT,
+  wikidataGenreQuery, wikidataArtistKey, resolveWikidataGenreGraph, wikidataSongQuery, WikidataCooldownError, WikidataQueryError, WikidataCacheMiss, WIKIDATA_ENDPOINT,
   type WikidataBinding, type WikidataQueryClient, type WikidataQueryResult } from './wikidata-catalog';
 
 const mbid = 'e1c1e70d-ba66-4f08-a26b-05fb748758b1';
@@ -358,4 +358,118 @@ test('503 has safe transient HTTP metadata while 403 fails closed as permanent H
       (status === 503 ? error instanceof WikidataCooldownError : error instanceof WikidataQueryError) &&
       error.reason === 'http' && error.status === status && !error.message.includes('private'));
   }
+});
+
+async function stableArtistFixture(t: { after(fn: () => Promise<unknown>): void }) {
+  const cacheDirectory = await mkdtemp(join(tmpdir(), 'wikidata-stable-fixture-')); t.after(() => rm(cacheDirectory, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-29T00:00:00Z'), artistCalls = 0;
+  const state = { genre: 'rock music', genreQid: 'Q10', artistQid: 'Q1' };
+  const fetcher: typeof fetch = async input => {
+    const query = new URL(String(input)).searchParams.get('query')!;
+    if (query.includes('SELECT DISTINCT ?genre ?node')) {
+      const ids = [...query.matchAll(/wd:(Q[1-9][0-9]*)\b/g)].map(match => match[1]);
+      return network(ids.map(id => ({ genre: uri(id), node: uri(id), nodeLabel: term(state.genre) })));
+    }
+    artistCalls++;
+    const names = [...query.matchAll(/("(?:[^"\\]|\\.)*")@en/g)].map(match => JSON.parse(match[1]) as string);
+    const rows = names.flatMap(name => name === 'No Match' ? [] : [artistRow({ requested: term(name), artist: uri(state.artistQid),
+      mbid: { type: 'literal', value: name === 'Broken' ? 'malformed-source-p434' : mbid }, genre: uri(state.genreQid), genreLabel: term(state.genre) })]);
+    return new Response(JSON.stringify({ head: { vars: ['requested', 'artist', 'artistLabel', 'mbid', 'genre', 'genreLabel'] }, results: { bindings: rows } }),
+      { headers: { 'content-type': 'application/sparql-results+json' } });
+  };
+  return { cacheDirectory, state, calls: () => artistCalls, advance: (ms: number) => { now += ms; },
+    client: () => createWikidataQueryClient({ cacheDirectory, fetch: fetcher, now: () => now, sleep: async ms => { now += ms; }, cacheTtlMs: 3_600_000 }) };
+}
+
+test('stable artist observations survive insertion, reordering, removal and reintroduction without losing fresh tags', async t => {
+  const fixture = await stableArtistFixture(t);
+  const catalog = Array.from({ length: 51 }, (_, n) => ({ artist: 'Artist ' + String(n).padStart(2, '0'), title: 'Song' }));
+  const initial = await enrichWikidataCatalog(catalog, { client: fixture.client() });
+  assert.equal(initial.credits.length, 51); assert.equal(fixture.calls(), 3);
+  const originalDates = new Map(initial.artistReferences.map(row => [row.artistKey, row.observedAt]));
+  fixture.advance(300_000);
+  const inserted = { artist: 'A New Initial Artist', title: 'New Song' };
+  const after = await enrichWikidataCatalog([inserted, ...catalog].reverse(), { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(after.credits.length, 51); assert.equal(fixture.calls(), 3);
+  assert.deepEqual(after.unobservedArtistKeys, [wikidataArtistKey(inserted.artist)]);
+  assert.deepEqual(after.unobservedCreditKeys, [songCreditKey(inserted)]);
+  for (const row of after.artistReferences) assert.equal(row.observedAt, originalDates.get(row.artistKey), 'reading never renews observation TTL');
+  const removed = await enrichWikidataCatalog(catalog.slice(1).reverse(), { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(removed.credits.length, 50);
+  const reintroduced = await enrichWikidataCatalog(catalog, { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(reintroduced.credits.length, 51); assert.equal(fixture.calls(), 3);
+  const caughtUp = await enrichWikidataCatalog([inserted, ...catalog], { client: fixture.client(), maxNetworkArtistBatches: 1 });
+  assert.equal(caughtUp.credits.length, 52); assert.equal(fixture.calls(), 4); assert.equal(caughtUp.providerCoverage.mode, 'complete');
+});
+
+test('stable valid-empty and quarantined artist observations remain observed across membership changes, then expire', async t => {
+  const fixture = await stableArtistFixture(t), catalog = ['Good', 'No Match', 'Broken'].map(artist => ({ artist, title: 'Song' }));
+  const initial = await enrichWikidataCatalog(catalog, { client: fixture.client() });
+  assert.equal(initial.credits.length, 1); assert.equal(initial.counts.quarantinedArtists, 1);
+  const changed = await enrichWikidataCatalog([{ artist: 'A New', title: 'Song' }, ...catalog].reverse(), { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(changed.counts.observedArtists, 3); assert.equal(changed.counts.quarantinedArtists, 1);
+  assert.deepEqual(changed.unobservedArtistKeys, ['a new']); assert.equal(fixture.calls(), 1);
+  fixture.advance(3_700_000);
+  const expired = await enrichWikidataCatalog(catalog, { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(expired.counts.observedArtists, 0); assert.equal(expired.credits.length, 0);
+  assert.deepEqual(expired.unobservedArtistKeys, ['broken', 'good', 'no match']);
+  fixture.state.artistQid = 'Q2'; fixture.state.genre = 'jazz'; fixture.state.genreQid = 'Q11';
+  const refreshed = await enrichWikidataCatalog(catalog, { client: fixture.client(), maxNetworkArtistBatches: 1 });
+  assert.equal(refreshed.counts.observedArtists, 3); assert.deepEqual(refreshed.credits[0].genres, ['Jazz']);
+  assert.equal(refreshed.artistReferences[0].qid, 'Q2'); assert.equal(fixture.calls(), 2);
+});
+
+test('legacy validated query cache bootstraps stable positive, empty and quarantine observations without network', async t => {
+  const fixture = await stableArtistFixture(t), names = ['Good', 'No Match', 'Broken'];
+  await fixture.client().query(wikidataArtistQuery(names));
+  const bootstrapped = await enrichWikidataCatalog(names.map(artist => ({ artist, title: 'Song' })), { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(fixture.calls(), 1); assert.equal(bootstrapped.counts.observedArtists, 3);
+  assert.equal(bootstrapped.counts.quarantinedArtists, 1); assert.equal(bootstrapped.credits.length, 1);
+  const changed = await enrichWikidataCatalog([{ artist: 'A New', title: 'Song' }, ...names.map(artist => ({ artist, title: 'Song' }))], { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(changed.counts.observedArtists, 3); assert.equal(changed.credits.length, 1); assert.equal(fixture.calls(), 1);
+});
+
+test('legacy groups with changed membership preserve actual positives without inventing missing-name negatives', async t => {
+  const fixture = await stableArtistFixture(t);
+  await fixture.client().query(wikidataArtistQuery(['Good', 'No Match']));
+  const changed = await enrichWikidataCatalog(['A New', 'Good', 'No Match'].map(artist => ({ artist, title: 'Song' })), { client: fixture.client(), maxNetworkArtistBatches: 0 });
+  assert.equal(changed.credits.length, 1); assert.equal(changed.counts.observedArtists, 1);
+  assert.deepEqual(changed.unobservedArtistKeys, ['a new', 'no match']); assert.equal(fixture.calls(), 1);
+});
+
+test('conflicting same-date legacy artist identities and self-consistent changed stable rows fail closed', async t => {
+  const fixture = await stableArtistFixture(t), client = fixture.client();
+  const first = await client.query(wikidataArtistQuery(['Good', 'Old Cohort']));
+  fixture.state.artistQid = 'Q2';
+  const second = await client.query(wikidataArtistQuery(['Good', 'New Cohort']));
+  const file = join(fixture.cacheDirectory, second.querySha256 + '.json'), conflicting = JSON.parse(await readFile(file, 'utf8'));
+  conflicting.observedAt = first.observedAt; await writeFile(file, JSON.stringify(conflicting));
+  await assert.rejects(enrichWikidataCatalog([{ artist: 'Good', title: 'Song' }], { client: fixture.client(), maxNetworkArtistBatches: 0 }), /Conflicting legacy/);
+  const clean = await stableArtistFixture(t);
+  await enrichWikidataCatalog([{ artist: 'Good', title: 'Song' }], { client: clean.client() });
+  const artistFile = join(clean.cacheDirectory, 'artists-v1', createHash('sha256').update('good').digest('hex') + '.json');
+  const value = JSON.parse(await readFile(artistFile, 'utf8')); value.rows[0].artist.value = 'http://www.wikidata.org/entity/Q999';
+  value.rowsSha256 = createHash('sha256').update(JSON.stringify(value.rows)).digest('hex'); await writeFile(artistFile, JSON.stringify(value));
+  await assert.rejects(enrichWikidataCatalog([{ artist: 'Good', title: 'Song' }], { client: clean.client(), maxNetworkArtistBatches: 0 }), /original query evidence/);
+});
+
+test('stable empty observations bind the requested artist to the original query membership', async t => {
+  const fixture = await stableArtistFixture(t);
+  await enrichWikidataCatalog([{ artist: 'No Match', title: 'Song' }], { client: fixture.client() });
+  const source = join(fixture.cacheDirectory, 'artists-v1', createHash('sha256').update('no match').digest('hex') + '.json');
+  const value = JSON.parse(await readFile(source, 'utf8')); assert.deepEqual(value.requestedArtists, ['No Match']);
+  value.artist = 'Other Artist'; value.artistKey = 'other artist';
+  const target = join(fixture.cacheDirectory, 'artists-v1', createHash('sha256').update('other artist').digest('hex') + '.json');
+  await writeFile(target, JSON.stringify(value), { mode: 0o600 });
+  await assert.rejects(enrichWikidataCatalog([{ artist: 'Other Artist', title: 'Song' }], { client: fixture.client(), maxNetworkArtistBatches: 0 }), /query membership/);
+});
+
+test('default 60 new artist batches makes monotonic progress across a catalog insertion', async t => {
+  const fixture = await stableArtistFixture(t), catalog = Array.from({ length: 1501 }, (_, n) => ({ artist: 'Artist ' + String(n).padStart(4, '0'), title: 'Song' }));
+  const first = await enrichWikidataCatalog(catalog, { client: fixture.client() });
+  assert.equal(first.credits.length, 1500); assert.equal(first.providerCoverage.networkArtistBatches, 60); assert.equal(fixture.calls(), 60);
+  const added = { artist: 'A Before All Existing Artists', title: 'Song' };
+  const next = await enrichWikidataCatalog([added, ...catalog].reverse(), { client: fixture.client() });
+  assert.equal(next.credits.length, 1502); assert.equal(next.providerCoverage.networkArtistBatches, 1); assert.equal(fixture.calls(), 61);
+  assert.equal(next.providerCoverage.mode, 'complete'); assert.deepEqual(next.unobservedArtistKeys, []);
 });
