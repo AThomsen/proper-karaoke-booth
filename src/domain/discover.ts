@@ -65,6 +65,49 @@ function parseRecording(value: unknown): DiscoverRecording | null {
   return { ...track, catalogNumber, durationSeconds, arrangementBpm, arrangementKeys };
 }
 
+function parseEvidence(map: unknown) {
+  if (!object(map) || Object.keys(map).some(key => !fields.some(field => field === key))) return null;
+  const result: NonNullable<DiscoverSong['metadataEvidence']> = {};
+  const patterns = {
+    tpv: /^$/, discogs: /^[1-9][0-9]{0,17}$/, wikidata: /^Q[1-9][0-9]{0,17}$/,
+    acousticbrainz: /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/,
+  };
+  for (const field of fields) {
+    const item = map[field];
+    if (item === undefined) continue;
+    if (!object(item) || typeof item.source !== 'string' || !Object.hasOwn(patterns, item.source) ||
+        !['reviewed', 'release-context', 'artist-fallback', 'model-estimate'].includes(String(item.basis)) ||
+        typeof item.basis !== 'string') return null;
+    const source = item.source as DiscoverEvidence['source'];
+    if (item.ids !== undefined && (!list(item.ids, 4, 48) || item.ids.some(id => !patterns[source].test(id)))) return null;
+    result[field] = { basis: item.basis as DiscoverEvidence['basis'], source, ...(item.ids ? { ids: item.ids } : {}) };
+  }
+  return result;
+}
+
+export type ArtistReference = Pick<DiscoverSong, 'artist' | 'genres' | 'styles' | 'metadataEvidence'>;
+
+/** Optional public artist-level evidence lives in a verified part. It can fill
+ * gaps for other local songs, but can never supply a mood or recording ID. */
+export function parseArtistReferences(value: unknown): ArtistReference[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 100000) return null;
+  const references: ArtistReference[] = [];
+  for (const row of value) {
+    if (!object(row) || !text(row.artist) || Object.keys(row).some(k => !['artist','genres','styles','metadataEvidence'].includes(k))) return null;
+    const styles = row.styles === undefined ? [] : row.styles;
+    if (!list(row.genres, 40, 160) || !list(styles, 40, 160) || !row.genres.length && !styles.length) return null;
+    const evidence = parseEvidence(row.metadataEvidence);
+    if (!evidence || evidence.moods) return null;
+    for (const [labels, item] of [[row.genres, evidence.genres], [styles, evidence.styles]] as const) {
+      if (Boolean(labels.length) !== Boolean(item)) return null;
+      if (item && (item.basis !== 'artist-fallback' || !['wikidata', 'discogs'].includes(item.source))) return null;
+    }
+    references.push({ artist: row.artist, genres: row.genres, styles, metadataEvidence: evidence });
+  }
+  return references;
+}
+
 function parseSong(value: unknown): DiscoverSong | null {
   if (!object(value) || !text(value.id, 120) || !text(value.title) || !text(value.artist) ||
       !list(value.genres, 40, 160) || !list(value.styles, 40, 160) || !list(value.moods, 40, 160) ||
@@ -83,23 +126,9 @@ function parseSong(value: unknown): DiscoverSong | null {
   const { id, title, artist, genres, styles, moods, releaseYear, originalBpm, originalKeys } = value;
   const song: DiscoverSong = { id, title, artist, recordings, genres, styles, moods, releaseYear, originalBpm, originalKeys };
   if (value.metadataEvidence !== undefined) {
-    const map = value.metadataEvidence;
-    if (!object(map) || Object.keys(map).some(key => !fields.some(field => field === key))) return null;
-    song.metadataEvidence = {};
-    const patterns = {
-      tpv: /^$/, discogs: /^[1-9][0-9]{0,17}$/, wikidata: /^Q[1-9][0-9]{0,17}$/,
-      acousticbrainz: /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/,
-    };
-    for (const field of fields) {
-      const item = map[field];
-      if (item === undefined) continue;
-      if (!object(item) || typeof item.source !== 'string' || !Object.hasOwn(patterns, item.source) ||
-          !['reviewed', 'release-context', 'artist-fallback', 'model-estimate'].includes(String(item.basis)) ||
-          typeof item.basis !== 'string') return null;
-      const source = item.source as DiscoverEvidence['source'];
-      if (item.ids !== undefined && (!list(item.ids, 4, 48) || item.ids.some(id => !patterns[source].test(id)))) return null;
-      song.metadataEvidence[field] = { basis: item.basis as DiscoverEvidence['basis'], source, ...(item.ids ? { ids: item.ids } : {}) };
-    }
+    const evidence = parseEvidence(value.metadataEvidence);
+    if (!evidence) return null;
+    song.metadataEvidence = evidence;
   }
   if (value.popularity !== undefined) {
     const data = value.popularity;

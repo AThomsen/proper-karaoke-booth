@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { DISCOVER_MAX_BYTES, parseDiscoverSnapshot, type DiscoverSnapshot, type DiscoverPage } from '../domain/discover';
+import { DISCOVER_MAX_BYTES, parseArtistReferences, parseDiscoverSnapshot, type ArtistReference, type DiscoverSnapshot, type DiscoverPage } from '../domain/discover';
 
 const ONE_MIB = 1024 ** 2;
 const MAX_TOTAL = 128 * ONE_MIB;
@@ -14,7 +14,7 @@ type Manifest = {
   parts: Part[]; coverage: Record<typeof counts[number], number>;
 };
 type ReadFile = (file: string) => Promise<Uint8Array>;
-export type DiscoverData = { snapshot: DiscoverSnapshot; source: DiscoverPage['source']; revision: string };
+export type DiscoverData = { snapshot: DiscoverSnapshot; artistReferences?: ArtistReference[]; source: DiscoverPage['source']; revision: string };
 function check(test: unknown): asserts test { if (!test) throw new Error('Incomplete Discover metadata.'); }
 const decode = (bytes: Uint8Array) => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 const hex = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -44,14 +44,19 @@ export function readManifest(bytes: Uint8Array) {
   return data;
 }
 
-async function assemble(manifest: Manifest, read: ReadFile): Promise<DiscoverSnapshot> {
+async function assemble(manifest: Manifest, read: ReadFile) {
+  const artistReferences: ArtistReference[] = [];
   const snapshot: DiscoverSnapshot = { version: 1, catalogRevision: manifest.catalogRevision, songs: [] };
   const videos = new Set<string>(), ids = new Set<string>();
   const actual = { songs: 0, recordings: 0, genres: 0, styles: 0, moods: 0, unclassified: 0 };
   for (const part of manifest.parts) {
     const data = await read(part.file);
     check(data.byteLength === part.bytes && digest(data) === part.sha256);
-    const section = parseDiscoverSnapshot(decode(data));
+    const raw = decode(data);
+    const section = parseDiscoverSnapshot(raw);
+    const references = parseArtistReferences(raw?.artistReferences);
+    check(references && artistReferences.length + references.length <= 100000);
+    for (const row of references) artistReferences.push(row);
     check(section && section.catalogRevision === manifest.catalogRevision);
     for (const song of section.songs) {
       check(!ids.has(song.id) && ++actual.songs <= manifest.coverage.songs);
@@ -68,7 +73,7 @@ async function assemble(manifest: Manifest, read: ReadFile): Promise<DiscoverSna
     }
   }
   check(actual.songs && counts.every(key => manifest.coverage[key] === actual[key]));
-  return snapshot;
+  return { snapshot, artistReferences };
 }
 
 /** Worker-only. Atomic replacement after verifying the entire publication. The
@@ -108,7 +113,7 @@ export class DiscoverCache {
         const hash = digest(bytes);
         if (this.current && hash === this.manifestHash) return this.current = { ...this.current, source: 'current' };
         const files = new Map([[MANIFEST, bytes]]);
-        const snapshot = await assemble(manifest, async file => {
+        const edition = await assemble(manifest, async file => {
           const stored = this.part(file);
           const data = stored && file === 'discover-' + digest(stored) + '.json' ? stored : await this.read(file);
           files.set(file, data);
@@ -116,15 +121,15 @@ export class DiscoverCache {
         });
         this.commit(files);
         this.manifestHash = hash;
-        return this.current = { snapshot, source: 'current', revision: manifest.metadataRevision };
+        return this.current = { ...edition, source: 'current', revision: manifest.metadataRevision };
       } catch { /* Fall through to an independently verified edition. */ }
     }
     if (this.current && this.manifestHash) return this.current = { ...this.current, source: 'cached' };
     if (cached) try {
       const manifest = readManifest(cached);
-      const snapshot = await assemble(manifest, async file => { const part = this.part(file); check(part); return part; });
+      const edition = await assemble(manifest, async file => { const part = this.part(file); check(part); return part; });
       this.manifestHash = digest(cached);
-      return this.current = { snapshot, source: 'cached', revision: manifest.metadataRevision };
+      return this.current = { ...edition, source: 'cached', revision: manifest.metadataRevision };
     } catch { /* Ignore incomplete or corrupt local copies. */ }
     if (online) try {
       const bytes = await this.read(LEGACY);

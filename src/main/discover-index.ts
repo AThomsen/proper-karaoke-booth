@@ -1,4 +1,4 @@
-import { DISCOVER_PAGE_SIZE, filterDiscover, type DiscoverFacet, type DiscoverPage, type DiscoverQuery, type DiscoverResult, type DiscoverSong } from '../domain/discover';
+import { DISCOVER_PAGE_SIZE, filterDiscover, type ArtistReference, type DiscoverFacet, type DiscoverPage, type DiscoverQuery, type DiscoverResult, type DiscoverSong } from '../domain/discover';
 import { compileSongBlacklist, normalizeBlacklistIdentity, type GlobalSongBlacklist } from '../domain/song-blacklist';
 import type { DiscoverData } from './discover-cache';
 
@@ -25,7 +25,10 @@ function unique(map: Map<string, DiscoverSong | null>, id: string, song: Discove
 export class DiscoverIndex {
   private readonly video = new Map<string, DiscoverSong>();
   private readonly names = new Map<string, DiscoverSong | null>();
-  private readonly artists = new Map<string, DiscoverSong | null>();
+  private readonly artists = {
+    genres: new Map<string, ArtistReference | null>(),
+    styles: new Map<string, ArtistReference | null>(),
+  };
   private links = new Map<string, DiscoverSong>();
   constructor(readonly data: DiscoverData) {
     for (const song of data.snapshot.songs) {
@@ -34,16 +37,22 @@ export class DiscoverIndex {
         this.video.set(track.youtubeId, song);
         unique(this.names, key(track), song);
       }
-      // Only reuse tags explicitly sourced at artist level and agreed by all
-      // entries for that name. Do not turn one recording's mood into an artist trait.
-      const artist = normalizeBlacklistIdentity(song.artist);
-      if (!artist) continue;
-      const fallback = song.metadataEvidence?.genres?.basis === 'artist-fallback' && song.genres.length;
-      if (!fallback) continue;
-      const previous = this.artists.get(artist);
-      if (previous === undefined) this.artists.set(artist, song);
-      else if (!previous || JSON.stringify(previous.genres) !== JSON.stringify(song.genres) ||
-          JSON.stringify(previous.metadataEvidence?.genres?.ids) !== JSON.stringify(song.metadataEvidence?.genres?.ids)) this.artists.set(artist, null);
+      this.indexArtist(song);
+    }
+    for (const reference of data.artistReferences ?? []) this.indexArtist(reference);
+  }
+
+  private indexArtist(row: ArtistReference) {
+    const artist = normalizeBlacklistIdentity(row.artist);
+    if (!artist) return;
+    for (const field of ['genres', 'styles'] as const) {
+      const evidence = row.metadataEvidence?.[field];
+      if (evidence?.basis !== 'artist-fallback' || !row[field].length) continue;
+      const references = this.artists[field];
+      const previous = references.get(artist);
+      if (previous === undefined) references.set(artist, row);
+      else if (!previous || JSON.stringify(previous[field]) !== JSON.stringify(row[field]) ||
+        JSON.stringify(previous.metadataEvidence?.[field]) !== JSON.stringify(evidence)) references.set(artist, null);
     }
   }
   /** Complete derived index, rebuilt on launch, on import, and on metadata change.
@@ -53,13 +62,21 @@ export class DiscoverIndex {
     for (const row of library) {
       const name = key(row);
       const match = (row.youtubeId && this.video.get(row.youtubeId)) || this.names.get(name);
-      if (match) { links.set(row.id, match); continue; }
-      const artist = this.artists.get(normalizeBlacklistIdentity(row.artist));
-      const local: DiscoverSong = {
+      const artist = normalizeBlacklistIdentity(row.artist);
+      let local: DiscoverSong = match || {
         id: 'local:' + row.id, title: row.title, artist: row.artist, recordings: [],
-        genres: artist?.genres ?? [], styles: [], moods: [],
-        ...(artist && { metadataEvidence: { genres: artist.metadataEvidence?.genres } }),
+        genres: [], styles: [], moods: [],
       };
+      if (!match || normalizeBlacklistIdentity(match.artist) === artist) {
+        for (const field of ['genres', 'styles'] as const) {
+          if (local[field].length) continue;
+          const reference = this.artists[field].get(artist);
+          if (reference) local = {
+            ...local, [field]: reference[field],
+            metadataEvidence: { ...local.metadataEvidence, [field]: reference.metadataEvidence?.[field] },
+          };
+        }
+      }
       links.set(row.id, local);
     }
     this.links = links;
@@ -93,6 +110,12 @@ export class DiscoverIndex {
           genres: allowed ? match.genres : [], styles: allowed ? match.styles : [], moods: allowed ? match.moods : [],
           metadataEvidence: allowed ? match.metadataEvidence : undefined };
         visible.set(id, group);
+      }
+      if (allowed && group.recordings.length) {
+        // Include the local match's extra labelled context without altering the cached catalog.
+        group.genres = match.genres;
+        group.styles = match.styles;
+        group.metadataEvidence = match.metadataEvidence;
       }
       if (!row.youtubeId || !group.recordings.some(recording => recording.youtubeId === row.youtubeId))
         (group.library ??= []).push({ id: row.id, label: row.label });

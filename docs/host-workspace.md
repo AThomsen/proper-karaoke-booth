@@ -142,7 +142,7 @@ Check the path and count. Finish or remove any affected queue entries first. **R
 
 Open **Collections → Discover** or **View → Discover**. Expand **Catalog** and choose **My library** to see only saved recordings. **Refresh** and **View → Refresh Discover Metadata** check for updated metadata. The app checks on startup and every six hours while open. It rematches your library after imports or edits. The public catalog is downloaded in verified parts. Your titles, paths and playlists stay on this computer during matching.
 
-Matches use the exact video ID or a unique artist and title. Artist and release tags are labeled, as are model estimates for original recordings. Expand **Catalog** to check coverage. A saved edition remains usable when the server is offline. Disabling Karaoke Nerds stops catalog downloads and hides its recordings.
+Matches use the exact video ID or a unique artist and title. For an otherwise unclassified file, a consistent artist match can supply a genre or style. KaraBooth labels artist and release tags and keeps mood estimates specific to the original recording. A missing or ambiguous match can leave some fields blank. Expand **Catalog** to check coverage. A saved edition remains usable when the server is offline. Disabling Karaoke Nerds stops catalog downloads and hides its recordings.
 
 [Catalog and filters](qa/screenshots/desktop-discover-catalog-night.png) · [Library matches](qa/screenshots/desktop-discover-library-night.png)
 

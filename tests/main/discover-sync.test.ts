@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { LEGACY, MANIFEST, DiscoverCache, readManifest } from '../../src/main/discover-cache';
 import { fetchDiscover } from '../../src/main/discover-client';
 import { DiscoverIndex, type DiscoverScope } from '../../src/main/discover-index';
-import { validDiscoverQuery, type DiscoverQuery, type DiscoverSong } from '../../src/domain/discover';
+import { parseArtistReferences, validDiscoverQuery, type DiscoverQuery, type DiscoverSong } from '../../src/domain/discover';
 
 const json = (obj: unknown) => Buffer.from(JSON.stringify(obj));
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -122,4 +122,49 @@ test('browse pages enforce disabled sources, blocked videos, policy, tags and bl
   const restricted=index.browse({...scope,includeNew:false},query);
   assert.equal(restricted.status,'ready');assert.equal(restricted.page.total,0);
   assert.equal(index.browse({...scope,catalogAllowed:false},query).status,'disabled');
+});
+
+test('a verified artist directory matches private songs offline without assigning recording moods or inflating catalog counts',async t=>{
+  const {manifest,files} = edition([[song(1)]]);
+  const artist = {artist:'Distant Voices', genres:['Pop'], styles:['Synthpop'], metadataEvidence:{
+    genres:{source:'wikidata',basis:'artist-fallback',ids:['Q123']},
+    styles:{source:'discogs',basis:'artist-fallback',ids:['123']},
+  }};
+  const refs = [artist,{...artist,artist:'Uncertain'}, {...artist,artist:'Uncertain',genres:['Rock']}];
+  const bytes = json({version:1,catalogRevision:'37',songs:[], artistReferences:refs});
+  const sha256 = digest(bytes), file = 'discover-'+sha256+'.json';
+  manifest.parts.push({file,sha256,bytes:bytes.length});
+  files.set(file, bytes);
+  files.set(MANIFEST,json(manifest));
+  const dir=mkdtempSync(join(tmpdir(),'booth-artist-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'edition.sqlite');
+  const first=new DiscoverCache(path, async file=>files.get(file)!);
+  try {
+    const data=await first.sync();
+    assert.equal(data.source,'current');
+    assert.equal(data.snapshot.songs.length,1);
+  } finally { first.close(); }
+  const next=new DiscoverCache(path,async()=>assert.fail('unexpected network'));
+  try {
+    const index=new DiscoverIndex(await next.sync(false,false));
+    const result=index.browse({...scope,library:[
+      {id:'local-1',title:'My private track',artist:' DISTANT voices ',label:'Local'},
+      {id:'local-2',title:'Rare track',artist:'Uncertain',label:'Local'},
+    ]},{...query,libraryOnly:true});
+    assert.equal(result.status,'ready');
+    assert.equal(result.page.matches,2);
+    const [match,conflict]=result.snapshot.songs;
+    assert.deepEqual(match.genres,['Pop']);
+    assert.deepEqual(match.styles,['Synthpop']);
+    assert.deepEqual(match.moods,[]);
+    assert.deepEqual(match.recordings,[]);
+    assert.deepEqual(match.metadataEvidence,artist.metadataEvidence);
+    assert.deepEqual(conflict.genres,[]);
+    assert.deepEqual(conflict.styles,['Synthpop']);
+    assert.equal(Object.hasOwn(result.snapshot,'artistReferences'),false);
+  } finally { next.close(); }
+  assert.equal(parseArtistReferences([{...artist,moods:['Upbeat']}]),null);
+  assert.equal(parseArtistReferences([{...artist,metadataEvidence:{}}]),null);
+  assert.equal(parseArtistReferences([{...artist,metadataEvidence:song(1).metadataEvidence}]),null);
 });
