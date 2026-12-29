@@ -209,6 +209,18 @@ The publisher validates all bytes, evidence, coverage and canonical layout, hold
 
 The supplied [oneshot service](../deploy/song-metadata/tpv-discover-refresh.service) and [hourly timer](../deploy/song-metadata/tpv-discover-refresh.timer) are installation templates, not evidence of activation. Build the exact reviewed source into `/opt/tpv-discover-refresh/discover-refresh.mjs` as ESM with pinned Node and dependencies. Provision a dedicated nologin `tpv-discover-refresh` identity, root-controlled configuration/input files, private state/caches/receipts, and write authority only over the Discover static root. Verify the real existing reader credential path and install it through systemd `LoadCredential` without transferring or printing its bytes. Keep the service's separate state and promotion receipts on the canonical filesystem, and preserve root-owned runtime/source inputs. Check whole-filesystem backup coverage and restore of static parts plus private receipts before activation.
 
+Install the reviewed [startup adapter](../deploy/song-metadata/discover-start.py) as the root-controlled, non-writable `/opt/tpv-discover-refresh/discover-start.py` beside the Node bundle. The service starts it with `/usr/bin/python3 -I` and creates `/run/tpv-discover-refresh` through `RuntimeDirectory` with mode 0700. A systemd-loaded credential can remain root-owned with a named read ACL for the service. The adapter validates a regular, single-link source owned by root or the current service UID, bounded bytes and token syntax, protected real directory ancestry, stable open-file/path identity and permitted read modes. It atomically creates a current-UID-owned 0400 copy at the fixed runtime credential name, without changing the source. It then replaces itself with the fixed Node command and points only that process's `CREDENTIALS_DIRECTORY` at the private runtime copy. The existing Node reader retains its strict current-owner, owner-only credential validation.
+
+The adapter accepts no command or path override. Its optional `--check` validates and prepares the same runtime copy, reports only success/UID/mode, and does not start Node. It belongs inside the separately approved service installation; do not use it to widen permissions on the catalog credential, copy the bearer into configuration or state, or inspect credential bytes. The systemd runtime copy lasts only for the service invocation. Keep it out of source, public files, durable caches and backup inputs. Keep the adapter, bundle and fixed configuration root-controlled and verify their installed hashes before activation. A custody failure stops before Node starts and emits only a fixed error code.
+
+Run the Linux synthetic custody suite from the checkout root:
+
+```sh
+python3 -I -B deploy/song-metadata/discover-start.test.py
+```
+
+The suite covers owner copies, root-owned 0440 named-ACL input to a real unprivileged fixture user when run as root, strict modes/links/ancestry, bounded invalid content, descriptor/path drift, interrupted atomic promotion, fixed exec/environment and closed error output. It uses disposable synthetic fixtures and no service credentials or live providers. The root/ACL case requires Linux `libacl`, `runuser` and the fixture `nobody` identity; ordinary Linux users can run the remaining cases. These source checks do not install the adapter or prove a production service activation.
+
 The root-owned configuration (0640, dedicated service group, protected ancestry) is closed JSON:
 
 ```json
