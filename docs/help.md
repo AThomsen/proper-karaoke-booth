@@ -6,7 +6,9 @@ Start with the [Installation Guide](installation.md) for desktop packages, media
 
 Choose **Help → About** to see the product name, running version and publisher. **Help → About The Proper Volume** introduces the publisher and includes a **Visit Website** button. **Help → What's New** opens the latest release notes in your browser.
 
-Choose **Help → Get KaraBooth for Mobile…** to open the mobile download and browser options for singers.
+Open **Help → Resources**. **Download Mobile App** opens the store links and browser option for singers. **Download KaraStudio Desktop App** opens [KaraStudio downloads](https://release.thepropervolume.com/studio/).
+
+Use [Sources → Filesystem](host-workspace.md#filesystem-sources) to add individual songs, scan subfolders or remove a directory from your library. See [Discover](host-workspace.md#discover) to browse genres, styles and moods.
 
 ## Run a Show
 

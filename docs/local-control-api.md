@@ -48,6 +48,25 @@ Visibility alone grants no access. Save **Allow Home Assistant to use additional
 
 Ordinary scalar preferences are switches, numbers or selects. Volume uses 0–100 percent. The settings shortcuts open the matching desktop panel, including the controller, audio, cache, updates and Home Assistant settings. Complete complex edits, credentials, consent and file pickers on the host. Operating-system editing, quitting the app, installing updates and reloading automation permissions stay local. End Show opens the desktop confirmation. Broker messages never contain an arbitrary CLI command, path, private incident, password or singer roster.
 
+## File management and downloads
+
+These authenticated CLI commands open controls on the running desktop. Choose files on the host and confirm removals there. The CLI never takes an arbitrary file path for these actions. An `opened` response acknowledges the request to open a desktop control. Check import progress and final removal results in KaraBooth.
+
+```sh
+karabooth-cli library sources
+karabooth-cli library files
+karabooth-cli library add-files
+karabooth-cli library add-folder
+karabooth-cli library remove-file
+karabooth-cli library remove-folder
+karabooth-cli library discover
+karabooth-cli library refresh
+karabooth-cli resources mobile
+karabooth-cli resources studio
+```
+
+For a search term identical to a command, use `karabooth-cli library search "files"`.
+
 ## CLI usage
 
 ```text

@@ -57,6 +57,16 @@ Check the connection, read advertised operations, or read the current show.
 .BI "library search " "[QUERY] [\-\-cursor CURSOR] [\-\-limit N]"
 Find saved recordings, version IDs and original recording formats such as lrc-flac or tpvkit. Continue with the next cursor and the same query.
 .TP
+.B library sources | files | add\-files | add\-folder | remove\-file | remove\-folder
+Open source management or the corresponding file picker on the host.
+Confirm library removal on the desktop. Original files remain on disk.
+.TP
+.B library discover | refresh
+Browse genres, styles and moods or request a fresh catalog sync on the host.
+.TP
+.B resources mobile | studio
+Open the mobile or KaraStudio download page in the desktop browser.
+.TP
 .BI "queue list"
 List pending and upcoming requests with their request and singer IDs.
 Requests held after failed playback have a playbackDeferred field.

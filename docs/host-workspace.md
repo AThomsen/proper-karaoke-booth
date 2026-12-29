@@ -120,11 +120,27 @@ KaraBooth prefers a full release date captured by a filename template or embedde
 
 A completed performance or adding a track to a regular playlist or KJ Picks removes its **New** badge and its Latest Tracks entry. Removing it from that playlist does not restore the badge. The automatic **Imported** grouping leaves the badge intact.
 
+## Filesystem sources
+
+Go to **Sources → Filesystem**. **Add Files…** accepts individual recordings and **Add Folder…** scans the selected folder and all subfolders. Include MP4 and TPV Kit files, CDG with a matching MP3, LRC with matching audio or a ZIP containing one CD+G pair. [Filename rules](metadata-templates.md) run as each track enters the library.
+
+**Manage Files and Folders…** lists your recordings and source directories. Search for a file or folder and choose **Remove…** or **Remove Folder…**. The folder count in this list covers files directly inside it. The confirmation includes all subfolders. To remove a parent containing only nested folders, choose **Remove Folder…** in Sources or File and select that parent. You can also right-click a local song and choose **Remove Containing Folder…**.
+
+Check the path and count. Finish or remove any affected queue entries first. **Remove from Library** keeps the files on disk and preserves performance history. You can add them again later.
+
+[Filesystem controls](qa/screenshots/desktop-sources-files-night.png) · [Folder manager](qa/screenshots/desktop-files-folders-night.png)
+
 ## Discover
 
-Open **Collections → Discover** to browse the published, reviewed Karaoke Nerds catalog. Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
+Open **Collections → Discover** or **View → Discover**. Expand **Catalog** and choose **My library** to see only saved recordings. **Refresh** and **View → Refresh Discover Metadata** check for updated metadata. The app checks on startup and every six hours while open. It rematches your library after imports or edits. The public catalog is downloaded in verified parts. Your titles, paths and playlists stay on this computer during matching.
 
-**Most listened to** uses ListenBrainz listener counts for the linked original recording and shows total listens with their source. **Most sung here** uses completed performances from the last 90 days on this installation. Original BPM and keys describe the original recording. The karaoke video's tempo and key may differ. **Unclassified** shows reviewed songs whose genre, style and mood remain unknown.
+Matches use the exact video ID or a unique artist and title. Artist and release tags are labeled, as are model estimates for original recordings. Expand **Catalog** to check coverage. A saved edition remains usable when the server is offline. Disabling Karaoke Nerds stops catalog downloads and hides its recordings.
+
+[Catalog and filters](qa/screenshots/desktop-discover-catalog-night.png) · [Library matches](qa/screenshots/desktop-discover-library-night.png)
+
+Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
+
+**Most listened to** uses ListenBrainz listener counts for the linked original recording and shows total listens with their source. **Most sung here** uses completed performances from the last 90 days on this installation. Original BPM and keys describe the original recording. The karaoke video's tempo and key may differ. **Unclassified** shows songs whose genre, style and mood remain unknown.
 
 When available, recording options show the full producer code, duration and verified karaoke arrangement tempo and key separately from the original recording.
 
