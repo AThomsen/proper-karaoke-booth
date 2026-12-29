@@ -63,6 +63,23 @@ test('verifies every uploaded public beta asset and preserves local metadata lin
   assert.ok(regular.includes('./latest/Proper-Karaoke-Booth-windows-x64-setup.exe'));
 });
 
+test('promote only the advertised, validated preview newer than the stable version', async t => {
+  const { newerPublishedBeta } = await import('../../scripts/render-downloads.mjs');
+  const { directory, manifest } = await fixture(t);
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const root = join(directory, 'beta');
+  const build = join(root, 'v' + manifest.version);
+  assert.equal(await newerPublishedBeta(directory, '0.9.0'), false);
+  await mkdir(build, { recursive: true });
+  await writeFile(join(root,'index.html'), '<a href="./v' + manifest.version + '/release-manifest.json">manifest</a>');
+  await writeFile(join(build,'release-manifest.json'), JSON.stringify(manifest));
+  assert.equal(await newerPublishedBeta(directory, '0.10.50'), true);
+  assert.equal(await newerPublishedBeta(directory, '1.0.0'), false);
+  assert.equal(await newerPublishedBeta(directory, '1.3.0'), false);
+  await writeFile(join(build,'release-manifest.json'), '{');
+  assert.equal(await newerPublishedBeta(directory, '0.9.0'), false);
+});
+
 test('rejects changed public beta assets, source, release type, and metadata', async t => {
   const { directory, release, github, verifyBetaWeb } = await fixture(t);
   const verify = () => verifyBetaWeb(directory, version, commit, tag, github);

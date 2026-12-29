@@ -39,9 +39,9 @@ test('hub leads to the mobile section on latest and versioned Booth pages', asyn
     assert.ok(mobile, 'The mobile section must be available by anchor');
     assert.match(mobile, /aria-labelledby="mobile-title"/);
     assert.match(mobile, /<h2 id="mobile-title">Get KaraBooth Mobile<\/h2>/);
-    assert.match(mobile, /href="https:\/\/apps\.apple\.com\/app\/id6838505810">Download on the App Store<\/a>/);
+    assert.match(mobile, /href="https:\/\/apps\.apple\.com\/app\/id6838505810"><img src="\/assets\/app-store\.svg" [^>]*alt="Download on the App Store"><\/a>/);
     assert.match(mobile, /href="https:\/\/queue\.thepropervolume\.com\/app\/">Open Live Queue in your browser<\/a>/);
-    assert.match(mobile, /href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.thepropervolume\.karaoke">Get it on Google Play<\/a>/);
+    assert.match(mobile, /href="https:\/\/play\.google\.com\/store\/apps\/details\?id=com\.thepropervolume\.karaoke"><img src="\/assets\/google-play\.png" [^>]*alt="Get it on Google Play"><\/a>/);
     assert.doesNotMatch(mobile, /Android is in Google Play review\./);
   }
 });
