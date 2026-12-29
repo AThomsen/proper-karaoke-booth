@@ -133,6 +133,30 @@ try {
   assert.equal(await queue.evaluate(element => element.getBoundingClientRect().right <= window.innerWidth - 4), true);
   assert.equal(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
   await page.screenshot({path: join(output,'account-songbook-playlists-compact.png')});
+  await panel.getByRole('button', {name:'Sign Out',exact:true}).click();
+  await panel.getByLabel('Email or username').waitFor();
+  assert.equal(await panel.getByLabel('Email or username').inputValue(),'');
+  assert.equal(await panel.getByLabel('Password', {exact:true}).inputValue(),'');
+  await signIn(accountA.email);
+  await queue.waitFor();
+  // A prior unrelated search must not suppress the exact saved version.
+  const search = page.getByRole('searchbox', {name:'Search library'});
+  await search.fill('not-in-this-catalog');
+  const returnToSongbook = async () => {
+    await page.getByRole('button', {name:'Collections', exact:true}).click();
+    await page.getByRole('button', {name:'Account Songbook', exact:true}).click();
+    await queue.waitFor({timeout:8000});
+  };
+  await returnToSongbook();
+  await panel.getByRole('button', {name:record.title, exact:true}).click();
+  const restored = page.getByRole('list', {name:'Songs'}).getByRole('listitem').filter({hasText:record.title});
+  await restored.waitFor({timeout:5000});
+  assert.equal(await restored.getAttribute('aria-current'),'true');
+  assert.equal(await search.inputValue(),'');
+  await returnToSongbook();
+  await panel.getByRole('button',{name:'Find Across the Room in Library',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Search library"]')?.value === 'Across the Room');
+  await returnToSongbook();
   await queue.click();
   const dialog = page.getByRole('dialog',{name:'Add to Queue'});
   await dialog.getByText(record.title, {exact:true}).waitFor();

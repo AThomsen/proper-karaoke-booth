@@ -594,7 +594,7 @@ function App() {
   }, [state?.revision, filenameRefresh]);
 
   const versionCount = state?.versions.length;
-  const monitorLocalMedia = screen === 'library' || screen === 'playlists' && (collectionView === 'playlists' || collectionView === 'kj');
+  const monitorLocalMedia = screen === 'library' || screen === 'playlists' && ['playlists', 'kj', 'account-songbook', 'discover'].includes(collectionView);
   useEffect(() => {
     if (!monitorLocalMedia || versionCount === undefined || !settings.sourceVisibility.local) return;
     let active = true, checking = false;
@@ -887,13 +887,13 @@ function App() {
     navigateWorkspace('library');
   }
 
-  const selectLibraryVersion = (id: string, reveal = false) => {
+  // Exact navigation uses a temporary unfiltered view. Saved source preferences
+  // still apply after the next search. Availability and show rules stay in force.
+  const selectLibraryVersion = (id: string) => {
     clearLibraryBrowse();
-    if (reveal) {
-      setBrowseSession({ facet: null, sources: [], brandResults: null });
-      setSearch('');
-      setLibraryFilter('all');
-    }
+    setBrowseSession({ facet: null, sources: [], brandResults: null });
+    setSearch('');
+    setLibraryFilter('all');
     setLibraryTagFilter('');
     setSelectedVersionId(id);
     setRevealedLibraryId(id);
@@ -904,6 +904,7 @@ function App() {
   const openSongbookTrack = (track: DesktopSongbookTrack, _trigger: HTMLButtonElement) => {
     if (track.versionId && songbookVersion(track.versionId)) { selectLibraryVersion(track.versionId); return; }
     clearLibraryBrowse();
+    setBrowseSession({ facet: null, sources: [], brandResults: null });
     setLibraryTagFilter('');
     setLibraryFilter('all');
     setSelectedVersionId('');
@@ -1269,7 +1270,7 @@ function App() {
     detailActions.push({ label: 'Find in Song Library', run: () => {
       closeTrackWorkspace();
       focusRevealedTrack.current = true;
-      selectLibraryVersion(recording.id, true);
+      selectLibraryVersion(recording.id);
     } });
   }
   if (recording?.catalogTrack && !recording.persisted) {

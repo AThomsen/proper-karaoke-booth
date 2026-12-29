@@ -27,6 +27,16 @@ export function DesktopSongbookPanel({ bridge, busy, canQueue, onOpen, onQueue }
   const generation = useRef(0);
   const working = useRef(false);
 
+  // Never restore the previous host's form values on a shared computer,
+  // including when the account expires without an explicit sign-out.
+  useEffect(() => {
+    if (view.state !== 'signed-out') {
+      setIdentifier('');
+      setPassword('');
+      setRemember(false);
+    }
+  }, [view.state]);
+
   async function refresh() {
     if (working.current) return;
     const current = generation.current;
@@ -93,6 +103,7 @@ export function DesktopSongbookPanel({ bridge, busy, canQueue, onOpen, onQueue }
         <button type="button" disabled={loading || action} onClick={() => void refresh()}>{loading ? 'Refreshing…' : 'Refresh'}</button>
         <button type="button" disabled={action} onClick={() => {
           setView(initial);
+          setIdentifier('');
           setPassword('');
           setRemember(false);
           void changeAccount(() => bridge.desktopSongbookSignOut());
@@ -108,12 +119,12 @@ export function DesktopSongbookPanel({ bridge, busy, canQueue, onOpen, onQueue }
     }}>
       {loading && <p className="muted" role="status">Checking for a saved sign-in…</p>}
       <label htmlFor={id + '-identifier'}>Email or username</label>
-      <input autoComplete="username" id={id + '-identifier'} required maxLength={254} value={identifier}
+      <input disabled={action} autoComplete="username" id={id + '-identifier'} required maxLength={254} value={identifier}
         onChange={event => setIdentifier(event.target.value)} />
       <label htmlFor={id + '-password'}>Password</label>
-      <input type="password" autoComplete="current-password" id={id + '-password'} required maxLength={256}
+      <input disabled={action} type="password" autoComplete="current-password" id={id + '-password'} required maxLength={256}
         value={password} onChange={event => setPassword(event.target.value)} />
-      <label className="desktop-songbook-remember"><input type="checkbox" checked={remember}
+      <label className="desktop-songbook-remember"><input type="checkbox" disabled={action} checked={remember}
         onChange={event => setRemember(event.target.checked)} /> Remember on this computer</label>
       <div className="desktop-songbook-actions">
         <button type="submit" className="primary" disabled={action || loading}>{action ? 'Signing in…' : 'Sign In'}</button>
