@@ -1,3 +1,4 @@
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Singer } from '../domain';
 import type { PlaylistApplyResult, PlaylistDestination, PlaylistExportResult, PlaylistMatchStatus, PlaylistPreviewResult } from '../domain/playlist-transfer';
@@ -15,7 +16,8 @@ const matchLabel: Record<PlaylistMatchStatus, string> = {
   unidentified: 'No recording identity', duplicate: 'Duplicate entry',
 };
 
-export function PlaylistTransferPanel({ bridge, busy, selected, singers, leadingAction, onImported }: {
+export function PlaylistTransferPanel({ bridge, busy, selected, singers, leadingAction, onImported, onOpenTrack }: {
+  onOpenTrack?: OpenHostTrack;
   bridge: TransferBridge;
   busy: boolean;
   selected?: string;
@@ -127,7 +129,7 @@ export function PlaylistTransferPanel({ bridge, busy, selected, singers, leading
       <p role="status">{matches} exact {matches === 1 ? 'match' : 'matches'}. {preview.songs.length - matches} will be skipped. Only recordings saved in this library can match.</p>
       {preview.songs.length > 0 && <ul className="playlist-transfer__matches">
         {preview.songs.slice(page * 30, (page + 1) * 30).map((song, index) => <li className="track-row" key={page * 30 + index}>
-          <div><strong>{song.title}</strong>{song.artist && <small>{song.artist}</small>}</div><small>{matchLabel[song.status]}</small>
+          <div><strong><HostTrackTitle track={{title: song.title, artist: song.artist}} onOpen={onOpenTrack} /></strong>{song.artist && <small>{song.artist}</small>}</div><small>{matchLabel[song.status]}</small>
         </li>)}
       </ul>}
       {pages > 1 && <div className="settings-inline-help">

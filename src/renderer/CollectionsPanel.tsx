@@ -217,7 +217,7 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     </section>}
     {view === 'imported' && <ImportedPlaylists data={data.imported} versions={versions} busy={busy} mutate={mutate} selectVersion={selectVersion} onOpenTrack={onOpenTrack} />}
     {(view === 'playlists' || view === 'kj') && <>
-      <PlaylistTransferPanel bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} leadingAction={view === 'playlists' &&
+      <PlaylistTransferPanel onOpenTrack={onOpenTrack} bridge={window.tpv} busy={busy} selected={playlist?.id} singers={singers} leadingAction={view === 'playlists' &&
         <button type="button" className="primary new-playlist-button" ref={createButton}
           aria-expanded={createOpen} aria-controls={createPanelId} disabled={!eligibleSingers.length || createSaving} onClick={toggleCreate}>
           <span aria-hidden="true">+</span> New Playlist

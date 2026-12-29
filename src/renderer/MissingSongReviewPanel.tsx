@@ -1,3 +1,4 @@
+import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 import React, { useEffect, useRef, useState } from 'react';
 import { MISSING_SONG_STATUSES, type MissingSongReview, type MissingSongStatus } from '../domain/missing-request';
 
@@ -9,7 +10,7 @@ export type MissingSongReviewBridge = {
 };
 const labels: Record<MissingSongStatus, string> = { pending: 'Pending', reviewing: 'Reviewing', fulfilled: 'Fulfilled', declined: 'Declined' };
 
-export function MissingSongReviewPanel({ bridge }: { bridge: MissingSongReviewBridge }) {
+export function MissingSongReviewPanel({ bridge, onOpenTrack }: { bridge: MissingSongReviewBridge; onOpenTrack?: OpenHostTrack }) {
   const [items, setItems] = useState<MissingSongReview[] | null>(null);
   const [error, setError] = useState('');
   const [updating, setUpdating] = useState<string | null>(null);
@@ -33,10 +34,11 @@ export function MissingSongReviewPanel({ bridge }: { bridge: MissingSongReviewBr
     } catch { setError('Could not update the request. Please try again.'); }
     finally { setUpdating(null); }
   }
-  return <MissingSongReviewView items={items} error={error} updating={updating} onUpdate={(item, next) => { void update(item, next); }} />;
+  return <MissingSongReviewView onOpenTrack={onOpenTrack} items={items} error={error} updating={updating} onUpdate={(item, next) => { void update(item, next); }} />;
 }
 
-export function MissingSongReviewView({ items, error, updating, onUpdate }: {
+export function MissingSongReviewView({ items, error, updating, onUpdate, onOpenTrack }: {
+  onOpenTrack?: OpenHostTrack;
   items: MissingSongReview[] | null; error: string; updating: string | null;
   onUpdate: (item: MissingSongReview, next: MissingSongStatus) => void;
 }) {
@@ -45,7 +47,7 @@ export function MissingSongReviewView({ items, error, updating, onUpdate }: {
     {error && <p role="alert">{error}</p>}
     {items === null ? <p>Loading requests…</p> : items.length === 0 ? <p>No unavailable song requests yet.</p> : <ul>
       {items.map(item => <li key={item.id}>
-        <strong>{item.title}</strong>{item.artist && <> — {item.artist}</>} <span>requested by {item.singer}</span>
+        <strong><HostTrackTitle track={{title: item.title, artist: item.artist}} onOpen={onOpenTrack} /></strong>{item.artist && <> — {item.artist}</>} <span>requested by {item.singer}</span>
         <label> Status <select aria-label={`Status for ${item.title}, requested by ${item.singer}`} value={item.status} disabled={updating !== null}
           onChange={event => onUpdate(item, event.target.value as MissingSongStatus)}>
           {MISSING_SONG_STATUSES.map(status => <option key={status} value={status}>{labels[status]}</option>)}

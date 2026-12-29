@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DesktopSongbookLogin, DesktopSongbookPlaylist, DesktopSongbookView } from '../domain/desktop-songbook';
+import type { CatalogRequestTrack } from '../domain/catalog-request';
 import type { Version } from '../domain';
 import { parseSongbookReceipt, type SongbookReceipt } from '../domain/singer-songbook';
 import { isRecordingKey, recordingKeyFor, type RecordingKey } from '../domain/song-rating';
@@ -47,7 +48,8 @@ class AccountResponseError extends Error {
 }
 
 export function projectDesktopSongbook(receipt: SongbookReceipt, versions: readonly Version[],
-  fingerprints: ReadonlyMap<string, string>, roomId?: string): DesktopSongbookPlaylist[] {
+  fingerprints: ReadonlyMap<string, string>, roomId?: string,
+  catalog?: ReadonlyMap<string, CatalogRequestTrack>): DesktopSongbookPlaylist[] {
   const keys = new Set(receipt.data.playlists.flatMap(playlist => playlist.recordings.flatMap(track =>
     isRecordingKey(track.recordingKey) ? [track.recordingKey] : [])));
   const matches = new Map<RecordingKey, string | null>();
@@ -61,6 +63,12 @@ export function projectDesktopSongbook(receipt: SongbookReceipt, versions: reado
     tracks: playlist.recordings.map(track => {
       const versionId = track.recordingKey ? matches.get(track.recordingKey) :
         roomId && track.roomId === roomId && track.id && versionIds?.has(track.id) ? track.id : undefined;
+      // An account reference can select an ID, never supply playback metadata.
+      const video = track.source === 'karaokenerds' && track.recordingKey?.startsWith('youtube:') &&
+        !matches.has(track.recordingKey) ? track.recordingKey.slice(8) : undefined;
+      const trusted = video && catalog?.get(video);
+      if (trusted && trusted.youtubeId === video)
+        return { title: trusted.title, artist: trusted.artist, source: track.source, catalogTrack: trusted };
       return { title: track.title, artist: track.artist, ...(track.source && { source: track.source }), ...(versionId && { versionId }) };
     }),
   }));
@@ -79,9 +87,20 @@ export class DesktopSongbook {
 
   constructor(private readonly vault: Vault, private readonly fetcher: typeof fetch = fetch) {}
 
-  view(versions: readonly Version[] = [], fingerprints: ReadonlyMap<string, string> = new Map(), roomId?: string): DesktopSongbookView {
+  catalogVideos() {
+    const ids = new Set<string>();
+    if (this.receipt && !this.offline) for (const playlist of this.receipt.data.playlists) {
+      for (const track of playlist.recordings) {
+        if (track.source === 'karaokenerds' && track.recordingKey?.startsWith('youtube:')) ids.add(track.recordingKey.slice(8));
+      }
+    }
+    return [...ids];
+  }
+
+  view(versions: readonly Version[] = [], fingerprints: ReadonlyMap<string, string> = new Map(), roomId?: string,
+      catalog?: ReadonlyMap<string, CatalogRequestTrack>): DesktopSongbookView {
     return this.session ? { state: this.offline ? 'offline' : 'ready', name: this.session.name, remembered: this.session.remembered,
-      playlists: this.receipt ? projectDesktopSongbook(this.receipt, versions, fingerprints, roomId) : [],
+      playlists: this.receipt ? projectDesktopSongbook(this.receipt, versions, fingerprints, roomId, this.offline ? undefined : catalog) : [],
       refreshedAt: this.refreshedAt, message: this.message } : { state: 'signed-out', message: this.message };
   }
 

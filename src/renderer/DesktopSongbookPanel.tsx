@@ -4,9 +4,9 @@ import type { DesktopSongbookBridge, DesktopSongbookTrack, DesktopSongbookView }
 type Props = {
   bridge: DesktopSongbookBridge;
   busy: boolean;
-  canQueue(versionId: string): boolean;
+  canQueue(track: DesktopSongbookTrack): boolean;
   onOpen(track: DesktopSongbookTrack, trigger: HTMLButtonElement): void;
-  onQueue(versionId: string): void;
+  onQueue(track: DesktopSongbookTrack): void;
 };
 
 const initial: DesktopSongbookView = { state: 'signed-out' };
@@ -142,15 +142,14 @@ export function DesktopSongbookPanel({ bridge, busy, canQueue, onOpen, onQueue }
         {!playlist.tracks.length && <p className="muted">This playlist has no songs.</p>}
         <ul className="desktop-songbook-tracks" aria-label={playlist.name}>
           {playlist.tracks.map((track, index) => {
-            const id = track.versionId;
-            const queueable = !!id && canQueue(id) && view.state === 'ready';
+            const queueable = view.state === 'ready' && canQueue(track);
             return <li className="track-row desktop-songbook-track" key={index}>
               <div>
                 <button type="button" className="desktop-songbook-track-title"
                   onClick={event => onOpen(track, event.currentTarget)} disabled={busy}>{track.title}</button>
-                <small>{track.artist || 'Unknown artist'}</small>
+                <small>{track.artist || 'Unknown artist'}{track.catalogTrack && ' · Karaoke Nerds'}</small>
               </div>
-              {queueable ? <button type="button" disabled={busy} onClick={() => onQueue(id)} aria-label={`Add ${track.title} to Queue`}>
+              {queueable ? <button type="button" disabled={busy} onClick={() => onQueue(track)} aria-label={`Add ${track.title} to Queue`}>
                 Add to Queue
               </button> : <button type="button" disabled={busy} onClick={event => onOpen(track, event.currentTarget)}
                 aria-label={`Find ${track.title} in Library`}>Find in Library</button>}

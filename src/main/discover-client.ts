@@ -1,4 +1,5 @@
-import { Worker } from 'node:worker_threads';
+import type { CatalogRequestTrack } from '../domain/catalog-request';
+import { Worker, MessageChannel } from 'node:worker_threads';
 import { join } from 'node:path';
 import type { DiscoverQuery, DiscoverResult } from '../domain/discover';
 import { discoverFileLimit } from './discover-cache';
@@ -59,6 +60,21 @@ export class DiscoverClient {
     worker.on('exit', failed);
     return worker;
   }
+  async recordings(ids: string[]): Promise<CatalogRequestTrack[]> {
+    if (!ids.length || ids.length > 15000 || !this.worker || !this.enabled()) return [];
+    const { port1, port2 } = new MessageChannel();
+    try {
+      return await new Promise<CatalogRequestTrack[]>(resolve => {
+        const timer = setTimeout(() => resolve([]), 1500);
+        const done = (tracks: CatalogRequestTrack[]) => { clearTimeout(timer); resolve(tracks); };
+        port1.once('message', done);
+        port1.once('close', () => done([]));
+        try { this.worker!.postMessage({ lookup: { ids, reply: port2 } }, [port2]); }
+        catch { port2.close(); done([]); }
+      });
+    } finally { port1.close(); }
+  }
+
   async request(scope: DiscoverScope, query?: DiscoverQuery): Promise<DiscoverResult> {
     if (this.requests.size >= 4) return { status: 'unavailable' };
     const id = ++this.next;

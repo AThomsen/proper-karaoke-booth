@@ -901,15 +901,26 @@ function App() {
   };
   const songbookVersion = (id: string) => versions.find(version => version.id === id &&
     !missingLocalMedia.has(id) && sourceIsVisible(version, settings.sourceVisibility));
-  const openSongbookTrack = (track: DesktopSongbookTrack, _trigger: HTMLButtonElement) => {
+  const queueSongbookTrack = (track: DesktopSongbookTrack): QueueSelection | undefined => {
+    if (track.versionId) return songbookVersion(track.versionId);
+    const entry = track.catalogTrack;
+    if (!entry || !discoverAllowed(entry)) return;
+    return discoverSaved.get(entry.youtubeId) ??
+      { ...catalogRecording(entry, 'catalog:youtube:' + entry.youtubeId, 'karaokenerds'), catalogTrack: entry };
+  };
+  const openSongbookTrack = (track: DesktopSongbookTrack, trigger: HTMLButtonElement) => {
+    if (track.catalogTrack && discoverAllowed(track.catalogTrack)) { openExactCatalogTrack(track.catalogTrack, trigger); return; }
     if (track.versionId && songbookVersion(track.versionId)) { selectLibraryVersion(track.versionId); return; }
+    findTrackByTitle(track.title);
+  };
+  const findTrackByTitle = (title: string) => {
     clearLibraryBrowse();
     setBrowseSession({ facet: null, sources: [], brandResults: null });
     setLibraryTagFilter('');
     setLibraryFilter('all');
     setSelectedVersionId('');
     setRevealedLibraryId('');
-    setSearch(track.title);
+    setSearch(title);
     navigateWorkspace('library');
   };
   const findLatestTrack = (song: SongResult) => {
@@ -1279,6 +1290,13 @@ function App() {
       closeTrackWorkspace();
       focusRevealedTrack.current = true;
       findDiscoverTrack(track);
+    } });
+  }
+  const titleOnly = hostTrack && !hostTrack.track.versionId && !hostTrack.track.result;
+  if (titleOnly) {
+    detailActions.push({ label: 'Search Song Library', disabled: busy, run: () => {
+      closeTrackWorkspace();
+      findTrackByTitle(hostTrack.track.title);
     } });
   }
   const owningRequest = hostTrack?.track.requestId && state?.requests.find(item => item.id === hostTrack.track.requestId);
@@ -1725,7 +1743,7 @@ function App() {
             {!state.requests.some(request => ['rejected', 'withdrawn', 'removed', 'completed', 'skipped'].includes(request.status)) && <p>No past requests yet.</p>}
             <p className="muted">Showing the 50 most recent past requests.</p>
           </details>
-          <MissingSongReviewPanel bridge={window.tpv} />
+          <MissingSongReviewPanel onOpenTrack={openHostTrack} bridge={window.tpv} />
         </>}
         {screen === 'singers' && <>
           <h2>Singers</h2><form className="inline-form" onSubmit={addSinger}><label>Singer name<input autoComplete="off" value={singerName} onChange={e => setSingerName(e.target.value)} placeholder="Enter a name" maxLength={100} /></label><button className="primary" disabled={busy || !singerName.trim()} type="submit">Add singer</button></form>
@@ -1783,8 +1801,8 @@ function App() {
           playlistAvailability={{ show: state, availableVersions: versions, superseded: supersededVersions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
           selectVersion={selectLibraryVersion}
-          accountSongbook={{ bridge: window.tpv, canQueue: id => !!songbookVersion(id), onOpen: openSongbookTrack,
-            onQueue: id => { const version = songbookVersion(id); if (version && !busy) setQueueVersion(version); } }}
+          accountSongbook={{ bridge: window.tpv, canQueue: track => !!queueSongbookTrack(track), onOpen: openSongbookTrack,
+            onQueue: track => { const version = queueSongbookTrack(track); if (version && !busy) setQueueVersion(version); } }}
           discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
             openSaved: selectLibraryVersion, openSavedDetails: openHostTrack, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
@@ -1916,7 +1934,7 @@ function App() {
     </div>}
     {hostTrack && <HostTrackDetails title={recording?.title ?? hostTrack.track.title} artist={recording?.artist ?? hostTrack.track.artist}
       source={recording && RESULT_PROVIDER_LABELS[recording.resultProvider]}
-      notice={!recording || recording.removedFromLibrary ? 'This recording is no longer available in the library.'
+      notice={titleOnly ? 'Select a recording from the search results before queueing this song.' : !recording || recording.removedFromLibrary ? 'This recording is no longer available in the library.'
         : missingLocalMedia.has(recording.id) ? 'The source file is unavailable.' : undefined}
       actions={detailActions.map(action => ({ ...action, run: () => { setHostTrack(null); action.run(); } }))} onClose={closeHostTrack} />}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}
@@ -1944,7 +1962,7 @@ function App() {
     }} />}
     {playlistVersion && state && <AddToPlaylistDialog song={playlistVersion} singers={state.singers.filter(s => !s.archived)} playlists={collections.playlists} onClose={() => setPlaylistVersion(null)} onSave={async playlistId => { if (!await mutateCollections({ type: 'add', playlistId, versionId: playlistVersion.id })) throw new Error('Could not add the song.'); }} />}
     <div className="host-notices" aria-label="Notifications">
-      <YouTubeDownloadsPanel bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
+      <YouTubeDownloadsPanel onOpenTrack={openHostTrack} bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
         hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
         onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
       {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>

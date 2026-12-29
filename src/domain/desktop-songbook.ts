@@ -1,3 +1,4 @@
+import type { CatalogRequestTrack } from './catalog-request';
 import type { SourceId } from './settings';
 
 export type DesktopSongbookTrack = {
@@ -5,6 +6,7 @@ export type DesktopSongbookTrack = {
   artist: string;
   source?: SourceId;
   versionId?: string;
+  catalogTrack?: CatalogRequestTrack;
 };
 export type DesktopSongbookPlaylist = {
   id: string;

@@ -156,7 +156,7 @@ import { isYouTubePlayerActive, openYouTubePlayer } from './youtube-player-windo
 import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
-import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
+import { catalogRecording, catalogRequest, isCatalogRequestTrack, type CatalogRequestTrack } from '../domain/catalog-request';
 import { DiscoverClient } from './discover-client';
 import type { DiscoverScope } from './discover-index';
 import { validDiscoverQuery } from '../domain/discover';
@@ -239,10 +239,24 @@ let displayId: number | null = null;
 let displayOutputIds = new Set<number>();
 let store: Store<ShowState>;
 let desktopSongbook: DesktopSongbook;
-function hostSongbookView() {
+async function hostSongbookView() {
   if (!desktopSongbook.status().signedIn) return desktopSongbook.view();
+  const matches = await discoverClient?.recordings(desktopSongbook.catalogVideos()) ?? [];
+  if (shuttingDown || !desktopSongbook.status().signedIn) return { state: 'signed-out' as const };
+  const catalog = new Map<string, CatalogRequestTrack>();
+  if (matches.length && settings.sourceVisibility.karaokenerds && !state.policy.ageRestricted && state.policy.includeVersionIds === null) {
+    const blacklist = compileSongBlacklist(settings);
+    const existing = new Set(state.versions.flatMap(row => row.source?.provider === 'youtube' ? [row.source.videoId] : []));
+    const excluded = new Set(state.policy.excludeVersionIds);
+    for (const track of matches) {
+      if (isCatalogRequestTrack(track) && !existing.has(track.youtubeId) && !blacklist.isBlocked(track) &&
+          !excluded.has('catalog:youtube:' + track.youtubeId)) catalog.set(track.youtubeId, track);
+    }
+  }
+  // Reproject the current receipt after the asynchronous lookup. No prior
+  // account, show, preference or recording selection is captured by the wait.
   return desktopSongbook.view(visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility)),
-    store.mediaFingerprints(), internetQueue?.activeSongbookRoomId());
+    store.mediaFingerprints(), internetQueue?.activeSongbookRoomId(), catalog);
 }
 let trackAdjustments: TrackAdjustments;
 let localShowPresence: LocalShowPresence | undefined;
@@ -5058,13 +5072,17 @@ else {
     guardHost(event.sender.id);
     await desktopSongbook.refresh();
     guardHost(event.sender.id);
-    return hostSongbookView();
+    const view = await hostSongbookView();
+    guardHost(event.sender.id);
+    return view;
   });
   ipcMain.handle('host:desktop-songbook-sign-in', async (event, input: unknown) => {
     guardHost(event.sender.id);
     await desktopSongbook.signIn(input);
     guardHost(event.sender.id);
-    return hostSongbookView();
+    const view = await hostSongbookView();
+    guardHost(event.sender.id);
+    return view;
   });
   ipcMain.handle('host:desktop-songbook-sign-out', async event => {
     guardHost(event.sender.id);

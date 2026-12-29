@@ -52,3 +52,23 @@ test('signing out fences an in-flight Songbook read and clears private data even
   assert.equal(desktop.status().playlistCount, 0);
   assert.equal(logouts, 1);
 });
+
+test('public mobile saves use only an exact verified recording, ignoring private display text and ambiguous matches', () => {
+  const data = receipt();
+  const id = 'ABCDEFGHIJK';
+  const entry = {title:'Catalog name',artist:'Artist',youtubeId:id};
+  const key = 'youtube:ABCDEFGHIJK';
+  data.data.playlists[0].recordings = [
+    {title:'Unverified title',artist:'Other',source:'karaokenerds',recordingKey:key},
+    {title:'Title only',artist:'Other',source:'karaokenerds'},
+    {title:'Outside catalog',artist:'Other',source:'youtube',recordingKey:key},
+  ];
+  const project = (versions:Version[], youtubeId=id) =>
+    projectDesktopSongbook(data,versions,new Map(),undefined,new Map([[id,{...entry,youtubeId}]]))[0].tracks;
+  assert.deepEqual(project([]).map(track=>track.catalogTrack), [entry,undefined,undefined]);
+  assert.equal(project([])[0].title,entry.title);
+  assert.equal(project([], 'XXXXXXXXXXX')[0].catalogTrack,undefined);
+  const version:Version={id:'v1',title:'Local',artist:'Artist',source:{provider:'youtube',videoId:id},rating:'unrated'};
+  assert.equal(project([version])[0].versionId,'v1');
+  assert.equal(project([version,{...version,id:'v2'}])[0].catalogTrack,undefined);
+});

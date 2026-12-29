@@ -1,4 +1,4 @@
-import { parentPort, workerData } from 'node:worker_threads';
+import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import type { DiscoverQuery } from '../domain/discover';
 import { DiscoverCache } from './discover-cache';
 import { DiscoverIndex, type DiscoverScope } from './discover-index';
@@ -20,7 +20,14 @@ function openCache() {
 const cache = openCache();
 let index: DiscoverIndex | undefined;
 let tail = Promise.resolve();
-port.on('message', (message: { id: number; scope?: DiscoverScope; query?: DiscoverQuery; bytes?: Uint8Array }) => {
+port.on('message', (message: { id: number; scope?: DiscoverScope; query?: DiscoverQuery; bytes?: Uint8Array; lookup?: {ids: string[]; reply: MessagePort} }) => {
+  if (message.lookup) {
+    const { ids, reply } = message.lookup;
+    // Only use a complete edition. A pending download must not delay sign-in.
+    try { reply.postMessage(index?.recordings(ids) ?? []); }
+    finally { reply.close(); }
+    return;
+  }
   const { scope, id, query } = message;
   if (!scope) {
     pending.get(id)?.(message.bytes);

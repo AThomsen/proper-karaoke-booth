@@ -1,4 +1,4 @@
-import { DISCOVER_PAGE_SIZE, filterDiscover, type ArtistReference, type DiscoverFacet, type DiscoverPage, type DiscoverQuery, type DiscoverResult, type DiscoverSong } from '../domain/discover';
+import { discoverRequestTrack, DISCOVER_PAGE_SIZE, filterDiscover, type ArtistReference, type DiscoverFacet, type DiscoverPage, type DiscoverQuery, type DiscoverResult, type DiscoverSong } from '../domain/discover';
 import { compileSongBlacklist, normalizeBlacklistIdentity, type GlobalSongBlacklist } from '../domain/song-blacklist';
 import type { DiscoverData } from './discover-cache';
 
@@ -40,6 +40,16 @@ export class DiscoverIndex {
       this.indexArtist(song);
     }
     for (const reference of data.artistReferences ?? []) this.indexArtist(reference);
+  }
+
+  // Resolve public video IDs locally. Library titles and private playlist
+  // contents never become catalog searches or network query parameters.
+  recordings(ids: string[]) {
+    return ids.flatMap(id => {
+      const song = this.video.get(id);
+      const recording = song?.recordings.find(row => row.youtubeId === id);
+      return recording ? [discoverRequestTrack(recording)] : [];
+    });
   }
 
   private indexArtist(row: ArtistReference) {

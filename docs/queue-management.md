@@ -24,7 +24,7 @@ Commands persist through the single host authority. Snapshot validation accepts 
 
 ## Duets and group turns
 
-For a playlist saved on your phone, open **Collections → Account Songbook** on the host and sign in with the same KaraBooth account. **Add to Queue** uses a verified match from the host library. With a title-only reference, **Find in Library** lets you choose the version. [Account Songbook](host-workspace.md#account-songbook)
+For a playlist saved on your phone, open **Collections → Account Songbook** on the host and sign in with the same KaraBooth account. **Add to Queue** uses a verified match from the host library or an exact video ID from the downloaded Karaoke Nerds catalog. With a title-only reference, **Find in Library** lets you choose the version. [Account Songbook](host-workspace.md#account-songbook)
 
 In **Add to Queue**, choose the first singer and use **Add another singer** for up to five more people already in the show. Right-click a waiting turn and choose **Edit Queued Request** to add or remove singers or change the track. Any supported recording can be used. The Duet badge still describes the recording's arrangement.
 

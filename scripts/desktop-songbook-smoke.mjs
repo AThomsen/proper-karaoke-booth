@@ -26,9 +26,18 @@ const firstName = 'Alex Singer';
 const secondName = 'Taylor Singer';
 const accountA = { name: firstName, email: 'alex@example.test' }, accountB = { name: secondName, email: 'taylor@example.test' };
 const record = { title: 'Satellite Rehearsal', artist: 'The Example Band', source: 'local', recordingKey: 'sha256:' + fingerprint };
+const video = { youtubeId: 'studioQa001', title: 'Night on the Coast', artist: 'June Static' };
+const publicSong = { source: 'karaokenerds', title: video.title, artist: video.artist, recordingKey: 'youtube:' + video.youtubeId };
+const partBody = {version:1, catalogRevision:'37', songs:[{ id:'video-one', artist:video.artist,title:video.title,
+  recordings:[video], genres:['Rock'],styles:[],moods:[] }]};
+const part = JSON.stringify(partBody);
+const hash = createHash('sha256').update(part).digest('hex');
+const catalog = {version:1, metadataRevision:hash, catalogRevision:'37',generatedAt:'2026-12-29T06:00:00Z',
+  parts:[{file:'discover-'+hash+'.json', sha256:hash, bytes:Buffer.byteLength(part)}],
+  coverage:{songs:1,recordings:1,genres:1,styles:0,moods:0,unclassified:0}};
 const receipt = { revision: 1, publicSlug: null, publicPlaylists: [], receiptHistoryStartRevision: 0,
   data: { format: 1, playlists: [
-    { id: 'favorites', name: 'Starred Songs', kind: 'starred', recordings: [record, { title: 'Across the Room', artist: 'Example Artist', id: 'private-source-id', roomId: 'other-room' }] },
+    { id: 'favorites', name: 'Starred Songs', kind: 'starred', recordings: [record, publicSong, { title: 'Across the Room', artist: 'Example Artist', id: 'private-source-id', roomId: 'other-room' }] },
     { id: 'friday', name: 'Friday Set', recordings: [record] },
   ], history: [], preferences: [], favoriteArtists: [], spotifyArtists: [], favoriteRooms: [],
   visibility: { publicProfile: false, artists: false, history: false, playlists: [] } } };
@@ -45,6 +54,8 @@ const tokens = ['a'.repeat(43), 'b'.repeat(43)];
 const receipt = ${JSON.stringify(receipt)};
 globalThis.fetch = async (input, options) => {
   const url = String(input);
+  if (url==='https://apps.thepropervolume.com/v1/catalog/discover-manifest-v1.json') return Response.json(${JSON.stringify(catalog)});
+  if (url==='https://apps.thepropervolume.com/v1/catalog/discover-${hash}.json') return new Response(${JSON.stringify(part)});
   if (!url.startsWith(origin)) throw new Error('Network disabled for account rehearsal');
   const action = url.slice(origin.length);
   if (action === 'password/login') {
@@ -111,12 +122,17 @@ try {
     await panel.getByRole('button', {name:'Sign In', exact:true}).click();
   };
   const window = await app.browserWindow(page);
-  await window.evaluate(win => { win.setContentSize(1280, 790); win.webContents.setZoomFactor(1); });
+  await window.evaluate(win => { win.setContentSize(1280, 930); win.webContents.setZoomFactor(1); });
   await panel.getByRole('button', {name:'Sign In', exact:true}).waitFor();
   await page.mouse.move(5, 40);
   await panel.getByLabel('Email or username').focus();
   await page.getByRole('tooltip').waitFor({state:'hidden', timeout:4000});
   await page.screenshot({path: join(output,'account-songbook-signin-day.png')});
+  const catalogPage = await page.evaluate(() => window.tpv.getCatalogDiscover({
+    sort:'title',filters:{genres:[],styles:[],moods:[],unclassified:false},offset:0,libraryOnly:false,
+  }));
+  assert.equal(catalogPage.status,'ready');
+  assert.equal(catalogPage.page.source,'current');
   await signIn(accountA.email);
   await panel.getByText(firstName, {exact:true}).waitFor();
   const queue = panel.getByRole('button', {name:`Add ${record.title} to Queue`,exact:true});
@@ -168,13 +184,22 @@ try {
   assert.equal(show.requests.at(-1).singerId, 'fixture-singer');
   assert.equal(show.playback, null);
   assert.deepEqual((await page.evaluate(() => window.tpv.getCollections())).playlists.every(list => list.name !== 'Friday Set'), true);
+  const publicQueue = panel.getByRole('button',{name:'Add '+video.title+' to Queue',exact:true});
+  await publicQueue.click({timeout:5000});
+  await dialog.getByText(video.title, {exact:true}).waitFor({timeout:5000});
+  await dialog.getByRole('combobox').first().selectOption('fixture-singer');
+  await dialog.getByRole('button', {name:'Add to Queue',exact:true}).click();
+  await dialog.waitFor({state:'hidden',timeout:5000});
+  const after = await page.evaluate(() => window.tpv.getState());
+  assert.equal(after.versions.find(row=>row.id===after.requests.at(-1).versionId)?.source?.videoId,video.youtubeId);
+  assert.equal(after.playback,null);
   await panel.getByRole('button', {name:'Sign Out',exact:true}).click();
   await signIn(accountB.email);
   await panel.getByText(secondName, {exact:true}).waitFor();
   assert.equal(await panel.getByText(record.title, {exact:true}).count(),0);
   await panel.getByText(/No playlists yet/).waitFor();
   assert.deepEqual(issues, []);
-  console.log('PASS actual desktop sign-in, account playlists, compact layout, exact queue entry, local playlist isolation and account switching.');
+  console.log('PASS actual desktop sign-in, account playlists, compact layout, exact local and saved catalog queue entries, local playlist isolation and account switching.');
 } catch (error) {
   console.error(error);
   throw error;
