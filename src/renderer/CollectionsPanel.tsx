@@ -194,7 +194,10 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     <h2 ref={heading} tabIndex={-1}>Collections</h2>
     <nav className="collections-nav" aria-label="Collection views">
       {collectionViews.map(([id, label, hint]) => <Tooltip key={id} text={hint}>
-        <button type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
+        <button type="button" aria-label={label} aria-pressed={view === id} onClick={() => setView(id)}>
+          {id === 'latest' ? <>Latest<span className="collection-long-label"> Tracks</span></> :
+            id === 'reports' ? <><span className="collection-long-label">Show </span>Reports</> : label}
+        </button>
       </Tooltip>)}
     </nav>
     {view === 'account-songbook' && <DesktopSongbookPanel {...accountSongbook} busy={busy} />}
