@@ -260,10 +260,26 @@ def work_usage(path):
         if total > MAX_JOB_BYTES - MAX_LOG_BYTES - MIB or count > 64: raise JobError('OUTPUT_LIMIT')
     return total
 
+def assert_parser_identity(worker):
+    if (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (worker.pw_uid, worker.pw_uid, worker.pw_gid, worker.pw_gid) or os.getgroups():
+        raise JobError('CHILD_PRIVILEGE')
+    with open('/proc/self/status', 'rb') as source: data = source.read(65537)
+    if len(data) > 65536: raise JobError('CHILD_PRIVILEGE')
+    fields = {}
+    for line in data.splitlines():
+        key, _, value = line.partition(b':')
+        if key in (b'CapEff', b'CapPrm', b'CapAmb', b'NoNewPrivs'):
+            if key in fields: raise JobError('CHILD_PRIVILEGE')
+            fields[key] = value.strip()
+    if fields.get(b'NoNewPrivs') != b'1' or set(fields) != {b'CapEff', b'CapPrm', b'CapAmb', b'NoNewPrivs'} or any(
+            not re.fullmatch(br'[a-fA-F0-9]{1,16}', fields[key]) or int(fields[key], 16) != 0 for key in (b'CapEff', b'CapPrm', b'CapAmb')):
+        raise JobError('CHILD_PRIVILEGE')
+
 def child_setup(worker):
     os.setgroups([]); os.setgid(worker.pw_gid); os.setuid(worker.pw_uid); os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_JOB_BYTES, MAX_JOB_BYTES))
     if ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0): raise JobError('CHILD_PRIVILEGE')  # PR_SET_NO_NEW_PRIVS
+    assert_parser_identity(worker)
 
 class Descendants:
     """Only this supervisor's child tree; kernel pidfds prevent PID reuse kills."""
