@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID, webcrypto } from 'node:crypto';
 import { request } from 'node:http';
+import { DesktopSongbook } from '../../src/main/desktop-songbook';
+import { INTERNET_QUEUE_ORIGIN } from '../../src/remote/internet-session-control';
+import { applySongbookOperation } from '../../src/mobile/songbook-operations';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { RelayBroker } from '../../src/relay/broker';
@@ -700,4 +703,96 @@ test('profile patches validate changed fields and preserve omitted fields', asyn
   assert.deepEqual(await patch({ avatar: photo }), { status: 200, body: { profile: { pronouns: 'they/them', bio: 'New bio', avatar: photo } } });
   assert.deepEqual(await patch({ avatar: null }), { status: 200, body: { profile: { pronouns: 'they/them', bio: 'New bio', avatar: null } } });
   assert.deepEqual(await patch({ bio: '', avatar: photo }), { status: 200, body: { profile: { pronouns: 'they/them', bio: '', avatar: photo } } });
+});
+
+test('a mobile Songbook edit reaches the authenticated desktop over loopback and remains isolated on account switch', async () => {
+  const origin = 'https://queue.example.test', db = new DatabaseSync(':memory:');
+  const memory = new MemoryAccounts();
+  memory.usernamesEnabled = true;
+  const rows = new Map<number, ReturnType<typeof readStoredSongbook>>();
+  const store = Object.assign(memory, {
+    songbookEnabled: true,
+    async getSongbook(id: number) { return songbookReceipt(rows.get(id) ?? readStoredSongbook()); },
+    async saveSongbook(digest: string, revision: number, data: SingerSongbook, operation: string, now: () => number): Promise<SongbookSaveResult> {
+      const caller = await memory.session(digest, now());
+      if (!caller) return { kind: 'unauthorized' };
+      const current = rows.get(caller.id) ?? readStoredSongbook();
+      if (current.operations.includes(operation)) return { kind: 'saved', songbook: songbookReceipt(current) };
+      if (current.revision !== revision) return { kind: 'conflict', songbook: songbookReceipt(current) };
+      const next = advanceSongbook(current, data, operation);
+      rows.set(caller.id, next);
+      return { kind: 'saved', songbook: songbookReceipt(next) };
+    },
+  });
+  const broker = new RelayBroker(new RelayStore(db, { publicOrigin: origin }));
+  const relay = await startQueueRelayService({ port: 0, publicOrigin: origin, owners: [{ id: randomUUID(), tokenSha256: createHash('sha256').update('fixture-owner').digest('hex') }], mobileEnabled: true,
+    broker, staticHandler: async () => false, mobileAccounts: new MobileAccounts(store, async () => {}), closeDependencies: () => db.close() });
+  const password = 'a synthetic fixture password';
+  const atRelay = (path: string, init: RequestInit = {}) => new Promise<Response>((resolve, reject) => {
+    const headers = new Headers(init.headers);
+    headers.set('Host', 'queue.example.test');
+    const body = typeof init.body === 'string' ? init.body : undefined;
+    if (body !== undefined) headers.set('Content-Length', String(Buffer.byteLength(body)));
+    const outgoing = request({ host: '127.0.0.1', port: relay.port, path, method: init.method ?? 'GET',
+      headers: Object.fromEntries(headers), signal: init.signal ?? undefined }, response => {
+      const chunks: Buffer[] = [];
+      response.on('data', part => chunks.push(part)).on('error', reject).on('end', () =>
+        resolve(new Response(Buffer.concat(chunks), { status: response.statusCode,
+          headers: { 'Content-Type': response.headers['content-type'] ?? '' } })));
+    });
+    outgoing.on('error', reject).end(body);
+  });
+  const relayFetch: typeof fetch = (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, INTERNET_QUEUE_ORIGIN);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('Origin'), INTERNET_QUEUE_ORIGIN);
+    headers.set('Origin', origin);
+    return atRelay(url.pathname, { ...init, headers });
+  };
+  const mobile = async (action: string, token?: string, data?: object) => {
+    const result = await atRelay('/v1/mobile/account/' + action, {
+      method: data ? 'POST' : 'GET', headers: {
+        Origin: 'capacitor://localhost', 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }),
+      }, ...(data && { body: JSON.stringify(data) }),
+    });
+    const payload = await result.json();
+    assert.equal(result.status, 200, String(payload.error ?? action));
+    return payload;
+  };
+  let remembered: { token: string; accountScope: string } | null = null;
+  const vault = {
+    async load() { return remembered; },
+    async save(value: { token: string; accountScope: string }) { remembered = value; return true; },
+    async clear(scope?: string) { if (scope === undefined || remembered?.accountScope === scope) remembered = null; },
+  };
+  const desktop = new DesktopSongbook(vault, relayFetch);
+  try {
+    const first = await mobile('password/register', undefined, { email: 'first@example.test', name: 'First Singer', password });
+    const second = await mobile('password/register', undefined, { email: 'second@example.test', name: 'Second Singer', password });
+    await mobile('username', first.token, { username: 'first-singer' });
+    await desktop.signIn({ identifier: 'first-singer', password, remember: true });
+    assert.deepEqual(desktop.status(), { signedIn: true, synced: true, playlistCount: 0 });
+    const data = applySongbookOperation(EMPTY_SONGBOOK, { type: 'playlist', action: { type: 'create-playlist', playlistId: 'friday',
+      name: 'Friday Favorites', recording: { title: 'Practice Song', artist: 'Example', source: 'youtube', recordingKey: 'youtube:ABCDEFGHIJK' } } }, 'First Singer');
+    const operation = { operationId: randomUUID(), expectedRevision: 0, data };
+    assert.deepEqual(await mobile('songbook', first.token, operation), await mobile('songbook', first.token, operation));
+    assert.equal((await mobile('songbook', first.token)).data.playlists[0].recordings.length, 1);
+    await desktop.refresh();
+    // A second desktop process restores the same authenticated account using its own remembered bearer.
+    const restored = new DesktopSongbook(vault, relayFetch);
+    await restored.refresh();
+    const view = restored.view([{ id: 'exact-local-entry', title: 'Practice Song', artist: 'Example', rating: 'clean',
+      source: { provider: 'youtube', videoId: 'ABCDEFGHIJK' } }]);
+    assert.equal(view.state, 'ready');
+    assert.deepEqual(view.playlists[0].tracks, [{ title: 'Practice Song', artist: 'Example', source: 'youtube', versionId: 'exact-local-entry' }]);
+    assert.doesNotMatch(JSON.stringify(view), /first@example|synthetic fixture password|youtube:ABCDEFGHIJK|accountScope/);
+    await restored.signOut();
+    assert.equal(restored.view().state, 'signed-out');
+    assert.equal(remembered, null);
+    await restored.signIn({ identifier: 'second@example.test', password, remember: false });
+    assert.equal(restored.status().playlistCount, 0);
+    assert.equal((await mobile('songbook', second.token)).data.playlists.length, 0);
+    assert.equal((await mobile('songbook', first.token)).data.playlists.length, 1);
+  } finally { await relay.stop(); }
 });

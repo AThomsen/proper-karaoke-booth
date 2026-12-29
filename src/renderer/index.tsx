@@ -40,8 +40,9 @@ import type { MissingSongRequest, MissingSongReview, MissingSongStatus } from '.
 import { KJ_PICKS_ID, type CollectionsAction, type CollectionsSnapshot, type KjDiscoverySelection } from '../domain/collections';
 import { Icon } from './Icon';
 import { CollectionsPanel, type CollectionView, type CollectionSingerTarget } from './CollectionsPanel';
+import type { DesktopSongbookBridge, DesktopSongbookTrack } from '../domain/desktop-songbook';
 import { initialDiscoverView } from './DiscoverPanel';
-import { sourceForVersion } from '../domain/source-visibility';
+import { sourceForVersion, sourceIsVisible } from '../domain/source-visibility';
 import { PlaybackTimeline } from './PlaybackTimeline';
 import { HostNotice, type NoticeTone } from './HostNotice';
 import { AudioOutputNotice } from './AudioOutputNotice';
@@ -203,6 +204,9 @@ declare global {
       restoreShow: () => Promise<RestoreResult>;
       retryBackupCleanup: () => Promise<BackupResult>;
       getCollections: () => Promise<CollectionsSnapshot>;
+      desktopSongbookRefresh: DesktopSongbookBridge['desktopSongbookRefresh'];
+      desktopSongbookSignIn: DesktopSongbookBridge['desktopSongbookSignIn'];
+      desktopSongbookSignOut: DesktopSongbookBridge['desktopSongbookSignOut'];
       saveDiscoveredKjPick: (input: KjDiscoverySelection) => Promise<CollectionsSnapshot>;
       exportPlaylist: (id: string) => Promise<PlaylistExportResult>;
       previewPlaylist: () => Promise<PlaylistPreviewResult>;
@@ -895,6 +899,18 @@ function App() {
     setRevealedLibraryId(id);
     navigateWorkspace('library');
   };
+  const songbookVersion = (id: string) => versions.find(version => version.id === id &&
+    !missingLocalMedia.has(id) && sourceIsVisible(version, settings.sourceVisibility));
+  const openSongbookTrack = (track: DesktopSongbookTrack, _trigger: HTMLButtonElement) => {
+    if (track.versionId && songbookVersion(track.versionId)) { selectLibraryVersion(track.versionId); return; }
+    clearLibraryBrowse();
+    setLibraryTagFilter('');
+    setLibraryFilter('all');
+    setSelectedVersionId('');
+    setRevealedLibraryId('');
+    setSearch(track.title);
+    navigateWorkspace('library');
+  };
   const findLatestTrack = (song: SongResult) => {
     if (song.persisted) { selectLibraryVersion(song.id); return; }
     ++browseIntent.current;
@@ -1425,6 +1441,7 @@ function App() {
       case 'manageFiles': setMediaManagerOpen(true); break;
       case 'removeFolder': void removeLibraryMedia({ kind: 'folder' }); break;
       case 'showSources': navigateWorkspace('sources', true); break;
+      case 'showAccountSongbook': navigateWorkspace('playlists', true); setCollectionView('account-songbook'); break;
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
       case 'queueMoveUp': moveSelectedQueueItem(-1); break;
       case 'queueMoveDown': moveSelectedQueueItem(1); break;
@@ -1764,7 +1781,10 @@ function App() {
           loadMoreLatest={communityLatest.next ? () => void loadLatestCommunity(communityLatest.next!) : undefined} singers={state.singers}
           playlistAvailability={{ show: state, availableVersions: versions, superseded: supersededVersions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
-          selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
+          selectVersion={selectLibraryVersion}
+          accountSongbook={{ bridge: window.tpv, canQueue: id => !!songbookVersion(id), onOpen: openSongbookTrack,
+            onQueue: id => { const version = songbookVersion(id); if (version && !busy) setQueueVersion(version); } }}
+          discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
             openSaved: selectLibraryVersion, openSavedDetails: openHostTrack, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>

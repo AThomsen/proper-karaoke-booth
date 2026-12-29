@@ -24,6 +24,8 @@ Commands persist through the single host authority. Snapshot validation accepts 
 
 ## Duets and group turns
 
+For a playlist saved on your phone, open **Collections → Account Songbook** on the host and sign in with the same KaraBooth account. **Add to Queue** uses a verified match from the host library. With a title-only reference, **Find in Library** lets you choose the version. [Account Songbook](host-workspace.md#account-songbook)
+
 In **Add to Queue**, choose the first singer and use **Add another singer** for up to five more people already in the show. Right-click a waiting turn and choose **Edit Queued Request** to add or remove singers or change the track. Any supported recording can be used. The Duet badge still describes the recording's arrangement.
 
 A group performs the song once. It counts as one queued request for each performer and occupies the first round available to all of them in singer rotation mode. If anyone is away or on hold, the group waits while other ready turns continue. Removing a waiting group turn removes it for everyone. A host can change the lineup before playback.

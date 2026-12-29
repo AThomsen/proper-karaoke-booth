@@ -495,6 +495,11 @@ export class InternetQueueClient {
     this.opening = work;
     try { return await work; } finally { if (this.opening === work) this.opening = undefined; }
   }
+  /** A private reference used to match recordings saved by an admitted guest of this room. */
+  activeSongbookRoomId(): string | undefined {
+    return this.state === 'online' ? this.currentRoom?.roomId : undefined;
+  }
+
   status(): InternetSessionStatus {
     let guests: InternetSessionStatus['guests'] = [];
     if (this.scope && this.state === 'online') { try { guests = this.scope.guests().map(({ singerId, name }) => ({ singerId, name })); } catch {} }

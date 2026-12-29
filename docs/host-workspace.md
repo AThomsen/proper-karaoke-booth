@@ -112,6 +112,14 @@ Drag the separators between the sidebar, library and Host Queue, or between the 
 
 Open **Window → Panels** to show or hide the Navigation Sidebar, Library Explorer, Song Queue, Preview Container or Playback Controls. These choices persist across launches. **Reset Visible Panels** shows all five. **Save Current View** keeps the current panel visibility, sizes, and preview position in a named view. Switch views in **Preferences → Appearance → Workspace layout**. **Find Song** restores the sidebar and library if you hid them.
 
+## Account Songbook
+
+Open **Collections → Account Songbook** or **View → Account Songbook** and sign in with the same email or username and password you use in KaraBooth on your phone. Starred songs and playlists saved to that account appear on the desktop. Click **Refresh** to check for a change immediately, or keep the view open to refresh automatically.
+
+Choose a playlist and use **Add to Queue** when this library has an exact recording. Choose the singer and submit the request through the usual queue dialog. If the exact recording is unavailable or was saved in another room without a portable recording ID, use **Find in Library** and choose the version you want. KaraBooth matches a room-only reference directly only while the same room is active on this host.
+
+Edit account playlists in **My Music** on your phone. Device-only playlists first need **Import Device Playlists** after Account Sync connects. **Singer Playlists** belongs to the local show and is separate from your account. Show saves, exports and guest views do not include your account Songbook. On a shared desktop, leave **Remember on this computer** off and sign out when you finish.
+
 ## Latest Tracks
 
 Open **Collections → Latest Tracks** to browse new recordings by provider, newest first in each group. **Preferences → Library & Sources → Latest Tracks** controls how many calendar days count as new. The default is 30 days. Set the window to 0 to hide new-track badges and clear the view.

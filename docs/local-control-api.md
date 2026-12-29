@@ -118,6 +118,8 @@ Update independently installed CLI packages through their package manager or arc
 
 ```sh
 karabooth-cli library search "Oasis Wonderwall" --limit 20 --json
+karabooth-cli songbook status
+karabooth-cli songbook open
 karabooth-cli singers list --page 0
 karabooth-cli queue add VERSION_ID --singer SINGER_ID --key -2 --tempo 110
 karabooth-cli settings get hostZoom

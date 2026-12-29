@@ -34,7 +34,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
   for (const [top, labels] of [
     ['File', ['Import Files…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Manage Files and Folders…', 'Remove Folder…', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
     ['Edit', ['Find Song', 'Preferences…']],
-    ['View', ['My Sources', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
+    ['View', ['My Sources', 'Account Songbook', 'Discover', 'Refresh Discover Metadata', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
       'Rewind 10 Seconds', 'Forward 10 Seconds', 'Rewind 60 Seconds', 'Forward 60 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
@@ -51,7 +51,7 @@ test('native menus route desktop actions and mark saved View selections', () => 
   for (const label of ['Download Mobile App', 'Download KaraStudio Desktop App'])
     named(resources, label).click!(null as never, null as never, null as never);
   assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'manageFiles', 'removeFolder', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
-    'showSources', 'zoomIn', 'zoomOut', 'resetZoom',
+    'showSources', 'showAccountSongbook', 'showDiscover', 'refreshDiscover', 'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
     'showHostWindow', 'toggleHostFullscreen',
     'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher', 'getMobileApp', 'getKaraStudio']);

@@ -8,16 +8,19 @@ import { sourceIsVisible } from '../domain/source-visibility';
 import type { HistoryExportResult } from '../main/history-export';
 import { PlaylistTransferPanel } from './PlaylistTransferPanel';
 import { ImportedPlaylists } from './ImportedPlaylists';
+import { DesktopSongbookPanel } from './DesktopSongbookPanel';
+import './desktop-songbook.css';
 import { ShowReportsPanel } from './ShowReportsPanel';
 import { DiscoverPanel } from './DiscoverPanel';
 import { Tooltip } from './Tooltip';
 import { Icon } from './Icon';
 import { HostTrackTitle, type OpenHostTrack } from './HostTrackTitle';
 
-export type CollectionView = 'playlists' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
+export type CollectionView = 'playlists' | 'account-songbook' | 'latest' | 'imported' | 'kj' | 'artists' | 'discover' | 'history' | 'reports';
 export type CollectionSingerTarget = { view: 'playlists' | 'history'; singerId: string };
 const collectionViews = [
   ['playlists', 'Singer Playlists', 'Browse and manage playlists saved for individual singers.'],
+  ['account-songbook', 'Account Songbook', 'Open playlists and starred songs from your KaraBooth account.'],
   ['latest', 'Latest Tracks', 'Browse recently added tracks from available sources.'],
   ['imported', 'Imported', 'Organize songs imported from folders and files.'],
   ['kj', 'KJ Picks', 'Curate tracks you recommend for the show.'],
@@ -56,10 +59,11 @@ type Props = {
   selectVersion: (versionId: string) => void;
   onOpenTrack?: OpenHostTrack;
   discover: Omit<React.ComponentProps<typeof DiscoverPanel>, 'busy'>;
+  accountSongbook: Omit<React.ComponentProps<typeof DesktopSongbookPanel>, 'busy'>;
 };
 
 /** Host-managed lists are tied to local singer IDs. No account or sharing is implied. */
-export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, playlistAvailability, selectedVersionId, busy, mutate, refreshCollections, selectVersion, onOpenTrack, discover }: Props) {
+export function CollectionsPanel({ view, singerTarget, setView, data, latest, latestLoading, latestError, onLatestVisibility, loadMoreLatest, findLatestTrack, singers, playlistAvailability, selectedVersionId, busy, mutate, refreshCollections, selectVersion, onOpenTrack, accountSongbook, discover }: Props) {
   const versions = playlistAvailability.availableVersions;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -193,6 +197,7 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
         <button type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>
       </Tooltip>)}
     </nav>
+    {view === 'account-songbook' && <DesktopSongbookPanel {...accountSongbook} busy={busy} />}
     {view === 'latest' && <section aria-label="Latest Tracks">
       {latestLoading && <p role="status">Checking recent tracks…</p>}
       {latestError && <p role="alert">{latestError}</p>}

@@ -24,6 +24,7 @@ import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
+import { DesktopSongbook, desktopSongbookVault } from './desktop-songbook';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
 import { metadataForImport } from '../domain/metadata';
 import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
@@ -237,6 +238,12 @@ let displayFullscreen: DisplayFullscreen | null = null;
 let displayId: number | null = null;
 let displayOutputIds = new Set<number>();
 let store: Store<ShowState>;
+let desktopSongbook: DesktopSongbook;
+function hostSongbookView() {
+  if (!desktopSongbook.status().signedIn) return desktopSongbook.view();
+  return desktopSongbook.view(visibleVersions(state, settings).filter(version => sourceIsVisible(version, settings.sourceVisibility)),
+    store.mediaFingerprints(), internetQueue?.activeSongbookRoomId());
+}
 let trackAdjustments: TrackAdjustments;
 let localShowPresence: LocalShowPresence | undefined;
 let localShowPresenceConsent: LocalShowPresenceConsent;
@@ -2787,6 +2794,14 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
 async function executeDesktopOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   switch (command.operation) {
+    case 'songbook.status':
+      await desktopSongbook.refresh();
+      signal.throwIfAborted();
+      return desktopSongbook.status();
+    case 'songbook.open':
+      if (workspaceMenuContext.modal) throw new ControlError('busy', 'Complete the pending desktop action first.');
+      dispatchHostAction('showAccountSongbook');
+      return { opened: true };
     case 'controller.status': return { available: !!remoteController?.liveUrl && !endShowActive() };
     case 'resources.mobile': case 'resources.studio':
       await shell.openExternal(command.operation === 'resources.mobile' ? new URL('#mobile', boothReleasePage).href : studioReleasePage);
@@ -4349,6 +4364,7 @@ else {
   const openingStore = await Store.openForHost(join(app.getPath('userData'), 'show.sqlite'));
   if (shuttingDown) { openingStore.close(); return; }
   store = openingStore;
+  desktopSongbook = new DesktopSongbook(desktopSongbookVault(join(app.getPath('userData'), 'desktop-songbook-session.vault')));
   hostRatings = new HostSongRatings(store, () => {
     const connection = ratingsConnection(), path = ratingConfigFile();
     return {
@@ -5037,6 +5053,24 @@ else {
   ipcMain.handle('host:reveal-video-cache', async event => {
     guardHost(event.sender.id);
     await openCacheFolder(videoCacheDirectory());
+  });
+  ipcMain.handle('host:desktop-songbook-refresh', async event => {
+    guardHost(event.sender.id);
+    await desktopSongbook.refresh();
+    guardHost(event.sender.id);
+    return hostSongbookView();
+  });
+  ipcMain.handle('host:desktop-songbook-sign-in', async (event, input: unknown) => {
+    guardHost(event.sender.id);
+    await desktopSongbook.signIn(input);
+    guardHost(event.sender.id);
+    return hostSongbookView();
+  });
+  ipcMain.handle('host:desktop-songbook-sign-out', async event => {
+    guardHost(event.sender.id);
+    await desktopSongbook.signOut();
+    guardHost(event.sender.id);
+    return desktopSongbook.view();
   });
   ipcMain.handle('host:get-collections', event => { guardHost(event.sender.id); return store.collections.snapshot(); });
   ipcMain.handle('host:save-discovered-kj-pick', (event, input: unknown) => { guardHost(event.sender.id); return saveDiscoveredKjPick(input); });

@@ -180,6 +180,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   ] });
   result.push({ label: 'View', submenu: [
     { label: 'My Sources', enabled: fileEnabled, click: () => dispatch('showSources') },
+    { label: 'Account Songbook', enabled: fileEnabled, click: () => dispatch('showAccountSongbook') },
     { label: 'Discover', enabled: fileEnabled, click: () => dispatch('showDiscover') },
     { label: 'Refresh Discover Metadata', enabled: fileEnabled, click: () => dispatch('refreshDiscover') },
     { type: 'separator' },

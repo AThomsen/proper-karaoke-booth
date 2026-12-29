@@ -52,6 +52,10 @@ export const grammar: Command = {
       refresh: leaf('Refresh Discover and match library songs on the host.'),
       search: { ...leaf('Search saved tracks and their recording formats, or continue with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
     } },
+    songbook: { summary: 'Open the private Account Songbook on the desktop or check its sync status.', defaultAction: 'status', commands: {
+      status: leaf('Refresh the connected account and report whether the Songbook is synced.'),
+      open: leaf('Open Collections → Account Songbook. Sign in on the desktop.'),
+    } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
       list: leaf('List pending and upcoming requests with IDs.'),
       add: leaf('Request a saved track. Leave out the singer to stage an unassigned request.', 'VERSION_ID [--singer ID] [--with ID,ID] [--co-singer ID] [--key SEMITONES] [--tempo PERCENT]', [1, 1], [...singerFlags, flag(['--key'], []), flag(['--tempo'], [])], 'queue add version-123'),
