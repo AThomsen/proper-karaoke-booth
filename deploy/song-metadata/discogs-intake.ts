@@ -114,13 +114,19 @@ async function replaceJSON(path: string, value: unknown) {
 }
 
 /** An actual clean-group UID switch proves the service can traverse and read each sealed file. No credentials or network. */
+export function validDiscoverReadProofIdentity(value: unknown, worker: Worker): boolean {
+  return object(value) && value.uid === worker.uid && value.gid === worker.gid &&
+    Array.isArray(value.groups) && value.groups.length === 1 && value.groups[0] === worker.gid &&
+    object(value.capabilities) && keys(value.capabilities, ['CapEff', 'CapPrm', 'CapAmb']) &&
+    Object.values(value.capabilities).every(mask => mask === '0000000000000000');
+}
 export async function proveDiscoverReadAccess(files: readonly { path: string; sha256: string; bytes: number }[], worker: Worker,
   options: { signal?: AbortSignal; timeoutMs?: number; /** In-process fixture observer, never exposed by the fixed CLI. */ onReady?: (pid: number) => void } = {}) {
   if (process.getuid?.() !== 0 || !int(worker.uid, 1, 0xffffffff) || !int(worker.gid, 1, 0xffffffff) || !files.length || files.length > 60000 ||
       files.some(file => !canonicalPath(file.path) || !sha(file.sha256) || !int(file.bytes, 1, 128 * MiB)) || !int(options.timeoutMs ?? 30000, 1, 30000)) fail('INVALID_WORKER');
   const input = JSON.stringify(files);
   if (Buffer.byteLength(input) > 16 * MiB || options.signal?.aborted) fail('WORKER_READ_DENIED');
-  const program = `const fs=require('node:fs'),crypto=require('node:crypto');process.setgroups([]);process.setgid(Number(process.argv[1]));process.setuid(Number(process.argv[2]));const identity=()=>({uid:process.getuid(),gid:process.getgid(),groups:process.getgroups()});process.stdout.write(JSON.stringify({phase:'ready',...identity()})+'\\n');let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>{input+=x;if(input.length>16*1024*1024)process.exit(2)});process.stdin.on('end',()=>{try{const files=JSON.parse(input);for(const f of files){const fd=fs.openSync(f.path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{const a=fs.fstatSync(fd);if(!a.isFile()||a.size!==f.bytes||a.nlink!==1)throw Error();const h=crypto.createHash('sha256'),b=Buffer.alloc(1048576);let n,total=0;while((n=fs.readSync(fd,b,0,b.length,null))){total+=n;if(total>f.bytes)throw Error();h.update(b.subarray(0,n))}const z=fs.fstatSync(fd);if(total!==f.bytes||h.digest('hex')!==f.sha256||a.ino!==z.ino||a.dev!==z.dev||a.size!==z.size||a.mtimeMs!==z.mtimeMs||a.ctimeMs!==z.ctimeMs)throw Error()}finally{fs.closeSync(fd)}}process.stdout.write(JSON.stringify({phase:'complete',...identity(),files:files.length})+'\\n')}catch{process.exitCode=1}})`;
+  const program = `const fs=require('node:fs'),crypto=require('node:crypto');process.setgroups([]);process.setgid(Number(process.argv[1]));process.setuid(Number(process.argv[2]));const capabilities=()=>{const status=fs.readFileSync('/proc/self/status','utf8'),caps={};for(const name of ['CapEff','CapPrm','CapAmb']){const rows=[...status.matchAll(new RegExp('^'+name+':\\\\s+([0-9a-f]{16})$','gm'))];if(rows.length!==1||rows[0][1]!=='0000000000000000')process.exit(3);caps[name]=rows[0][1]}return caps};const identity=()=>({uid:process.getuid(),gid:process.getgid(),groups:process.getgroups(),capabilities:capabilities()});process.stdout.write(JSON.stringify({phase:'ready',...identity()})+'\\n');let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>{input+=x;if(input.length>16*1024*1024)process.exit(2)});process.stdin.on('end',()=>{try{const files=JSON.parse(input);for(const f of files){const fd=fs.openSync(f.path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);try{const a=fs.fstatSync(fd);if(!a.isFile()||a.size!==f.bytes||a.nlink!==1)throw Error();const h=crypto.createHash('sha256'),b=Buffer.alloc(1048576);let n,total=0;while((n=fs.readSync(fd,b,0,b.length,null))){total+=n;if(total>f.bytes)throw Error();h.update(b.subarray(0,n))}const z=fs.fstatSync(fd);if(total!==f.bytes||h.digest('hex')!==f.sha256||a.ino!==z.ino||a.dev!==z.dev||a.size!==z.size||a.mtimeMs!==z.mtimeMs||a.ctimeMs!==z.ctimeMs)throw Error()}finally{fs.closeSync(fd)}}process.stdout.write(JSON.stringify({phase:'complete',...identity(),files:files.length})+'\\n')}catch{process.exitCode=1}})`;
   await new Promise<void>((accept, reject) => {
     const child = spawn(process.execPath, ['--input-type=commonjs', '-e', program, String(worker.gid), String(worker.uid)],
       { env: { LANG: 'C.UTF-8', TZ: 'UTC' }, cwd: '/', stdio: ['pipe', 'pipe', 'ignore'], killSignal: 'SIGKILL' });
@@ -128,8 +134,7 @@ export async function proveDiscoverReadAccess(files: readonly { path: string; sh
     // CAP_KILL is required after the child drops UID. Never settle until close has reaped it.
     const cancel = () => { if (failed) return; failed = true; if (child.pid && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); };
     const timer = setTimeout(cancel, options.timeoutMs ?? 30000);
-    const identity = (value: unknown) => object(value) && value.uid === worker.uid && value.gid === worker.gid &&
-      Array.isArray(value.groups) && value.groups.length === 1 && value.groups[0] === worker.gid;
+    const identity = (value: unknown) => validDiscoverReadProofIdentity(value, worker);
     options.signal?.addEventListener('abort', cancel, { once: true });
     if (options.signal?.aborted) cancel();
     child.stdout.on('data', (data: Buffer) => {

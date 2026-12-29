@@ -29,6 +29,18 @@ def config(mount='/mnt/TPV-App-Storage'):
             'catalogRevision': '37', 'mountUuid': '00000000-0000-0000-0000-000000000000', 'nodeSha256': 'c'*64, 'extractorSha256': 'd'*64}
 
 class PureTests(unittest.TestCase):
+    def test_parser_identity_requires_exact_actor_no_groups_zero_caps_and_no_new_privileges(self):
+        worker=SimpleNamespace(pw_uid=1234,pw_gid=1235)
+        data=b'CapEff:\t0000000000000000\nCapPrm:\t0000000000000000\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\n'
+        def check(value=data,uid=1234,gid=1235,groups=None):
+            with patch.object(os,'getuid',return_value=uid),patch.object(os,'geteuid',return_value=uid),patch.object(os,'getgid',return_value=gid),patch.object(os,'getegid',return_value=gid),patch.object(os,'getgroups',return_value=groups or []),patch('builtins.open',return_value=io.BytesIO(value)):
+                job.assert_parser_identity(worker)
+        check()
+        for key in [b'CapEff',b'CapPrm',b'CapAmb']:
+            with self.assertRaises(job.JobError):check(data.replace(key+b':\t0000000000000000',key+b':\t0000000000000001'))
+            with self.assertRaises(job.JobError):check(data.replace(key+b':\t0000000000000000\n',b''))
+        for changed in [{'uid':1236},{'gid':1236},{'groups':[1235]},{'value':data.replace(b'NoNewPrivs:\t1',b'NoNewPrivs:\t0')}]:
+            with self.assertRaises(job.JobError):check(**changed)
     def test_closed_config_rejects_unknown_bool_bounds_and_unsafe_paths(self):
         self.assertEqual(job.parse_config(config()), config())
         for key, value in [('extra', 'secret'), ('version', True), ('attempt', 0), ('gzipBytes', 17*job.GIB), ('catalogBytes', job.MAX_CATALOG_BYTES+1),

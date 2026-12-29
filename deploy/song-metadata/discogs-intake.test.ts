@@ -6,7 +6,7 @@ import { chmod, chown, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, sym
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { extractDiscogsBulk, type DiscogsBulkResult } from './discogs-bulk';
-import { intakeDiscogsResult, proveDiscoverReadAccess } from './discogs-intake';
+import { intakeDiscogsResult, proveDiscoverReadAccess, validDiscoverReadProofIdentity } from './discogs-intake';
 import { acquireKernelFileLock } from './operator-file-lock';
 import { fullDiscoverProjection } from './discover-projection';
 import { createDiscoverPublication } from './discover-shards';
@@ -24,6 +24,18 @@ const canonical = (value: unknown): Buffer => {
   return Buffer.from(JSON.stringify(sorted(value)).replace(/[^\x00-\x7f]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')) + '\n');
 };
 const frozen = { revision: '1', catalog: [], bindings: [], facts: [], popularity: [] };
+test('read-proof identity requires exact zero effective, permitted and ambient capability masks', () => {
+  const value = { uid: worker.uid, gid: worker.gid, groups: [worker.gid],
+    capabilities: { CapEff: '0000000000000000', CapPrm: '0000000000000000', CapAmb: '0000000000000000' } };
+  assert.equal(validDiscoverReadProofIdentity(value, worker), true);
+  for (const name of ['CapEff', 'CapPrm', 'CapAmb'] as const) {
+    assert.equal(validDiscoverReadProofIdentity({ ...value, capabilities: { ...value.capabilities, [name]: '0000000000000001' } }, worker), false);
+    const missing: Record<string, string> = { ...value.capabilities }; delete missing[name];
+    assert.equal(validDiscoverReadProofIdentity({ ...value, capabilities: missing }, worker), false);
+  }
+  assert.equal(validDiscoverReadProofIdentity({ ...value, capabilities: { ...value.capabilities, CapBnd: '00000000000000eb' } }, worker), false);
+  assert.equal(validDiscoverReadProofIdentity({ ...value, groups: [0, worker.gid] }, worker), false);
+});
 async function fixture(t: TestContext) {
   const root = await mkdtemp('/run/tpv-discogs-intake-qa-'); await chmod(root, 0o711);
   t.after(() => rm(root, { recursive: true, force: true }));

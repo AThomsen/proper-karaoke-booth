@@ -5,7 +5,7 @@ ConditionPathExists=!/var/lib/tpv-discogs-extract/intake-closed.json
 
 [Service]
 Type=oneshot
-User=root
+# Default root preserves the exact audited supervisor capabilities on systemd 255.
 Group=root
 UMask=0077
 StateDirectory=tpv-discogs-extract

@@ -34,6 +34,13 @@ to the final root-sealed metadata file.
 
 The supervisor stays root to open the pinned private archive, acquire a kernel
 lock, drop the parser's supplementary groups/GID/UID and seal a verified result.
+Both units intentionally use systemd's default root identity without an explicit
+`User=root`: on the validated systemd 255 sandbox the explicit setting reduced
+the live capability set despite the same bounding set. No ambient capability
+is added. After dropping identity, the parser must prove exact UID/GID, empty
+supplementary groups, zero effective/permitted/ambient capabilities and active
+no-new-privileges before XML execution. The bounded intake read helper likewise
+proves zero capabilities before it can receive or read a file list.
 It never decompresses or parses XML. It passes an existing read-only gzip file
 descriptor as stdin; no chmod, ownership or ACL change is made to that source.
 The child environment contains only PATH, locale, timezone, `/nonexistent` HOME
