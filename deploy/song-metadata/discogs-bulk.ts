@@ -168,11 +168,22 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
   const stack: string[] = [];
   let release: Release | undefined, activeArtist: Artist | undefined;
   let capture: { path: string; value: string; receive: (value: string) => void; max: number } | undefined;
-  let pendingCharacters = 0, rootSeen = false;
-  const event = () => { pendingCharacters = 0; };
+  let submittedCharacters = 0, eventPosition = 0, pendingCommentEnd = 0, rootSeen = false, closingParser = false;
+  let activePart = '', activePartStart = 0;
+  const tokenLimit = () => new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs XML token exceeds its bound.', 'xml-token');
+  const completedComment = (position: number) => {
+    if (pendingCommentEnd && position >= pendingCommentEnd) { eventPosition = pendingCommentEnd; pendingCommentEnd = 0; }
+  };
+  const event = (position = closingParser ? submittedCharacters : parser.position) => {
+    completedComment(position);
+    if (!Number.isSafeInteger(position) || position < eventPosition || position > submittedCharacters)
+      throw new DiscogsBulkError('INTERNAL', 'Discogs XML event position is invalid.');
+    if (position - eventPosition > limits.maxPendingXmlCharacters) throw tokenLimit();
+    eventPosition = position;
+  };
   const invalid = (reason = 'invalid-release') => { if (release) release.invalid ??= reason; capture = undefined; };
-  const boundedRelease = () => {
-    if (release && parser.position - release.start > limits.maxReleaseCharacters) invalid('oversized-release');
+  const boundedRelease = (position = closingParser ? submittedCharacters : parser.position) => {
+    if (release && position - release.start > limits.maxReleaseCharacters) invalid('oversized-release');
   };
   const leaf = (path: string, receive: (value: string) => void, max = 500) => { capture = { path, value: '', receive, max }; };
   parser.on('error', () => { throw new DiscogsBulkError('INVALID_XML', 'Invalid Discogs XML.'); });
@@ -181,7 +192,13 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
   parser.on('xmldecl', declaration => {
     event(); if (declaration.version !== '1.0' || declaration.encoding && !/^utf-?8$/i.test(declaration.encoding)) throw new DiscogsBulkError('INVALID_XML', 'Discogs XML must be UTF-8 XML 1.0.');
   });
-  parser.on('comment', event);
+  parser.on('comment', () => {
+    // Saxes emits a comment at the second '-' in '-->', before consuming '>'.
+    // Charge the entire comment now, but defer its boundary until '>' is read.
+    const position = parser.position; completedComment(position);
+    if (position + 1 - eventPosition > limits.maxPendingXmlCharacters) throw tokenLimit();
+    pendingCommentEnd = position + 1;
+  });
   parser.on('opentag', tag => {
     event(); if (capture) invalid();
     stack.push(tag.name);
@@ -224,13 +241,17 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
       if (value.split(',').some(role => /^(?:featuring|with)(?:$|[\s\[])/i.test(role.trim()))) invalid('ambiguous-artist');
     });
   });
-  const characters = (value: string) => {
-    event(); boundedRelease();
+  const characters = (value: string, fromText = false) => {
+    const position = closingParser ? submittedCharacters : parser.position;
+    // Saxes emits text after consuming the next '<'. That delimiter belongs
+    // to the following markup token and must not disappear from its budget.
+    const nextMarkup = fromText && activePart[position - activePartStart - 1] === '<';
+    event(position - (nextMarkup ? 1 : 0)); boundedRelease(position);
     if (!capture || release?.invalid) return;
     if (capture.value.length + value.length > capture.max) { invalid('oversized-field'); return; }
     capture.value += value;
   };
-  parser.on('text', characters); parser.on('cdata', characters);
+  parser.on('text', value => characters(value, true)); parser.on('cdata', value => characters(value));
   parser.on('closetag', () => {
     event(); boundedRelease(); const path = stack.join('/');
     if (capture?.path === path) {
@@ -248,10 +269,22 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const feed = (value: string) => {
     const size = Math.max(1, Math.min(64 * 1024, Math.floor(limits.maxPendingXmlCharacters / 2)));
-    for (let offset = 0; offset < value.length; offset += size) {
-      const part = value.slice(offset, offset + size);
-      if (pendingCharacters + part.length > limits.maxPendingXmlCharacters) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs XML token exceeds its bound.', 'xml-token');
-      pendingCharacters += part.length; parser.write(part); boundedRelease();
+    for (let offset = 0; offset < value.length;) {
+      const remaining = limits.maxPendingXmlCharacters - (submittedCharacters - eventPosition);
+      if (remaining < 0) throw tokenLimit();
+      // At zero, one code unit can close a token (notably '<' after text).
+      // If it does not emit a boundary, the immediate post-write check fails.
+      const length = Math.min(size, remaining || 1, value.length - offset);
+      activePart = value.slice(offset, offset + length); activePartStart = submittedCharacters;
+      submittedCharacters += activePart.length;
+      parser.write(activePart);
+      const commentEnd = pendingCommentEnd - activePartStart - 1;
+      if (commentEnd >= 0 && activePart[commentEnd] === '>') completedComment(submittedCharacters);
+      if (submittedCharacters - eventPosition > limits.maxPendingXmlCharacters) throw tokenLimit();
+      // parser.position after write includes Saxes' retained local index.
+      // Submitted UTF-16 length also accounts for a carried CR/high surrogate.
+      boundedRelease(submittedCharacters);
+      offset += activePart.length; activePart = '';
     }
   };
   const hash = createHash('sha256');
@@ -281,7 +314,7 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
   }
   stopped(options.signal);
   progress();
-  try { feed(decoder.decode()); parser.close(); }
+  try { feed(decoder.decode()); closingParser = true; parser.close(); closingParser = false; }
   catch (error) { throw error instanceof DiscogsBulkError ? error : new DiscogsBulkError('INVALID_XML', 'Discogs XML must be valid UTF-8.'); }
   if (!rootSeen || release || stack.length) throw new DiscogsBulkError('INVALID_XML', 'Incomplete Discogs XML.');
   if (hash.digest('hex') !== provenance.sha256 || provenance.compressedBytes !== undefined && compressedBytes !== provenance.compressedBytes)
