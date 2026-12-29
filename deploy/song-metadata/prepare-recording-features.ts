@@ -1,6 +1,6 @@
+import { isOperatorEntrypoint } from './operator-entrypoint';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
 import { parseManifest, type EnrichmentRecord, type EnrichmentSource, type Manifest } from './enrichment-model';
 
 const userAgent = 'KaraBoothMetadata/1.0 (https://github.com/thepropervolume/proper-karaoke-booth; hello@thepropervolume.com)';
@@ -102,5 +102,5 @@ async function main() {
   console.log(JSON.stringify({ source, requested: selected.length, returned: records.length, nextOffset: next }));
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+if (isOperatorEntrypoint(import.meta.url, 'prepare-recording-features'))
   main().catch(error => { console.error(error.message); process.exitCode = 1; });

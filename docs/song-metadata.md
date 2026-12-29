@@ -154,7 +154,7 @@ node --import tsx deploy/song-metadata/prepare-recording-features.ts acousticbra
 node --import tsx deploy/song-metadata/prepare-recording-features.ts listenbrainz selected-mbids.json listens-evidence.json
 ```
 
-Use a read-only metadata account to generate the Discover snapshot. The exporter selects current Karaoke Nerds videos with confirmed, publishable relationships and accepted, unexpired, publishable metadata. Conflicting original recordings suppress original BPM, key and popularity at song level. ListenBrainz counts describe one recording. Inspect the generated snapshot before serving it at `https://apps.thepropervolume.com/v1/catalog/discover-v1.json` as JSON. KaraBooth consumes that fixed path over HTTPS and passes the selected video to the existing queue service.
+The legacy exporter uses a read-only metadata account and selects confirmed, publishable relationships and accepted, unexpired facts. Conflicting original recordings suppress original BPM, key and popularity at song level. ListenBrainz counts describe one recording. `https://apps.thepropervolume.com/v1/catalog/discover-v1.json` remains the compatible legacy snapshot; its original limits cannot contain the complete current community catalog. Preserve its installed bytes during the manifest rollout below. Selecting a karaoke video still uses the existing queue service.
 
 ```sh
 node --import tsx deploy/song-metadata/export-discover.ts discover-v1.json
@@ -162,3 +162,61 @@ node --import tsx --test deploy/song-metadata/enrichment.test.ts
 ```
 
 Repeat the seed and source passes as the catalog changes. Add catalog providers under their own namespaces with exact provider identifiers and reviewed reuse terms. Local **Most sung here** uses completed performances from the last 90 days against known video IDs. The host's history stays on the desktop.
+
+## Complete Discover editions and public classification catch-up
+
+The new fixed entry point is `https://apps.thepropervolume.com/v1/catalog/discover-manifest-v1.json`. It describes one complete public edition using `version:1`, an independent SHA-256 `metadataRevision`, decimal-string `catalogRevision`, UTC `generatedAt`, `parts:[{file,sha256,bytes}]`, and `coverage:{songs,recordings,genres,styles,moods,unclassified}`. Each file is named `discover-<its-full-byte-sha256>.json` beside the manifest. Every part independently passes the existing version-1 Discover validator. Bounds are 64 parts, 4 MiB per part, 128 MiB combined, and 250,000 song display groups and recordings in aggregate. Classification counts describe song groups with a nonempty field, not assertion counts or recording versions. Matching catalog credits creates a display group, not proof of one composition or recording identity. Large groups split deterministically at 100 recordings.
+
+On December 29, 2026 the read-only catalog projection at revision 37 contained 65,606 versions and projected to 61,576 display groups. The complete un-enriched baseline required five parts totalling 18,280,021 bytes. These are dated measurements, not a live coverage promise. The older metadata seed and its small reviewed snapshot were independently at revision 16. Advancing the public projection never silently promotes a database candidate or changes that evidence seed.
+
+Each nonempty inferred field carries `metadataEvidence` with a `basis`, `source`, and up to four public typed IDs. Reviewed facts retain their scope and precedence. An exact public title/artist credit can convey classification without binding database identities. Artist-wide evidence is explicitly `artist-fallback`, release evidence is `release-context`, and positive AcousticBrainz mood output is `model-estimate`. A karaoke cover can differ from its reference artist, release or original recording. Unknown and ambiguous data stay unknown; no artist mood, lyrics, audio, private path or host library is uploaded or inferred.
+
+Supported evidence policies are:
+
+- Wikidata CC0 structured P136 labels and observed P279 ancestry. Resolve an exact public English artist label/alias to one QID and MusicBrainz artist ID; ambiguity suppresses the fallback. Broad genres and more specific styles follow the documented observed graph, with no substring or artist-name guesses. Optional exact song/performer queries remain separate. [Wikidata licensing](https://www.wikidata.org/wiki/Wikidata:Licensing), [query API](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API).
+- Official monthly Discogs CC0 release XML, pinned by its official full compressed SHA-256 and byte length. The streaming adapter currently accepts conservative single-track, single-artist, non-compilation release context, preserves supporting release/master IDs, and suppresses conflicting credits or labels. It does not assert recording identity or moods. The full scan can take hours; it is a separate bounded refinement, not a raw catalog refresh. [Official bulk downloads and CC0 declaration](https://data.discogs.com/).
+- AcousticBrainz historical CC0 high-level model output against unambiguous normalized public credits in a separately pinned MusicBrainz CC0 core cache. Only positive mood classes with probability at least 0.65 are used; `not_*`, missing, ambiguous and unsupported values are excluded. These are reference-recording estimates, not measurements of karaoke arrangements. The project stopped accepting new submissions, so coverage is intrinsically incomplete. [API contract](https://acousticbrainz.readthedocs.io/api.html), [archive limitations](https://acousticbrainz.org/download).
+
+The optional root-level `artistReferences` in a part contains only `{artist,genres,styles?,metadataEvidence}`. Each nonempty genre/style field has `artist-fallback` evidence from Wikidata or Discogs and typed source IDs. There are at most 100,000 references across the edition; reference-only parts have `songs:[]` and do not inflate manifest coverage. Desktop matches these public artist references to other local songs entirely offline. Local titles, paths and match results never enter the shared edition or requests.
+
+### Build and validate a candidate
+
+Use the fixed loopback private catalog **reader**, not its anonymous rate bucket, to export one consistent current public projection. `catalog-source.ts` follows bounded revision-pinned cursors and returns only public video ID/title/artist/valid brand code. Its bearer file stays owner-only outside Git and is never printed. The reader accepts GET only; this workflow cannot request an upstream refresh. A separate read-only operator export retains only already-reviewed metadata input. Do not give a scheduled job a privileged metadata database profile.
+
+```sh
+node --import tsx deploy/song-metadata/catalog-source.ts "$reader_token_file" current-catalog.json
+node --import tsx deploy/song-metadata/wikidata-catalog-run.ts \
+  --input "$public_catalog" --cache-directory "$private_wikidata_cache" --output "$new_wikidata_result"
+node --import tsx deploy/song-metadata/acousticbrainz-catalog.ts \
+  --input "$public_catalog" --musicbrainz "$public_core_cache" --musicbrainz-sha256 "$core_cache_sha256" \
+  --cache-directory "$private_acoustic_cache" --output "$new_mood_result"
+```
+
+Both provider clients have one paced request lane, bounded response size/time, persisted successful and empty caches, and bounded Retry-After recovery. Wikidata caches expire after 30 days by default (configurable from one hour to 90 days); future-dated caches cannot postpone refresh. Invalid provider schemas stop the build. A temporary outage keeps the previous verified public edition. MusicBrainz community genre assignments remain excluded under the separate noncommercial licence; the core cache contains only permitted IDs, credits and dates.
+
+`discover-build.ts` combines permitted source classifications with reviewed facts and every eligible current public version. `discover-shards.ts` creates canonical content-addressed parts; metadataRevision changes with source content, independently of the raw feed revision. `stageDiscoverPublication` writes only a new private bundle. Verify the exact bundle before promotion:
+
+```sh
+node --import tsx deploy/song-metadata/discover-publish.ts verify "$bundle_root"
+node --import tsx deploy/song-metadata/discover-publish.ts promote \
+  "$bundle_root" /var/lib/tpv-catalog-discover "$private_promotion_receipts" \
+  "$current_manifest_sha256_or_absent" "$candidate_manifest_sha256"
+```
+
+The publisher validates all bytes, evidence, coverage and canonical layout, holds a shared kernel file lock, writes immutable parts first and atomically switches the manifest last. It preserves the legacy snapshot and previous immutable parts. Private rollback receipts live outside the served root. A changed pin, busy lock, unsafe file or unresolved prior intent holds publication. A lost post-commit outcome is **unconfirmed**; do not retry or roll back automatically. Follow the [publisher reconciliation procedure](../deploy/song-metadata/discover-publish.md). No public alias exposes private receipts or caches. Add the narrowly matched [static Apache routes](../deploy/song-metadata/discover-apache.conf) beside the existing legacy route, test the full vhost and use a graceful reload; no relay or raw catalog service restart is needed.
+
+### Scheduled catch-up and rollout gates
+
+The supplied [oneshot service](../deploy/song-metadata/tpv-discover-refresh.service) and [hourly timer](../deploy/song-metadata/tpv-discover-refresh.timer) are installation templates, not evidence of activation. Build the exact reviewed source into `/opt/tpv-discover-refresh/discover-refresh.mjs` as ESM with pinned Node and dependencies. Provision a dedicated nologin `tpv-discover-refresh` identity, root-controlled configuration/input files, private state/caches/receipts, and write authority only over the Discover static root. Verify the real existing reader credential path and install it through systemd `LoadCredential` without transferring or printing its bytes. Keep the service's separate state and promotion receipts on the canonical filesystem, and preserve root-owned runtime/source inputs. Check whole-filesystem backup coverage and restore of static parts plus private receipts before activation.
+
+The root-owned configuration (0640, dedicated service group, protected ancestry) is closed JSON:
+
+```json
+{"version":1,"mode":"stage","stateDirectory":"/var/lib/tpv-discover-refresh","publicDirectory":"/var/lib/tpv-catalog-discover","reviewedInputFile":"/etc/tpv-discover-refresh/reviewed-inputs.json","musicBrainzFile":"/etc/tpv-discover-refresh/musicbrainz-core-cache.json","musicBrainzSha256":"<64 lowercase hex>"}
+```
+
+Use `mode:"stage"` for isolated review; the first candidate places a durable stage hold and cannot loop automatically. `mode:"publish"` requires separately approved installation and real current file/owner/hash checks. `discogsEvidenceFile` may point to one root-controlled verified completed bulk result. `acousticEvidenceFile` may instead supply fixed reviewed mood output; it is mutually exclusive with the pinned core-cache pair. The ordinary worker queries only current public catalog/Wikidata/AcousticBrainz metadata and never the metadata/account databases, Spotify or any host library. The frozen MusicBrainz cache has a dated coverage boundary; refresh that core input through a separately verified official dump/matcher procedure when new recording references are needed.
+
+The worker serializes the entire job, reserves 5 GiB plus candidate/workspace margin, retains durable caches/summary/promotion receipts, and removes only its own completed transient workspace. It never prunes public historical parts. A crash around promotion leaves a durable pending marker and unresolved receipt; all future jobs hold for explicit operator reconciliation, without age-based clearance. Provider failures preserve the current pointer and resumable query cache. Capacity exhaustion also holds the current edition rather than deleting protected history. Review immutable-part storage retention separately; no blind cleanup is installed.
+
+Before enabling the timer, run actual current data through both the old v1 part guards and the new desktop DiscoverCache/DiscoverIndex, including corruption/offline fallback, complete counts, artist references, style/mood evidence and scale measurements. Independently verify public HTTPS MIME/hash/size, private-route denial, unchanged legacy bytes, raw catalog service health, and an isolated restore. Record exact source/data pins and measured coverage; keep Spotify, account features, Live Queue and unrelated release publishing untouched.
