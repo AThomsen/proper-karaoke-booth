@@ -12,9 +12,11 @@ Group=tpv-discover-refresh
 UMask=0077
 StateDirectory=tpv-discover-refresh
 StateDirectoryMode=0700
+RuntimeDirectory=tpv-discover-refresh
+RuntimeDirectoryMode=0700
 # Operator supplies this root-controlled read-only credential path at installation.
 LoadCredential=catalog-reader-token:/etc/tpv-karaoke-catalog/service-token
-ExecStart=/opt/tpv-discover-refresh/node --max-old-space-size=768 /opt/tpv-discover-refresh/discover-refresh.mjs /etc/tpv-discover-refresh/config.json
+ExecStart=/usr/bin/python3 -I /opt/tpv-discover-refresh/discover-start.py
 TimeoutStartSec=3h
 TimeoutStopSec=30s
 Nice=19
