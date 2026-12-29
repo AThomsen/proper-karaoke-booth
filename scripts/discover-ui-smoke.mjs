@@ -1,6 +1,7 @@
 // Run after npm run build. Uses the native host, an isolated show profile,
 // and a synthetic HTTPS response. No provider login, downloads or playback.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,6 +45,11 @@ const songs = [
     recordings: [track('discovery05', 'One Untagged Song')] },
 ];
 
+const fixture = JSON.stringify({ version: 1, catalogRevision: '37', songs });
+const sha256 = createHash('sha256').update(fixture).digest('hex');
+const part = { file: 'discover-' + sha256 + '.json', sha256, bytes: Buffer.byteLength(fixture) };
+const manifest = { version: 1, catalogRevision: '37', metadataRevision: sha256, generatedAt: '2026-12-29T00:00:00Z', parts: [part],
+  coverage: { songs: songs.length, recordings: songs.length + 1, genres: songs.length - 1, styles: songs.length - 1, moods: songs.length - 1, unclassified: 1 } };
 let app;
 try {
   await mkdir(profile, { mode: 0o700 });
@@ -57,8 +63,9 @@ try {
     "const {app,session}=require('electron');",
     'app.setPath("userData",process.env.TPV_QA_PROFILE);app.setAppPath(process.env.TPV_QA_REPO);',
     'globalThis.fetch=async input=>{',
-    '  if(String(input)!=="https://apps.thepropervolume.com/v1/catalog/discover-v1.json")throw new Error("Network disabled for Discover rehearsal");',
-    '  return new Response('+JSON.stringify(JSON.stringify({ version: 1, catalogRevision: '16', songs }))+',{headers:{"content-type":"application/json"}});',
+    '  if(String(input)==="https://apps.thepropervolume.com/v1/catalog/discover-manifest-v1.json")return Response.json('+JSON.stringify(manifest)+');',
+    '  if(String(input)!=="https://apps.thepropervolume.com/v1/catalog/'+part.file+'")throw new Error("Network disabled for Discover rehearsal");',
+    '  return new Response('+JSON.stringify(fixture)+',{headers:{"content-type":"application/json"}});',
     '};',
     'app.whenReady().then(()=>session.defaultSession.webRequest.onBeforeRequest({urls:["http://*/*","https://*/*"]},(_details,done)=>done({cancel:true})));',
     'require(process.env.TPV_QA_ENTRY);',
@@ -77,22 +84,30 @@ try {
   await host.getByRole('button', { name: 'Collections', exact: true }).click();
   await host.getByRole('button', { name: 'Discover', exact: true }).click();
   const discover = host.getByRole('region', { name: 'Discover', exact: true });
+  const settled = async () => {
+    await host.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await waitForHostCondition(host, () => !document.querySelector('.discover-edition button:disabled'));
+  };
   const summary = name => discover.locator('summary').filter({ hasText: new RegExp('^' + name + '$') });
   const sort = discover.getByRole('combobox', { name: 'Sort' });
   const rows = discover.locator('article');
   await discover.getByText('A Clean Take', { exact: true }).waitFor();
   await discover.getByRole('button', { name: /^Pop, / }).click();
+  await settled();
   assert.equal(await rows.count(), 2);
   await summary('Genres').click();
   await discover.getByRole('button', { name: /^Rock, / }).click();
+  await settled();
   assert.equal(await rows.count(), 21);
   await summary('Genres').click();
   await summary('Style and mood').click();
   await discover.getByRole('button', { name: 'Indie', exact: true }).click();
   await discover.getByRole('button', { name: 'Upbeat', exact: true }).click();
   await discover.locator('summary').filter({ hasText: 'Style and mood' }).click();
+  await settled();
   assert.equal(await rows.count(), 3);
   await sort.selectOption('listened');
+  await settled();
   assert.match(await rows.first().innerText(), /900 listeners/);
   await host.evaluate(() => {
     document.querySelector('.main-panel').scrollTop = 0;
@@ -149,6 +164,7 @@ try {
   await discover.getByText('A Clean Take', { exact: true }).waitFor();
   assert.equal(await sort.inputValue(), 'listened');
   assert.equal(await host.evaluate(() => document.activeElement.textContent), '2 recordings');
+  await settled();
   assert.equal(await rows.count(), 3);
   assert.equal(await discover.getByRole('button', { name: 'Remove Rock genre' }).count(), 1);
   assert.equal(await discover.getByRole('button', { name: 'Remove Pop genre' }).count(), 1);
@@ -164,9 +180,12 @@ try {
 
   await discover.getByRole('button', { name: 'Clear filters', exact: true }).click();
   await discover.getByRole('button', { name: 'Unclassified', exact: true }).click();
+  await discover.getByText('One Untagged Song', { exact: true }).waitFor();
+  await waitForHostCondition(host, () => document.querySelectorAll('.discover-song').length === 1);
   assert.equal(await rows.count(), 1);
   await discover.getByRole('button', { name: 'Clear filters', exact: true }).click();
   await sort.selectOption('sung');
+  await settled();
   const rehearsal = discover.getByRole('button', { name: 'Find Rehearsal 06 in Library', exact: true });
   await rehearsal.scrollIntoViewIfNeeded();
   const mainPanel = host.locator('main.main-panel');
@@ -181,6 +200,33 @@ try {
   await window.evaluate(handle => handle.webContents.setZoomFactor(1.4));
   await waitForHostCondition(host, () => innerWidth < 600);
   const enlarged = await measure();
+  await window.evaluate(handle => { handle.webContents.setZoomFactor(1); handle.setContentSize(1366, 940); });
+  await waitForHostCondition(host, () => innerWidth === 1366);
+  await mainPanel.evaluate(panel => { panel.scrollTop = 0; });
+  await summary('Catalog').click();
+  await discover.getByRole('button', { name: 'My library', exact: true }).click();
+  await settled();
+  assert.equal(await rows.count(), 1);
+  await discover.getByText('A Clean Take (Duet)', { exact: true }).waitFor({timeout:4000});
+  await discover.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await settled();
+  if (output) await host.screenshot({ path: join(output, 'desktop-discover-library-night.png') });
+  await discover.getByRole('button', { name: 'My library', exact: true }).click();
+  await settled();
+  await summary('Genres').click();
+  await summary('Style and mood').click();
+  await settled();
+  if (output) await host.screenshot({ path: join(output, 'desktop-discover-catalog-night.png') });
+  await host.getByRole('button', { name: 'Sources', exact: true }).click();
+  const files = host.getByRole('region', {name:'Filesystem',exact:true});
+  await files.getByRole('button',{ name:'Add Folder…' }).waitFor();
+  if (output) await host.screenshot({ path: join(output, 'desktop-sources-files-night.png') });
+  await files.getByRole('button',{ name:'Manage Files and Folders…' }).click();
+  const manager = host.getByRole('dialog', {name:'Manage Library Files and Folders'});
+  await manager.getByRole('button',{ name:/^Folders/ }).click();
+  await manager.getByRole('button',{ name:'Choose Folder to Remove…' }).waitFor();
+  if (output) await host.screenshot({ path: join(output, 'desktop-files-folders-night.png') });
+  await manager.getByRole('button',{ name:'Close' }).click();
   assert.equal(enlarged.transportVisible, true);
   assert.equal(enlarged.horizontalOverflow, false);
   console.log(JSON.stringify({ compactDay, compactNight, enlarged, exactRecording: exactVideo, queueCommitted: true, playback: false, restoredScroll: after }));

@@ -271,7 +271,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
           </div> },
         { title: 'Imported Song Metadata', keywords: 'filename folder templates metadata embedded tag artist track title dj code import extension preview', controls: <>
           <label>Filename and folder templates (1-per-line)<textarea ref={templateInput} rows={4} value={templates} disabled={savePending} onChange={event => editMetadataTemplates(event.target.value)} placeholder={BUILTIN_IMPORT_TEMPLATES.join('\n')} /></label>
-            <p className="muted">New imports use your rules first. Artist – Title mode also recognizes the four built-in patterns. Preview changes to update existing songs.</p>
+            <p className="muted">New imports use the rules above. Leave them blank in Artist – Title mode to use the built-in patterns. Preview changes to update existing songs.</p>
             <button type="button" disabled={savePending} onClick={() => editMetadataTemplates(BUILTIN_IMPORT_TEMPLATES.join('\n'))}>Use built-in templates</button>
             <div className="settings-control-help"><select aria-label="Insert metadata field" value="" disabled={savePending} onChange={event => insertMetadataField(event.currentTarget.value)}>
               <option value="">Insert metadata field…</option>

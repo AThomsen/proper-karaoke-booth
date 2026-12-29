@@ -180,6 +180,8 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
   ] });
   result.push({ label: 'View', submenu: [
     { label: 'My Sources', enabled: fileEnabled, click: () => dispatch('showSources') },
+    { label: 'Discover', enabled: fileEnabled, click: () => dispatch('showDiscover') },
+    { label: 'Refresh Discover Metadata', enabled: fileEnabled, click: () => dispatch('refreshDiscover') },
     { type: 'separator' },
     { label: 'Appearance', enabled: !context.busy, submenu: [
       shortcutItem('Appearance Settings…', 'appearance'),

@@ -26,7 +26,7 @@ import { LibrarySortOptions } from './LibrarySortOptions';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
 import { catalogRecording, type CatalogRequestInput, type CatalogRequestTrack } from '../domain/catalog-request';
-import type { DiscoverResult } from '../domain/discover';
+import type { DiscoverQuery, DiscoverResult } from '../domain/discover';
 import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, fittedHostPanels, HOST_PANEL_LIMITS, saveHostWorkspaceView, type HostPanelSizes, type Layout } from '../domain/host-layout';
@@ -216,7 +216,7 @@ declare global {
       mutateCollections: (action: CollectionsAction) => Promise<CollectionsSnapshot>;
       getSettings: () => Promise<{ settings: Settings; path: string; created: boolean; systemPrefersDark: boolean }>;
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
-      getCatalogDiscover: () => Promise<DiscoverResult>;
+      getCatalogDiscover: (query: DiscoverQuery) => Promise<DiscoverResult>;
       openKaraokeOnDemandCatalog: () => Promise<void>;
       openKaraStudio: () => Promise<void>;
       openProviderPlans: (provider: SubscriptionProvider) => Promise<void>;
@@ -722,24 +722,9 @@ function App() {
     [settings.latestTrackDays, screen, versions, libraryFilenames]);
   const latestDates = useLibraryResultMetadata(legacyLatestIds, metadataRevision, window.tpv.getLibraryDates);
   const [latestClock, setLatestClock] = useState(() => Date.now());
-  const discoverPerformances = useMemo(() => {
-    const videos = new Map((state?.versions ?? []).flatMap(version =>
-      version.source?.provider === 'youtube' ? [[version.id, version.source.videoId] as const] : []));
-    const counts = new Map<string, number>();
-    const cutoff = latestClock - 90 * 86_400_000;
-    const seen = new Set<string>();
-    for (const entry of collections.history) {
-      const time = Date.parse(entry.at);
-      const video = videos.get(entry.versionId);
-      if (!video || entry.outcome !== 'completed' || seen.has(entry.generationId) || !(time >= cutoff && time <= latestClock)) continue;
-      seen.add(entry.generationId);
-      counts.set(video, (counts.get(video) ?? 0) + 1);
-    }
-    return counts;
-  }, [state?.versions, collections.history, latestClock]);
-  const loadDiscover = useCallback((): Promise<DiscoverResult> => settings.sourceVisibility.karaokenerds
-    ? window.tpv.getCatalogDiscover() : Promise.resolve({ status: 'disabled' }),
-  [settings.sourceVisibility.karaokenerds, settings.songBlacklist, settings.artistBlacklist]);
+  const loadDiscover = useCallback((query: DiscoverQuery): Promise<DiscoverResult> =>
+    window.tpv.getCatalogDiscover(query),
+  [settings.sourceVisibility.karaokenerds, settings.songBlacklist, settings.artistBlacklist, filenameRefresh, state?.versions.length]);
   const discoverSaved = useMemo(() => {
     const visible = new Set(versions.map(version => version.id));
     const saved = new Map<string, Version | null>();
@@ -1430,6 +1415,13 @@ function App() {
     }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion || hostTrack) return;
     switch (action) {
+      case 'refreshDiscover':
+      case 'showDiscover': {
+        setCollectionView('discover');
+        if (action === 'refreshDiscover') setDiscoverView(current => ({ ...current, refresh: current.refresh + 1 }));
+        navigateWorkspace('playlists', true);
+        break;
+      }
       case 'manageFiles': setMediaManagerOpen(true); break;
       case 'removeFolder': void removeLibraryMedia({ kind: 'folder' }); break;
       case 'showSources': navigateWorkspace('sources', true); break;
@@ -1773,7 +1765,7 @@ function App() {
           playlistAvailability={{ show: state, availableVersions: versions, superseded: supersededVersions, missingMedia: missingLocalMedia, blacklist, sourceVisibility: settings.sourceVisibility }}
           selectedVersionId={selectedVersionId} busy={busy} mutate={mutateCollections} refreshCollections={async () => setCollections(await window.tpv.getCollections())}
           selectVersion={selectLibraryVersion} discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
-            recent: discoverPerformances, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
+            openSaved: selectLibraryVersion, openSavedDetails: openHostTrack, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
     {compactSources && sourceAccountNotices}

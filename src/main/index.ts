@@ -155,7 +155,9 @@ import { YouTubeAudioGate } from './youtube-audio-gate';
 import { YouTubeDownloads } from './youtube-download';
 import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack } from '../domain/catalog-request';
-import { loadDiscoverSnapshot } from './discover-client';
+import { DiscoverClient } from './discover-client';
+import type { DiscoverScope } from './discover-index';
+import { validDiscoverQuery } from '../domain/discover';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
 import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
@@ -437,6 +439,49 @@ function ratingsConnection(): SongRatingsConnection {
 }
 let state: ShowState;
 let settings: Settings;
+let discoverClient: DiscoverClient | undefined;
+let discoverScan: NodeJS.Timeout | undefined;
+let discoverUpdates: NodeJS.Timeout | undefined;
+
+function discoverScope(browse: boolean): DiscoverScope {
+  const saved = new Set<string>();
+  const counts = new Map<string, number>();
+  if (browse) {
+    const seen = new Set<string>();
+    const now = Date.now();
+    for (const item of store.collections.snapshot().history) {
+      const time = Date.parse(item.at);
+      if (item.outcome !== 'completed' || !(time >= now - 90 * 86400000 && time <= now) || seen.has(item.generationId)) continue;
+      seen.add(item.generationId);
+      counts.set(item.versionId, (counts.get(item.versionId) ?? 0) + 1);
+    }
+  }
+  const library = (browse ? searchableVersions(state, { ...settings, recordingFilenames }) : state.versions)
+    .filter(row => !row.removedFromLibrary && (!browse || sourceIsVisible(row, settings.sourceVisibility) && connectedRecordingAvailable(row)))
+    .map(row => {
+      const youtubeId = row.source?.provider === 'youtube' ? row.source.videoId : undefined;
+      if (youtubeId) saved.add(row.id);
+      const label = [row.source ? streamingSourceLabel(row.source) : row.localFormat === 'tpvkit' ? 'TPVKIT' : 'Local file',
+        row.djCode, row.trackNumber].filter(Boolean).join(' · ');
+      return { id: row.id, artist: row.artist, title: row.title, label, youtubeId };
+    });
+  const blockedVideos = state.versions.flatMap(row => row.source?.provider === 'youtube' && !saved.has(row.id) ? [row.source.videoId] : []);
+  return { library, recent: [...counts], blockedVideos,
+    catalogAllowed: settings.sourceVisibility.karaokenerds,
+    includeNew: !state.policy.ageRestricted && state.policy.includeVersionIds === null,
+    excluded: state.policy.excludeVersionIds, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist };
+}
+function scheduleDiscoverScan() {
+  if (!discoverClient || shuttingDown) return;
+  clearTimeout(discoverScan);
+  discoverScan = setTimeout(() => {
+    if (shuttingDown || !discoverClient) return;
+    if (catalogImportActive() || cdgImport?.active()) { scheduleDiscoverScan(); return; }
+    try { void discoverClient.request(discoverScope(false)); }
+    catch { /* A cache refresh must never interrupt a show. */ }
+  }, 2500);
+  discoverScan.unref();
+}
 let managedMediaTools: ManagedMediaTools | undefined;
 function mediaTools(): ManagedMediaTools {
   if (!managedMediaTools) {
@@ -462,6 +507,7 @@ function installShowState(next: ShowState, origin: 'desktop' | 'live-queue' = 'd
   const sameShow = previous?.showId === next.showId && previous?.hostEpoch === next.hostEpoch;
   if (!sameShow) { preparationFailures.reset(); queueDisplayResetKey++; photoReview.reset(settings?.photoReviewRequired ?? true); }
   state = next;
+  if (previous?.versions !== next.versions) scheduleDiscoverScan();
   if (settings) startIntentFence.observe(state, settings, Date.now());
   if (!sameShow || previous === next) return;
   recordShowEvents(previous, next, origin);
@@ -2173,6 +2219,7 @@ function refreshApplicationMenu(): void {
   if (host && !host.isDestroyed()) host.webContents.send('host:queue-display-status', queueDisplayContext);
 }
 function publishSettings(): void {
+  scheduleDiscoverScan();
   refreshApplicationMenu();
   eventLogWindow.schedulePublish();
   if (!host || host.isDestroyed()) return;
@@ -5156,18 +5203,17 @@ else {
     return { ok: true };
   });
   ipcMain.handle('host:app-version', event => { guardHost(event.sender.id); return app.getVersion(); });
-  ipcMain.handle('host:catalog-discover', async event => {
+  discoverClient = new DiscoverClient(app.getPath('userData'), () => !shuttingDown && settings.sourceVisibility.karaokenerds);
+  scheduleDiscoverScan();
+  discoverUpdates = setInterval(scheduleDiscoverScan, 6 * 3600000);
+  discoverUpdates.unref();
+  ipcMain.handle('host:catalog-discover', async (event, query: unknown) => {
     guardHost(event.sender.id);
-    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
-    const result = await loadDiscoverSnapshot();
-    if (shuttingDown || !settings.sourceVisibility.karaokenerds) return { status: 'disabled' };
-    if (result.status !== 'ready') return result;
-    const blacklist = compileSongBlacklist(settings);
-    const songs = result.snapshot.songs.flatMap(song => {
-      const recordings = song.recordings.filter(track => !blacklist.isBlocked(track));
-      return recordings.length ? [{ ...song, recordings }] : [];
-    });
-    return { status: 'ready', snapshot: { ...result.snapshot, songs } };
+    if (shuttingDown || !discoverClient || !validDiscoverQuery(query)) return { status: 'unavailable' };
+    const show = state.showId;
+    const result = await discoverClient.request(discoverScope(true), query);
+    if (shuttingDown || state.showId !== show) return { status: 'unavailable' };
+    return result;
   });
   ipcMain.handle('host:latest-community-tracks', (event, cursor: unknown) => {
     guardHost(event.sender.id);
@@ -5928,6 +5974,7 @@ app.on('before-quit', event => {
   showReports = undefined;
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
+  clearTimeout(discoverScan); clearInterval(discoverUpdates); discoverClient?.close();
   shuttingDown = true; photoReview.reset(); desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);

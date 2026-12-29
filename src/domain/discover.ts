@@ -6,7 +6,17 @@ export type DiscoverRecording = CatalogRequestTrack & {
   arrangementBpm?: number;
   arrangementKeys?: string[];
 };
+export type DiscoverFacet = 'genres' | 'styles' | 'moods';
+export type DiscoverEvidence = {
+  basis: 'reviewed' | 'release-context' | 'artist-fallback' | 'model-estimate';
+  source: 'tpv' | 'discogs' | 'wikidata' | 'acousticbrainz';
+  ids?: string[];
+};
 export type DiscoverSong = {
+  metadataEvidence?: Partial<Record<DiscoverFacet, DiscoverEvidence>>;
+  /** Attached by this host only. Never accepted from the public feed. */
+  library?: { id: string; label: string }[];
+  performed?: number;
   id: string;
   title: string;
   artist: string;
@@ -20,7 +30,13 @@ export type DiscoverSong = {
   popularity?: { listens: number; listeners: number; observedAt: string };
 };
 export type DiscoverSnapshot = { version: 1; catalogRevision: string; songs: DiscoverSong[] };
-export type DiscoverResult = { status: 'ready'; snapshot: DiscoverSnapshot } | { status: 'disabled' | 'unavailable' };
+export type DiscoverQuery = { filters: DiscoverFilters; sort: 'title' | 'listened' | 'sung'; offset: number; libraryOnly: boolean; refresh?: boolean };
+export type DiscoverPage = {
+  total: number; matches: number; offset: number; classified: number; scanned: number; tagged: number;
+  facets: Record<DiscoverFacet, [string, number][]>;
+  source: 'current' | 'cached' | 'legacy' | 'offline';
+};
+export type DiscoverResult = { status: 'ready'; snapshot: DiscoverSnapshot; page: DiscoverPage } | { status: 'disabled' | 'unavailable' };
 export type DiscoverFilters = { genres: readonly string[]; styles: readonly string[]; moods: readonly string[]; unclassified: boolean };
 export const DISCOVER_MAX_BYTES = 12 * 1024 * 1024;
 const fields = ['genres', 'styles', 'moods'] as const;
@@ -66,6 +82,25 @@ function parseSong(value: unknown): DiscoverSong | null {
   }
   const { id, title, artist, genres, styles, moods, releaseYear, originalBpm, originalKeys } = value;
   const song: DiscoverSong = { id, title, artist, recordings, genres, styles, moods, releaseYear, originalBpm, originalKeys };
+  if (value.metadataEvidence !== undefined) {
+    const map = value.metadataEvidence;
+    if (!object(map) || Object.keys(map).some(key => !fields.some(field => field === key))) return null;
+    song.metadataEvidence = {};
+    const patterns = {
+      tpv: /^$/, discogs: /^[1-9][0-9]{0,17}$/, wikidata: /^Q[1-9][0-9]{0,17}$/,
+      acousticbrainz: /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/,
+    };
+    for (const field of fields) {
+      const item = map[field];
+      if (item === undefined) continue;
+      if (!object(item) || typeof item.source !== 'string' || !Object.hasOwn(patterns, item.source) ||
+          !['reviewed', 'release-context', 'artist-fallback', 'model-estimate'].includes(String(item.basis)) ||
+          typeof item.basis !== 'string') return null;
+      const source = item.source as DiscoverEvidence['source'];
+      if (item.ids !== undefined && (!list(item.ids, 4, 48) || item.ids.some(id => !patterns[source].test(id)))) return null;
+      song.metadataEvidence[field] = { basis: item.basis as DiscoverEvidence['basis'], source, ...(item.ids ? { ids: item.ids } : {}) };
+    }
+  }
   if (value.popularity !== undefined) {
     const data = value.popularity;
     if (!object(data) || !int(data.listens, 0) || !int(data.listeners, 0, data.listens) ||
@@ -95,4 +130,13 @@ export function parseDiscoverSnapshot(input: unknown): DiscoverSnapshot | null {
 export function filterDiscover(songs: readonly DiscoverSong[], filters: DiscoverFilters) {
   return songs.filter(song => filters.unclassified ? fields.every(field => !song[field].length) :
     fields.every(field => !filters[field].length || filters[field].some(term => song[field].includes(term))));
+}
+
+export const DISCOVER_PAGE_SIZE = 24;
+export function validDiscoverQuery(value: unknown): value is DiscoverQuery {
+  if (!object(value) || !int(value.offset, 0, 10_000_000) || typeof value.libraryOnly !== 'boolean' ||
+      (value.refresh !== undefined && typeof value.refresh !== 'boolean') ||
+      !(value.sort === 'title' || value.sort === 'sung' || value.sort === 'listened')) return false;
+  const filters = value.filters;
+  return object(filters) && typeof filters.unclassified === 'boolean' && fields.every(field => list(filters[field], 100, 160));
 }

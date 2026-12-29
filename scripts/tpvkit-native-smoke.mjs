@@ -20,7 +20,7 @@ const root = await realpath(tmpdir()), directory = await mkdtemp(join(root, 'tpv
 const profile = join(directory, 'profile'), library = join(directory, 'folder'), output = join(repo, 'release/tpvkit-smoke');
 await mkdir(profile, { mode: 0o700 }); await mkdir(join(library, 'nested'), { recursive: true }); await mkdir(output, { recursive: true });
 const canonicalProfile = await realpath(profile), bootstrap = join(directory, 'bootstrap.cjs');
-const original = join(directory, 'PVOL-002 - Filename Artist - Filename Song.TPVKIT');
+const original = join(directory, 'PVOL-002 - QA Studio Artist - Signal Check.TPVKIT');
 const copy = join(library, 'nested', 'duplicate.tpvkit'), second = join(library, 'nested', 'Second.tpvkit');
 const video = join(directory, 'Fixture Artist - Prior Video.mp4');
 const duration = 32, expectedGains = [0.75, 0.35, 0.4, 0.2, 0.55];
@@ -61,7 +61,7 @@ try {
   ffmpeg(['-f', 'lavfi', '-i', `sine=frequency=440:duration=${duration}`, '-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le', join(directory, 'guide.wav')]);
   ffmpeg(['-f', 'lavfi', '-i', 'color=c=0x17243d:s=1280x720', '-frames:v', '1', '-threads', '1', join(directory, 'backdrop.png')]);
   ffmpeg(['-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=15:d=5', '-f', 'lavfi', '-i', 'sine=frequency=100:duration=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', video]);
-  const bytes = await makeFixture('Signal Check'), fingerprint = sha(bytes);
+  const bytes = await makeFixture('Embedded title'), fingerprint = sha(bytes);
   await writeFile(original, bytes); await copyFile(original, copy); await writeFile(second, await makeFixture('Folder Encore'));
   await writeFile(join(profile, 'settings.json'), JSON.stringify({ boothName: 'TPV Kit QA', hostHandle: 'tpv-kit-qa', hostSetupPending: false,
     autoAdvance: false, autoStartQueued: false, autoBumper: false, bumperOnLaunch: false, desktopUpdateMode: 'off', masterVolume: 0,
@@ -95,7 +95,7 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   assert.equal((await importFiles(host, 'files', [original])).imported, 1);
   const folder = await importFiles(host, 'folder', [library]); assert.equal(folder.imported, 1); assert.equal(folder.duplicates, 1);
   const state = await host.evaluate(() => window.tpv.getState()), kit = state.versions.find(version => version.title === 'Signal Check');
-  assert.ok(kit); assert.equal(kit.artist, 'QA Studio Artist'); assert.equal(kit.localFormat, 'tpvkit'); assert.equal(kit.localDurationSeconds, duration);
+  assert.ok(kit); assert.equal(kit.djCode, 'PVOL'); assert.equal(kit.trackNumber, '002'); assert.equal(kit.artist, 'QA Studio Artist'); assert.equal(kit.localFormat, 'tpvkit'); assert.equal(kit.localDurationSeconds, duration);
   assert.equal(state.versions.filter(version => version.localFormat === 'tpvkit').length, 2);
   assert.equal(state.versions.find(version => version.id === old.versions[0].id).localFormat, undefined);
   const librarySearch = host.getByRole('searchbox', { name: 'Search library', exact: true });
