@@ -1,130 +1,130 @@
 {
   "schemaVersion": 1,
   "product": "booth",
-  "version": "1.3.0",
-  "sourceCommit": "6eff4bdfbd2ada9f93a1dfbff94306ca2e40dfbe",
+  "version": "1.4.0",
+  "sourceCommit": "4a92e11dfdd4bf1d7efb838aa7ec3c15da8d88ef",
   "screenshots": [
     {
-      "file": "screenshot-booth-desktop-host-e0d92eb2b41e.png",
+      "file": "screenshot-booth-desktop-host-5e9b15ab5228.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 195462,
-      "sha256": "e0d92eb2b41ecbd5defb70a6b571829253f6e5be21576aa58c3f358e82d44add",
-      "alt": "KaraBooth 1.3.0 host workspace with a fictional song library, singer preview and rotation.",
-      "caption": "Search the library while running a show."
+      "bytes": 195210,
+      "sha256": "5e9b15ab5228e45968fc06e6a685afaaffe1f291a9c701f8966815c3d6b5d407",
+      "alt": "KaraBooth 1.4.0 with a library search, singer preview, rotation and playback controls.",
+      "caption": "Search for a song while keeping the next singers in view."
     },
     {
-      "file": "screenshot-booth-desktop-singer-46c012f70ac9.png",
+      "file": "screenshot-booth-desktop-account-songbook-ad39984ea49b.png",
+      "platform": "desktop",
+      "theme": "day",
+      "width": 1280,
+      "height": 930,
+      "bytes": 143912,
+      "sha256": "ad39984ea49b4afb1153c56d7b6835a9188f133d3035e12f1c0da8bd16623885",
+      "alt": "A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.",
+      "caption": "Queue songs you saved on your phone from the same account."
+    },
+    {
+      "file": "screenshot-booth-desktop-discover-c8428a6ca3ee.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1366,
+      "height": 940,
+      "bytes": 155685,
+      "sha256": "c8428a6ca3eefa74d2aec9769676132b84c778ab7af436690c5d8deb466a1fa7",
+      "alt": "The Discover tab with genre, style and mood filters and recording choices for a sample catalog.",
+      "caption": "Browse the catalog or match songs in your own library."
+    },
+    {
+      "file": "screenshot-booth-desktop-sources-16cc31955d83.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1366,
+      "height": 940,
+      "bytes": 129731,
+      "sha256": "16cc31955d8312204d5cc51f71f2a4d16df404d01ba974d88098f060394c0000",
+      "alt": "The Sources page with file and folder import, library management and search visibility.",
+      "caption": "Add files and folders or remove their entries from the library."
+    },
+    {
+      "file": "screenshot-booth-desktop-format-6ede01e6712b.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1424,
+      "height": 835,
+      "bytes": 159123,
+      "sha256": "6ede01e6712b8dfdc17627909a3ccc6f66323f07cab5c89feff38a1427606b78",
+      "alt": "The Format column identifies paired lyric tracks, CD+G, video and a TPV Kit with a KaraStudio tooltip.",
+      "caption": "Check the recording format and learn what a TPV Kit contains."
+    },
+    {
+      "file": "screenshot-booth-desktop-queue-214709096b54.png",
+      "platform": "desktop",
+      "theme": "night",
+      "width": 1424,
+      "height": 835,
+      "bytes": 118824,
+      "sha256": "214709096b54620a9aa2a75be45919442dc4d411178cee9aeae71433f04dd005",
+      "alt": "A host choosing a singer, a key change and tempo for a single request.",
+      "caption": "Choose the singer and adjust the key and tempo before queueing."
+    },
+    {
+      "file": "screenshot-booth-desktop-singer-68ef9c71875f.png",
       "platform": "desktop",
       "theme": "night",
       "width": 1440,
       "height": 810,
-      "bytes": 145174,
-      "sha256": "46c012f70ac99dbe00eb168bb7dfb9cdb1a88b5a5418410a7b13fa4debfc5549",
-      "alt": "KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.",
-      "caption": "Display lyrics and upcoming singers on a separate screen."
+      "bytes": 145332,
+      "sha256": "68ef9c71875fdf587e7e66e03d78a47df671f8ab4468b89dbb1834e931b0552f",
+      "alt": "Singer Display with original demo lyrics, current performer and next singer.",
+      "caption": "Follow the lyrics and see who is up next."
     },
     {
-      "file": "screenshot-booth-desktop-preferences-e8502de8000b.png",
+      "file": "screenshot-booth-desktop-preferences-df5c884a58e9.png",
       "platform": "desktop",
       "theme": "day",
       "width": 1440,
       "height": 810,
-      "bytes": 111439,
-      "sha256": "e8502de8000b83e84ae9420b1d77c1b97b120e7ed583de1b514f904fcc322c18",
-      "alt": "KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.",
-      "caption": "Choose whether guests can manage the queue and set the next room code."
+      "bytes": 109767,
+      "sha256": "df5c884a58e913a19ed638ac8eab6db1d97816f20dfb7cbf5a8c743810fc23bc",
+      "alt": "Live Queue preferences for room access, guest permissions and the on-screen QR code.",
+      "caption": "Manage the live queue and choose how people join."
     },
     {
-      "file": "screenshot-booth-desktop-queue-adjustments-dcdae44411e1.png",
-      "platform": "desktop",
-      "theme": "night",
-      "width": 1424,
-      "height": 835,
-      "bytes": 114035,
-      "sha256": "dcdae44411e1cdfb9fd93d85b4a6290d0112be65bb04bf9e2c6d44b28b9ed1a9",
-      "alt": "A sample request for Signal Test with the key lowered six semitones and tempo set to 110%.",
-      "caption": "Set the key and tempo for an individual request."
-    },
-    {
-      "file": "screenshot-booth-desktop-live-adjustments-99637507e860.png",
-      "platform": "desktop",
-      "theme": "night",
-      "width": 780,
-      "height": 600,
-      "bytes": 66736,
-      "sha256": "99637507e860943e6699483e2f2c6cb676dbcedcc638de8949e37e2aa6e9305f",
-      "alt": "Compact playback controls showing a six-semitone increase and a tempo of 90%.",
-      "caption": "Change key or tempo independently while the singer performs."
-    },
-    {
-      "file": "screenshot-booth-desktop-incidents-d831dc0a278b.png",
-      "platform": "desktop",
-      "theme": "night",
-      "width": 1424,
-      "height": 835,
-      "bytes": 165760,
-      "sha256": "d831dc0a278b5a4cbf5c82d9919e9423c830e6ea6661e314c6e0a536e828ea91",
-      "alt": "An expanded example incident with private host feedback and an option to draft a GitHub issue.",
-      "caption": "Record what happened at a show and keep follow-up notes private."
-    },
-    {
-      "file": "screenshot-booth-desktop-invalid-tracks-cbea7a95a7bd.png",
-      "platform": "desktop",
-      "theme": "night",
-      "width": 1424,
-      "height": 835,
-      "bytes": 155831,
-      "sha256": "cbea7a95a7bde9ed472d2d413688632e1b9eb5a660ab127256d03168a5ce7299",
-      "alt": "A local recording marked invalid, with the option to restore it to search.",
-      "caption": "Hide one recording while keeping other versions available."
-    },
-    {
-      "file": "screenshot-booth-mobile-web-karafun-key-tempo-be58be22232e.png",
+      "file": "screenshot-booth-mobile-web-my-music-939762ba6e85.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 64748,
-      "sha256": "be58be22232ea848b51f10c599498785b92e646fe83d71e8e9d3b07a813a66b8",
-      "alt": "A sample KaraFun recording set one semitone higher at 95% tempo on a phone.",
-      "caption": "Choose key and tempo before sending a request to a compatible host."
+      "bytes": 95585,
+      "sha256": "939762ba6e8571a8066cf4eb04c26d2077b07dcc2c99e7d65201acff869a2092",
+      "alt": "My Music with Starred Songs, a playlist and a performance history entry.",
+      "caption": "Find your starred songs, playlists and singing history."
     },
     {
-      "file": "screenshot-booth-mobile-web-queue-89a6f14ebcfd.png",
+      "file": "screenshot-booth-mobile-web-playlist-e6310e1e1a09.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 70629,
-      "sha256": "89a6f14ebcfd0cfaa43e6d3b341d201b293ae827a5fa84aa19403b204d05bf7b",
-      "alt": "A singer sees the upcoming turn, estimated wait and their queued request.",
-      "caption": "See when your turn is coming up."
+      "bytes": 33749,
+      "sha256": "e6310e1e1a09c32953bc8f7f63e1e6df87d66ccd80f5cc36c0a21ed195da8176",
+      "alt": "Two songs in a mobile playlist with reorder handles and individual song menus.",
+      "caption": "Arrange a playlist before the show."
     },
     {
-      "file": "screenshot-booth-mobile-web-notifications-88d8557d9db6.png",
+      "file": "screenshot-booth-mobile-web-song-details-913f918affe8.png",
       "platform": "mobile-web",
       "theme": "night",
       "width": 390,
       "height": 844,
-      "bytes": 28217,
-      "sha256": "88d8557d9db65c7f212384535bb0e4838dd9651776ce78c1cfaf5788678459a6",
-      "alt": "One unread song request in the singer notification drawer.",
-      "caption": "Review an incoming song request."
-    },
-    {
-      "file": "screenshot-booth-mobile-web-room-menu-ea0c01017e1b.png",
-      "platform": "mobile-web",
-      "theme": "day",
-      "width": 390,
-      "height": 844,
-      "bytes": 31725,
-      "sha256": "ea0c01017e1b80bca2b78b89e4e352a539dee05f05fd54a15aa08577b7f462fd",
-      "alt": "The light room and account drawer with invitation, playlist and notification actions.",
-      "caption": "Find your playlists, invite a friend or switch rooms."
+      "bytes": 59419,
+      "sha256": "913f918affe87c3395fcf83581bc41bd27591daa97dbdd7faea7f227c5421f4e",
+      "alt": "A playlist song on mobile with key, tempo, queue, star and save actions.",
+      "caption": "Open a song to request it or save it for another show."
     }
   ],
-  "captureTree": "5fbe62b6d6c7328cec26ed985ed766b0063c06f6dd6cd17c40d5f1df979d4601"
+  "captureTree": "5312cccd66b3bf80e9cb417f308dd66410239cb66a233d5a16efd698eb97b1fa"
 }
