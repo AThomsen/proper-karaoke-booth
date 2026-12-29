@@ -4,13 +4,16 @@ import { basename, dirname, extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { parseLrc } from '../domain/lrc';
 import { exportLrcWebVtt } from '../domain/lrc-vtt';
+import type { LocalLrcFormat } from '../domain/library-recording-format';
 import { runFfmpegConversion } from './ffmpeg-conversion';
 import { findFfmpegTool } from './media-tool-paths';
 
 // Force local container types rather than letting FFmpeg infer playlists or URLs.
-const audioFormats = new Map([
-  ['.mp3', 'mp3'], ['.wav', 'wav'], ['.flac', 'flac'], ['.m4a', 'mov'],
-  ['.aac', 'aac'], ['.ogg', 'ogg'], ['.opus', 'ogg'],
+const audioFormats = new Map<string, { demuxer: string; format: LocalLrcFormat }>([
+  ['.mp3', { demuxer: 'mp3', format: 'lrc-mp3' }], ['.wav', { demuxer: 'wav', format: 'lrc-wav' }],
+  ['.flac', { demuxer: 'flac', format: 'lrc-flac' }], ['.m4a', { demuxer: 'mov', format: 'lrc-m4a' }],
+  ['.aac', { demuxer: 'aac', format: 'lrc-aac' }], ['.ogg', { demuxer: 'ogg', format: 'lrc-ogg' }],
+  ['.opus', { demuxer: 'ogg', format: 'lrc-opus' }],
 ]);
 export const LYRIC_FILE_EXTENSIONS = ['cdg', 'lrc', 'zip', ...[...audioFormats.keys()].map(extension => extension.slice(1))];
 export const LRC_BYTE_LIMIT = 1024 * 1024;
@@ -48,18 +51,18 @@ export async function resolveLrcPair(selected: string): Promise<{ audio: string;
   return { audio: join(folder, audio[0]), lyrics: join(folder, lyrics[0]) };
 }
 
-async function probeAudioDuration(audio: string, format: string, signal: AbortSignal): Promise<number> {
+async function probeAudio(audio: string, demuxer: string, signal: AbortSignal): Promise<{ durationMs: number; codec?: string }> {
   const ffprobe = await findFfmpegTool('ffprobe');
   if (!ffprobe) throw new Error('FFprobe was not found. Check the media tools in Preferences and install FFmpeg with FFprobe.');
   try {
     const { stdout } = await probe(ffprobe, [
-      '-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', format, '-i', audio,
-      '-select_streams', 'a:0', '-show_entries', 'stream=codec_type:format=duration', '-of', 'json',
+      '-v', 'error', '-protocol_whitelist', 'file,pipe', '-f', demuxer, '-i', audio,
+      '-select_streams', 'a:0', '-show_entries', 'stream=codec_type,codec_name:format=duration', '-of', 'json',
     ], { signal, killSignal: 'SIGKILL', timeout: 15_000, maxBuffer: 8192, windowsHide: true });
-    const info = JSON.parse(stdout) as { streams?: { codec_type: string }[]; format?: { duration?: string } };
+    const info = JSON.parse(stdout) as { streams?: { codec_type: string; codec_name?: string }[]; format?: { duration?: string } };
     const duration = Number(info.format?.duration);
     if (info.streams?.[0]?.codec_type === 'audio' && Number.isFinite(duration) && duration >= 0.001 && duration <= AUDIO_DURATION_LIMIT)
-      return Math.floor(duration * 1000);
+      return { durationMs: Math.floor(duration * 1000), codec: info.streams[0].codec_name };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
       throw new Error('FFprobe was not found. Install FFmpeg with FFprobe and add both to PATH, then retry.');
@@ -70,15 +73,15 @@ async function probeAudioDuration(audio: string, format: string, signal: AbortSi
 /** Compose lyrics and backdrop on one video clock, so seek and resume use ordinary MP4 playback. */
 export async function convertLrc(
   audio: string, lyrics: string, output: string, signal: AbortSignal, progress: (seconds: number) => void, backdropPath?: string,
-): Promise<void> {
+): Promise<LocalLrcFormat> {
   let source: string;
   try { source = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(lyrics, { signal })); }
   catch { throw new Error('The staged lyrics could not be read as UTF-8. Save the LRC as UTF-8 and retry.'); }
   const parsed = parseLrc(source);
-  const format = audioFormats.get(extname(audio).toLowerCase());
-  if (!format) throw new Error('This LRC audio format is unsupported.');
-  const duration = await probeAudioDuration(audio, format, signal);
-  const captions = exportLrcWebVtt(parsed, duration);
+  const input = audioFormats.get(extname(audio).toLowerCase());
+  if (!input) throw new Error('This LRC audio format is unsupported.');
+  const { durationMs, codec } = await probeAudio(audio, input.demuxer, signal);
+  const captions = exportLrcWebVtt(parsed, durationMs);
   if (captions.text === 'WEBVTT\n\n') throw new Error('No timed lyric lines fall within the audio. Check the LRC timestamps and its matching audio file.');
 
   const directory = dirname(output);
@@ -91,7 +94,7 @@ export async function convertLrc(
   const filter = 'fps=25:start_time=0,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1,' +
     "subtitles=lyrics.vtt:force_style='FontName=Arial,Fontsize=22,Bold=1,Outline=2,Shadow=0,MarginV=28,MarginL=25,MarginR=25',format=yuv420p";
   await runFfmpegConversion([
-    '-hide_banner', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe', '-f', format, '-i', audio,
+    '-hide_banner', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe', '-f', input.demuxer, '-i', audio,
     ...video, '-map', '1:v:0', '-map', '0:a:0', '-map_metadata', '-1', '-vf', filter,
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k',
     '-shortest', '-t', String(AUDIO_DURATION_LIMIT), '-movflags', '+faststart',
@@ -102,4 +105,6 @@ export async function convertLrc(
       ? 'FFmpeg could not render this LRC pair with the selected backdrop. Check libass support and the source files, or choose Solid Background and retry.'
       : 'FFmpeg could not render this LRC pair. Check the paired audio and use an FFmpeg build with libass, H.264 and AAC support.',
   });
+  // Ogg can hold several audio codecs. A renamed file need not contain Opus.
+  return input.format === 'lrc-opus' && codec !== 'opus' ? 'lrc-ogg' : input.format;
 }

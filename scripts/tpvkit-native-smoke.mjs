@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
 import { zip } from '../tests/fixtures/tpvkit.ts';
 import { waitForHostWindow } from './wait-for-host-window.mjs';
 import { waitForHostCondition } from './wait-for-host-condition.mjs';
@@ -23,6 +24,10 @@ const canonicalProfile = await realpath(profile), bootstrap = join(directory, 'b
 const original = join(directory, 'PVOL-002 - QA Studio Artist - Signal Check.TPVKIT');
 const copy = join(library, 'nested', 'duplicate.tpvkit'), second = join(library, 'nested', 'Second.tpvkit');
 const video = join(directory, 'Fixture Artist - Prior Video.mp4');
+const cdgPair = join(directory, 'Fixture Artist - CDG Pair');
+const mp3Pair = join(directory, 'Fixture Artist - MP3 Lyrics');
+const flacPair = join(directory, 'Fixture Artist - FLAC Lyrics');
+const pairFormats = [['CDG Pair', 'CDG/MP3', 'cdg'], ['MP3 Lyrics', 'LRC/MP3', 'lrc-mp3'], ['FLAC Lyrics', 'LRC/FLAC', 'lrc-flac']];
 const duration = 32, expectedGains = [0.75, 0.35, 0.4, 0.2, 0.55];
 function ffmpeg(args) {
   const result = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...args], { windowsHide: true, timeout: 60000 });
@@ -61,9 +66,19 @@ try {
   ffmpeg(['-f', 'lavfi', '-i', `sine=frequency=440:duration=${duration}`, '-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le', join(directory, 'guide.wav')]);
   ffmpeg(['-f', 'lavfi', '-i', 'color=c=0x17243d:s=1280x720', '-frames:v', '1', '-threads', '1', join(directory, 'backdrop.png')]);
   ffmpeg(['-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=15:d=5', '-f', 'lavfi', '-i', 'sine=frequency=100:duration=5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', video]);
+  const graphics = Buffer.alloc(24 * 300 * 4);
+  for (let packet = 0; packet < graphics.length; packet += 24) { graphics[packet] = 9; graphics[packet + 1] = 1; }
+  await writeFile(cdgPair + '.cdg', graphics);
+  for (const [pair, extension, codec, frequency] of [[cdgPair, 'mp3', 'libmp3lame', 240],
+    [mp3Pair, 'mp3', 'libmp3lame', 280], [flacPair, 'flac', 'flac', 320]]) {
+    ffmpeg(['-f', 'lavfi', '-i', `sine=frequency=${frequency}:duration=4`, '-c:a', codec, pair + '.' + extension]);
+    if (pair !== cdgPair) await writeFile(pair + '.lrc', '[00:00.00]Synthetic first line\n[00:01.00]Synthetic second line\n');
+  }
   const bytes = await makeFixture('Embedded title'), fingerprint = sha(bytes);
   await writeFile(original, bytes); await copyFile(original, copy); await writeFile(second, await makeFixture('Folder Encore'));
   await writeFile(join(profile, 'settings.json'), JSON.stringify({ boothName: 'TPV Kit QA', hostHandle: 'tpv-kit-qa', hostSetupPending: false,
+    localControlEnabled: true, lyricBackdrop: 'none', appearance: 'night',
+    libraryResultFields: ['title', 'artist', 'duration', 'source', 'brand', 'date'],
     autoAdvance: false, autoStartQueued: false, autoBumper: false, bumperOnLaunch: false, desktopUpdateMode: 'off', masterVolume: 0,
     sharedCatalogEnabled: false, providerCatalogEnabled: false, youtubeSearchEnabled: false, librarySourceFilters: ['local'] }));
   await writeFile(bootstrap, `const {app,dialog}=require('electron');const fs=require('node:fs');
@@ -94,10 +109,22 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   const reopened = await host.evaluate(() => window.tpv.getState()); assert.equal(reopened.versions[0].id, old.versions[0].id);
   assert.equal((await importFiles(host, 'files', [original])).imported, 1);
   const folder = await importFiles(host, 'folder', [library]); assert.equal(folder.imported, 1); assert.equal(folder.duplicates, 1);
+  const pairs = await importFiles(host, 'files', [cdgPair + '.cdg', mp3Pair + '.mp3', flacPair + '.lrc']);
+  assert.equal(pairs.imported, pairFormats.length, JSON.stringify(pairs));
   const state = await host.evaluate(() => window.tpv.getState()), kit = state.versions.find(version => version.title === 'Signal Check');
   assert.ok(kit); assert.equal(kit.djCode, 'PVOL'); assert.equal(kit.trackNumber, '002'); assert.equal(kit.artist, 'QA Studio Artist'); assert.equal(kit.localFormat, 'tpvkit'); assert.equal(kit.localDurationSeconds, duration);
   assert.equal(state.versions.filter(version => version.localFormat === 'tpvkit').length, 2);
   assert.equal(state.versions.find(version => version.id === old.versions[0].id).localFormat, undefined);
+  for (const [title, , format] of pairFormats) assert.equal(state.versions.find(version => version.title === title)?.localLyricPairFormat, format);
+  await waitForHostCondition(host, async () => (await window.tpv.getLocalControlStatus()).status === 'ready');
+  const { stdout } = await promisify(execFile)(process.execPath, [join(repo, 'dist/control/cli.cjs'), '--json', '--profile-dir',
+    canonicalProfile, 'library', 'Artist'], { env, windowsHide: true, timeout: 20000 });
+  const { ok, result } = JSON.parse(stdout);
+  assert.equal(ok, true);
+  const cliFormats = new Map(result.items.map(item => [item.title, item.format]));
+  for (const [title, , format] of pairFormats) assert.equal(cliFormats.get(title), format);
+  assert.equal(cliFormats.get('Signal Check'), 'tpvkit');
+  assert.equal(cliFormats.get('Prior Video'), 'mp4');
   const librarySearch = host.getByRole('searchbox', { name: 'Search library', exact: true });
   await librarySearch.fill('Artist');
   const mp4Row = host.locator('.song-option').filter({ hasText: 'Prior Video' });
@@ -111,7 +138,11 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   await formatColumn.click();
   await host.keyboard.press('Escape');
   await waitForHostCondition(host, async () => (await window.tpv.getSettings()).settings.libraryResultFields.includes('format'));
-  assert.equal(await mp4Row.locator('[data-field="format"]').innerText(), 'MP4');
+  assert.equal(await mp4Row.locator('[data-field="format"]').innerText(), 'Video/MP4');
+  for (const [title, label] of pairFormats) {
+    const cell = host.locator('.song-option').filter({ hasText: title }).locator('[data-field="format"]');
+    assert.equal(await cell.innerText(), label);
+  }
   const formatKit = kitRow.getByRole('button', { name: 'TPVKIT. Open KaraStudio downloads.', exact: true });
   await host.locator('.library-results').evaluate(list => { list.scrollLeft = 0; });
   await formatKit.evaluate(button => button.focus({ preventScroll: true }));
@@ -128,6 +159,14 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   await librarySearch.focus();
   await host.mouse.move(10, 10);
   await host.screenshot({ path: join(output, 'library-format-column.png') });
+  await host.evaluate(() => window.tpv.saveSettings({ appearance: 'day' }));
+  await waitForHostCondition(host, () => document.documentElement.dataset.theme === 'day');
+  const flacCell = host.locator('.song-option').filter({ hasText: 'FLAC Lyrics' }).locator('[data-field="format"]');
+  await flacCell.evaluate(cell => cell.focus({ preventScroll: true }));
+  await host.getByRole('tooltip').filter({ hasText: 'LRC timed lyrics paired with FLAC audio.' }).waitFor();
+  await host.screenshot({ path: join(output, 'library-format-lyric-tooltip.png') });
+  await host.keyboard.press('Escape');
+  await host.evaluate(() => window.tpv.saveSettings({ appearance: 'night' }));
   await host.getByRole('searchbox', { name: 'Search library', exact: true }).fill('Signal Check');
   const importedRow = host.locator('.song-option').filter({ hasText: 'Signal Check' });
   await importedRow.waitFor();
@@ -305,10 +344,22 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   } finally { db.close(); }
   app = await launch(); host = await waitForHostWindow(app); await waitForHostCondition(host, () => !!window.tpv?.imports);
   const restored = await host.evaluate(() => window.tpv.getState());
-  assert.equal(restored.versions.length, 3); assert.equal(restored.playback?.status, 'paused');
+  assert.equal(restored.versions.length, 3 + pairFormats.length); assert.equal(restored.playback?.status, 'paused');
+  for (const [title, , format] of pairFormats) assert.equal(restored.versions.find(version => version.title === title)?.localLyricPairFormat, format);
   assert.equal(restored.versions.find(version => version.id === kit.id).localDurationSeconds, duration);
   assert.equal(sha(await readFile(original)), fingerprint);
-  console.log('PASS: legacy profile, actual file and recursive kit import, visible duration, duplicate detection, original identity, native stems/mixer/lyrics, 780×600/140% mixer, seek, frozen output recovery and restart. Synthetic muted fixture; no real library read.');
+  const replaced = restored.versions.find(version => version.title === 'MP3 Lyrics');
+  const replacement = join(directory, 'Fixture Artist - Replacement Video.mp4');
+  ffmpeg(['-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=15:d=3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', replacement]);
+  await app.evaluate((_electron, path) => { globalThis.qaSelection = [path]; }, replacement);
+  const relinked = await host.evaluate(id => window.tpv.relinkMedia(id), replaced.id);
+  assert.ok(relinked.ok && !relinked.cancelled, JSON.stringify(relinked));
+  assert.equal((await host.evaluate(() => window.tpv.getState())).versions.find(version => version.id === replaced.id).localLyricPairFormat, undefined);
+  await host.getByRole('searchbox', { name: 'Search library', exact: true }).fill('MP3 Lyrics');
+  const replacementFormat = host.locator('.song-option').filter({ hasText: 'MP3 Lyrics' }).locator('[data-field="format"]');
+  await replacementFormat.waitFor();
+  assert.equal(await replacementFormat.innerText(), 'Video/MP4');
+  console.log('PASS: file and recursive kit import, native stems and lyrics, compact mixer, restart, original audio format labels and CLI, and replacement provenance. Synthetic muted fixture.');
   console.log('Screenshot directory: ' + output);
 } finally {
   if (app) await app.close().catch(() => {});

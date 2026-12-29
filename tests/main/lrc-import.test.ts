@@ -79,8 +79,10 @@ test('converted LRC lyrics follow audio and clear cues on the looping backdrop',
       '-i', 'sine=frequency=880:duration=0.5', '-c:v', 'libx264', '-c:a', 'aac', backdrop]);
     const original = await readFile(audio);
     let converted = '';
-    const job = new CdgImport(join(dir, 'managed'), (path, fingerprint, metadataPath) => {
+    const job = new CdgImport(join(dir, 'managed'), (path, fingerprint, metadataPath, selectedPath, format) => {
       assert.equal(metadataPath, lyrics);
+      assert.equal(selectedPath, lyrics);
+      assert.equal(format, 'lrc-wav');
       assert.match(fingerprint, /^[a-f0-9]{64}$/);
       converted = path;
       return 'imported';

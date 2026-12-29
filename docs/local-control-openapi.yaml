@@ -886,7 +886,7 @@ components:
               title: {type: string}
               rating: {type: string, enum: [clean, explicit, unrated, uncertain]}
               source: {type: string, enum: [local, dropbox, google-drive, ftp, karaokenerds, youtube, karafun, partytyme, sunfly, stingray]}
-              format: {type: string, enum: [mp4, tpvkit, cdg, cdg-zip, lrc, lyric-pair, stream, unknown], description: 'Recording format on current hosts. Online sources keep their format classification when cached.'}
+              format: {type: string, enum: [mp4, kit, tpvkit, cdg, cdg-zip, lrc-mp3, lrc-flac, lrc-wav, lrc-m4a, lrc-aac, lrc-ogg, lrc-opus, lrc, lyric-pair, stream, unknown], description: 'Original recording format. Older pairs can use a generic format when the original audio or lyric type is unknown.'}
     QueueView:
       type: object
       required: [showId, hostEpoch, revision, requests, truncated]

@@ -126,6 +126,7 @@ import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
 import { CdgImport } from './cdg-import';
 import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
+import type { LocalLyricPairFormat } from '../domain/library-recording-format';
 import { lyricBackdropPath, validateLyricBackdropFile } from './lyric-backdrop';
 import { ShowBackup } from './show-backup';
 import { InvalidShowBackupError, prepareShowRestore, type PreparedShowRestore, type RestoreResult } from './show-restore';
@@ -4439,7 +4440,7 @@ else {
     }
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:partytyme-account', value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string },
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string; format: LocalLyricPairFormat },
     releaseDate?: string, kit?: TpvKitMetadata) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
@@ -4461,6 +4462,7 @@ else {
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
       actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
         ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
+        ...(lyrics ? { localLyricPairFormat: lyrics.format } : {}),
         ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
@@ -4512,8 +4514,8 @@ else {
       } finally { signal.removeEventListener('abort', cancel); }
     },
   });
-  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
-    commitImported(path, fingerprint, directory, { metadataPath, sourcePath }).outcome);
+  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, format, directory) =>
+    commitImported(path, fingerprint, directory, { metadataPath, sourcePath, format }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
@@ -5111,7 +5113,7 @@ else {
         }
         if (replacing) {
           const next = { ...state, revision: state.revision + 1,
-            versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const,
+            versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const, localLyricPairFormat: undefined,
               ...(kit ? { localDurationSeconds: kit.durationSeconds } : {}) } : item) };
           const outcome = store.replaceMedia(next, original, { path, fingerprint: checked.fingerprint });
           if (outcome === 'duplicate') return { ok: false, error: 'This replacement was just imported as another song. Choose the original, or use the existing version.' };

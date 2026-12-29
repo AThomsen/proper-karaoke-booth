@@ -14,7 +14,7 @@ import { brandForLibraryResult, catalogNumberForLibraryResult, djCodeForLibraryR
 
 const columnsLayout: Record<BuiltInLibraryResultField, { min: number; flex?: number }> = {
   title: { min: 137, flex: 2 }, artist: { min: 105, flex: 1.45 }, duration: { min: 65 },
-  source: { min: 90, flex: 1 }, format: { min: 78 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 }, catalogNumber: { min: 122 },
+  source: { min: 90, flex: 1 }, format: { min: 98 }, code: { min: 88 }, brand: { min: 105, flex: 0.8 }, trackNumber: { min: 105 }, catalogNumber: { min: 122 },
   bpm: { min: 43 }, key: { min: 43 }, date: { min: 95 },
   filename: { min: 145, flex: 1.5 },
 };
