@@ -5,7 +5,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 ## Downloads
 
 - [KaraBooth Desktop for Windows, Linux and macOS](https://release.thepropervolume.com/booth/)
-- [KaraBooth 1.2.0 release notes and packages](https://release.thepropervolume.com/booth/v1.2.0/)
+- [KaraBooth 1.4.0 release notes and packages](https://release.thepropervolume.com/booth/v1.4.0/)
 - [KaraBooth Mobile Karaoke for iPhone and iPad](https://apps.apple.com/app/id6838505810)
 - [KaraBooth Mobile Karaoke for Android](https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke)
 
@@ -32,45 +32,51 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 1.3.0 on Windows and mobile web with fictional show data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 1.4.0 on Windows and mobile web with fictional show data. The native mobile screenshots below are from 0.10.39.
 
-### Host workspace · Dark mode
+### Host workspace
 
-![KaraBooth 1.3.0 host workspace with a fictional song library, singer preview and rotation.](docs/screenshots/screenshot-booth-desktop-host-e0d92eb2b41e.png)
+![KaraBooth 1.4.0 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-d4f3cc758b3b.png)
 
-### Singer Display
+### Account Songbook
 
-![KaraBooth Singer Display with authored demo lyrics, current singer and upcoming rotation.](docs/screenshots/screenshot-booth-desktop-singer-46c012f70ac9.png)
+![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-3bccd772b5ee.png)
 
-### Live Queue preferences · Light mode
+### Discover
 
-![KaraBooth Day-mode Preferences with Live Queue and room settings for a fictional host.](docs/screenshots/screenshot-booth-desktop-preferences-e8502de8000b.png)
+![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-1ae10d00df26.png)
+
+### Filesystem sources
+
+![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-35f16a8095ce.png)
+
+### Recording formats
+
+![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-366f012754e3.png)
 
 ### Add to Queue
 
-![A sample request for Signal Test with the key lowered six semitones and tempo set to 110%.](docs/screenshots/screenshot-booth-desktop-queue-adjustments-dcdae44411e1.png)
+![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-febef59e25b8.png)
 
-### Key and tempo during playback
+### Singer Display
 
-![Compact playback controls showing a six-semitone increase and a tempo of 90%.](docs/screenshots/screenshot-booth-desktop-live-adjustments-99637507e860.png)
+![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-ed283370aae5.png)
 
-### Incident Logs
+### Live Queue preferences
 
-![An expanded example incident with private host feedback and an option to draft a GitHub issue.](docs/screenshots/screenshot-booth-desktop-incidents-d831dc0a278b.png)
+![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-5203a25cdeed.png)
 
-### Invalid Tracks
+### My Music on mobile
 
-![A local recording marked invalid, with the option to restore it to search.](docs/screenshots/screenshot-booth-desktop-invalid-tracks-cbea7a95a7bd.png)
+![My Music with Starred Songs, a saved playlist and the Performance History section.](docs/screenshots/screenshot-booth-mobile-web-my-music-a234e1810148.png)
 
-### Singer companion on mobile web
+### Mobile playlist
 
-| Key and tempo | Live Queue |
-| --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-karafun-key-tempo-be58be22232e.png" width="240" alt="A sample KaraFun recording set one semitone higher at 95% tempo on a phone."> | <img src="docs/screenshots/screenshot-booth-mobile-web-queue-89a6f14ebcfd.png" width="240" alt="A singer sees the upcoming turn, estimated wait and their queued request."> |
+![Two songs in a mobile playlist with reorder handles and individual song menus.](docs/screenshots/screenshot-booth-mobile-web-playlist-b10365dc84ea.png)
 
-| Notifications | Room and account |
-| --- | --- |
-| <img src="docs/screenshots/screenshot-booth-mobile-web-notifications-88d8557d9db6.png" width="240" alt="One unread song request in the singer notification drawer."> | <img src="docs/screenshots/screenshot-booth-mobile-web-room-menu-ea0c01017e1b.png" width="240" alt="The light room and account drawer with invitation, playlist and notification actions."> |
+### Mobile song details
+
+![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-7f45306bb6ef.png)
 
 ### Mobile companion on Android
 

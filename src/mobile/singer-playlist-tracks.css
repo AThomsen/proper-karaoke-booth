@@ -1,3 +1,9 @@
+/* The web companion's CSP blocks Ionic's runtime light-DOM styles. Bundle
+   both modes so closed swipe controls never take up a second row. */
+@import '@ionic/core/dist/collection/components/item-sliding/item-sliding.css';
+@import '@ionic/core/dist/collection/components/item-options/item-options.ios.css';
+@import '@ionic/core/dist/collection/components/item-options/item-options.md.css';
+
 .singer-playlist-tracks {
   --playlist-swipe-inset: max(0px, var(--singer-pad) - var(--singer-safe-left));
   display: block;

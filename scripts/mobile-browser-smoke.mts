@@ -1398,6 +1398,20 @@ try {
   assert.equal(await swipeActions.evaluate(element => (element as HTMLIonItemOptionsElement).side), 'end',
     'A left swipe reveals Delete on the trailing side.');
   assert.equal(await deleteWonderwall.isVisible(), false, 'The swipe action should be visually hidden on entry.');
+  const playlistRows = () => tracks.evaluateAll(items => items.map(item => {
+    const bounds = item.getBoundingClientRect();
+    const song = item.querySelector('ion-item')!.getBoundingClientRect();
+    return { height: bounds.height, song: song.height, top: bounds.top, bottom: bounds.bottom };
+  }));
+  const closedRows = await playlistRows();
+  assert.ok(closedRows.every(({ height, song }) => song > 0 && Math.abs(height - song) <= 2),
+    'Closed swipe controls must stay out of playlist layout under the web content security policy.');
+  assert.ok(Math.abs(closedRows[1].top - closedRows[0].bottom) <= 2, 'Adjacent playlist rows stay together.');
+  await wonderwall.evaluate(item => (item as HTMLIonItemSlidingElement).open('end'));
+  await deleteWonderwall.waitFor({ state: 'visible' });
+  assert.deepEqual(await playlistRows(), closedRows, 'Opening Delete does not push the next song down.');
+  await wonderwall.evaluate(item => (item as HTMLIonItemSlidingElement).close());
+  await deleteWonderwall.waitFor({ state: 'hidden' });
   await chooseTrackAction('Wonderwall', 'Move Down');
   await orderIs('Rehearsal Song', 'Wonderwall');
 
