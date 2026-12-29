@@ -138,6 +138,7 @@ import '../styles/tooltip.scss';
 import '../styles/import-panel.scss';
 import '../styles/host-panels.scss';
 import '../styles/search-workspace.scss';
+import '../styles/host-track-details.scss';
 
 type BrandSearchResults = {
   scope: string;

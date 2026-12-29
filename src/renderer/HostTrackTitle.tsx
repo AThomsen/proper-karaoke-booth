@@ -1,7 +1,6 @@
 import React from 'react';
 import type { SongResult } from './unified-song-results';
 import type { CatalogRequestTrack } from '../domain/catalog-request';
-import '../styles/host-track-details.scss';
 
 export type HostTrackReference = {
   versionId?: string;

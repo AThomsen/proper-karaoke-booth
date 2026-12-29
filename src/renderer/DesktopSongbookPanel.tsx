@@ -148,6 +148,7 @@ export function DesktopSongbookPanel({ bridge, busy, canQueue, onOpen, onQueue }
                 <button type="button" className="desktop-songbook-track-title"
                   onClick={event => onOpen(track, event.currentTarget)} disabled={busy}>{track.title}</button>
                 <small>{track.artist || 'Unknown artist'}{track.catalogTrack && ' · Karaoke Nerds'}</small>
+                {!queueable && view.state === 'ready' && <small>No exact match available here.</small>}
               </div>
               {queueable ? <button type="button" disabled={busy} onClick={() => onQueue(track)} aria-label={`Add ${track.title} to Queue`}>
                 Add to Queue
