@@ -4,8 +4,10 @@ import { mkdtemp, readFile, readdir, rm, writeFile, stat } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { test } from 'node:test';
-import { gzipSync } from 'node:zlib';
+import { createGunzip, gzipSync } from 'node:zlib';
 import { DiscogsBulkError, extractDiscogsBulk, type DiscogsBulkProvenance, type DiscogsBulkProgress } from './discogs-bulk';
 import type { CatalogSong } from './enrichment-model';
 
@@ -212,6 +214,28 @@ test('default XML token bound is exact at 64 KiB boundaries and cannot undercoun
   }
   for (const prefix of ['', '<!--' + 'x'.repeat(49_152) + '-->'])
     await tokenBudget(notesDocument('x'.repeat(160_000), prefix), 131_072, false);
+});
+
+test('irregular gzip-member output cannot precharge a following token against a still sub-cap note', async () => {
+  for (const notesLength of [120_000, 131_040]) {
+    const head = '<releases>' + ' '.repeat(10) + '<release id="1"><notes>';
+    assert.equal(head.length, 43);
+    const document = head + 'x'.repeat(notesLength) + '</notes><title>' + 'x'.repeat(33_000) +
+      '</title></release>' + release() + '</releases>';
+    const rawSizes = [43, 52_000, 65_536, document.length - 43 - 52_000 - 65_536];
+    let offset = 0;
+    const members = rawSizes.map(length => { const bytes = gzipSync(Buffer.from(document.slice(offset, offset + length))); offset += length; return bytes; });
+    const bytes = Buffer.concat(members), emitted: number[] = [];
+    // Real Gunzip keeps its 64 KiB output buffer across concatenated members.
+    // Prove the actual irregular feed, rather than assuming one XML chunk/member.
+    await pipeline(Readable.from(members), createGunzip({ chunkSize: 65_536 }),
+      new Writable({ write(chunk: Buffer, _encoding, callback) { emitted.push(chunk.length); callback(); } }));
+    assert.deepEqual(emitted, [43, 52_000, 13_493, 52_043, 13_493, document.length - 131_072]);
+    const result = await extractDiscogsBulk(members, catalog, provenance(bytes));
+    assert.equal(result.candidates.length, 1);
+    assert.equal(result.candidates[0].support[0].releaseId, '101');
+    assert.equal(result.counts.observedReleases, 2);
+  }
 });
 
 test('XML markup, comments and CDATA consume complete raw token spans without charging the next token', async () => {
