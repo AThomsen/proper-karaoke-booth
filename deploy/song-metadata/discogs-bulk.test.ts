@@ -183,6 +183,78 @@ test('bounds compressed/XML/token/depth/output input and rejects invalid UTF-8',
   await assert.rejects(extractDiscogsBulk(chunks(invalid), catalog, provenance(invalid)), /encoded|encoding|UTF-8/i);
 });
 
+async function tokenBudget(document: string, limit: number, accepted: boolean, chunkSize = Number.MAX_SAFE_INTEGER) {
+  const bytes = gzipSync(Buffer.from(document)), events: DiscogsBulkProgress[] = [];
+  const result = extractDiscogsBulk(chunks(bytes, chunkSize), catalog, provenance(bytes),
+    { limits: { maxPendingXmlCharacters: limit }, onProgress: value => events.push(value) });
+  if (accepted) {
+    assert.equal((await result).candidates.length, 1);
+    assert.equal(events.at(-1)?.verified, true);
+  } else {
+    await assert.rejects(result, error => error instanceof DiscogsBulkError && error.code === 'RESOURCE_LIMIT' && error.resource === 'xml-token');
+    assert.equal(events.some(value => value.verified), false);
+  }
+}
+const notesDocument = (notes: string, prefix = '') => '<releases>' + prefix + '<release id="1"><notes>' + notes +
+  '</notes></release>' + release() + '</releases>';
+
+test('XML text budgets accept the exact limit and reject one extra unit in every feed phase', async () => {
+  for (const length of [63, 64, 65]) for (let prefix = 0; prefix < 32; prefix++)
+    await tokenBudget(notesDocument('x'.repeat(length), ' '.repeat(prefix)), 64, length <= 64);
+});
+
+test('default XML token bound is exact at 64 KiB boundaries and cannot undercount a long token', async () => {
+  const head = '<releases><release id="1"><notes>';
+  for (const length of [131_071, 131_072, 131_073]) {
+    const document = '<releases>' + ' '.repeat(65_536 - head.length) + '<release id="1"><notes>' + 'x'.repeat(length) +
+      '</notes></release>' + release() + '</releases>';
+    await tokenBudget(document, 131_072, length <= 131_072);
+  }
+  for (const prefix of ['', '<!--' + 'x'.repeat(49_152) + '-->'])
+    await tokenBudget(notesDocument('x'.repeat(160_000), prefix), 131_072, false);
+});
+
+test('XML markup, comments and CDATA consume complete raw token spans without charging the next token', async () => {
+  for (const prefix of ['', ' ', ' '.repeat(24), ' '.repeat(31)]) {
+    for (const [open, close] of [['<!--', '-->'], ['<![CDATA[', ']]>']]) {
+      for (const length of [63, 64, 65]) {
+        const token = open + 'x'.repeat(length - open.length - close.length) + close;
+        await tokenBudget(notesDocument(token, prefix), 64, length <= 64);
+      }
+    }
+    // The comment callback occurs before its final '>'; text must get a fresh
+    // full budget, even when the comment ends at a parser write boundary.
+    for (const length of [64, 65])
+      await tokenBudget(notesDocument('<!--x-->' + 'x'.repeat(length), prefix), 64, length === 64);
+    await tokenBudget(notesDocument('<!--x--><!--y-->' + 'x'.repeat(64), prefix), 64, true);
+    const open = '<ignored padding="', close = '">';
+    for (const length of [63, 64, 65])
+      await tokenBudget(notesDocument(open + 'x'.repeat(length - open.length - close.length) + close + '</ignored>', prefix), 64, length <= 64);
+  }
+});
+
+test('raw XML budget is invariant under compressed chunks, entities, CRLF and surrogate carries', async () => {
+  const exact = ['😀'.repeat(32), '\r\n'.repeat(32), '&amp;'.repeat(12) + 'xxxx'];
+  for (const chunkSize of [1, 17, 65_536]) for (const prefix of ['', ' '.repeat(31)]) for (const value of exact) {
+    assert.equal(value.length, 64);
+    await tokenBudget(notesDocument(value, prefix), 64, true, chunkSize);
+    await tokenBudget(notesDocument(value + 'x', prefix), 64, false, chunkSize);
+  }
+});
+
+test('invalid or already excluded releases still enforce lexical bounds and malformed EOF stays fatal', async () => {
+  const excluded = (value: string) => notesDocument(value).replace('<release id="1">', '<release id="1" status="Draft">');
+  await tokenBudget(excluded('x'.repeat(64)), 64, true);
+  await tokenBudget(excluded('x'.repeat(65)), 64, false);
+  for (const fragment of ['<!--unterminated', '<![CDATA[unterminated', '<ignored padding="unterminated', 'x'.repeat(64)]) {
+    const bytes = gzipSync(Buffer.from('<releases><release id="1"><notes>' + fragment));
+    const events: DiscogsBulkProgress[] = [];
+    await assert.rejects(extractDiscogsBulk(chunks(bytes), catalog, provenance(bytes),
+      { limits: { maxPendingXmlCharacters: 64 }, onProgress: value => events.push(value) }));
+    assert.equal(events.some(value => value.verified), false);
+  }
+});
+
 test('verifies gzip CRC, full compressed SHA and optional byte pin before returning evidence', async () => {
   const bytes = gzipSync(Buffer.from(xml(release())));
   await assert.rejects(extractDiscogsBulk(chunks(bytes), catalog, provenance(bytes, { sha256: '0'.repeat(64) })), /pin mismatch/);
@@ -243,6 +315,28 @@ async function execute(args: string[], input?: Buffer) {
 }
 const receipts = (stderr: string) => stderr.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
 const resolvePath = () => resolve('deploy/song-metadata/discogs-bulk.ts');
+test('actual stdin CLI accepts the aligned exact token limit and leaves no evidence for one extra unit', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-token-test-'));
+  try {
+    const songs = join(root, 'catalog.jsonl'); await writeFile(songs, JSON.stringify(catalog[0]) + '\n');
+    const head = '<releases><release id="1"><notes>';
+    for (const length of [131_072, 131_073]) {
+      const document = notesDocument('x'.repeat(length), ' '.repeat(65_536 - head.length));
+      const bytes = gzipSync(Buffer.from(document)), output = join(root, `evidence-${length}.json`);
+      const result = await execute(['17', songs, '-', '2026-12-01', sha(bytes), output], bytes);
+      if (length === 131_072) {
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(JSON.parse((await readFile(output)).toString()).candidates.length, 1);
+        assert.equal(receipts(result.stderr).at(-1)?.phase, 'complete');
+      } else {
+        assert.equal(result.code, 1); assert.equal(result.stdout, ''); await assert.rejects(stat(output));
+        const terminal = receipts(result.stderr).at(-1)!;
+        assert.equal(terminal.code, 'RESOURCE_LIMIT'); assert.equal(terminal.resource, 'xml-token');
+        assert.equal(terminal.outputState, 'not-created'); assert.equal(terminal.verified, false);
+      }
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 test('actual CLI emits a private exclusive evidence file only after successful complete verification', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-bulk-test-'));
   try {
