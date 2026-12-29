@@ -414,6 +414,15 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
   box-shadow: none;
   text-align: left;
 }
+// Imported rows have no leading singer-playlist icon.
+.playlist-browser--imported {
+  grid-template-columns: minmax(0, 1fr);
+  .playlist-browser__item { grid-template-columns: minmax(0, 1fr) max-content; }
+  .inline-form h4 { align-self: center; margin: 0; overflow-wrap: anywhere; }
+  .track-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .track-row > form { grid-column: 1 / -1; }
+  > [role='status'] { overflow-wrap: anywhere; }
+}
 .playlist-browser__item svg { color: var(--accent); }
 .playlist-browser__title { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .playlist-browser__item small { color: var(--muted); }

@@ -14,7 +14,7 @@ const repo = await realpath(resolve('.'));
 const require = createRequire(import.meta.url);
 const tmp = await realpath(tmpdir());
 const root = await mkdtemp(join(tmp,'booth-source-'));
-const folder = join(root, 'Set');
+const folder = join(root, 'Originals');
 const nested = join(folder, 'North');
 const profile = join(root, 'profile');
 const files = new Map();
@@ -91,6 +91,52 @@ try {
   await app.evaluate((_,path)=>{globalThis.choose=path;},external);
   await start('Add Files…',1);
   assert.equal((await active()).length,6);
+
+  await host.getByRole('button',{name:'Collections',exact:true}).click();
+  await host.getByRole('button',{name:'Imported',exact:true}).click();
+  const imported=host.getByRole('region',{name:'Imported playlists'});
+  const rows=imported.locator('.playlist-browser__item');
+  await rows.nth(1).waitFor();
+  const checkRows=async () => {
+    const layout=await rows.evaluateAll(buttons=>buttons.map(button=>{
+      const range=document.createRange();
+      range.selectNodeContents(button.querySelector('strong'));
+      const count=button.querySelector('small').getBoundingClientRect();
+      return {
+        gap:count.left-Math.max(...Array.from(range.getClientRects(),rect=>rect.right)),
+        end:count.right,
+        overflow:button.scrollWidth-button.clientWidth,
+      };
+    }));
+    assert.equal(layout.length,2);
+    assert.ok(layout.every(row=>row.gap>=8 && row.overflow<=1 && Math.abs(row.end-layout[0].end)<=1),JSON.stringify(layout));
+  };
+  assert.deepEqual(await rows.locator('small').allTextContents(),['5 songs','1 song']);
+  await checkRows();
+  await rows.nth(1).focus();
+  await host.keyboard.press('Space');
+  await imported.getByRole('button',{name:'Rename playlist'}).click();
+  const longName='LongPlaylist'.repeat(8);
+  await imported.getByRole('textbox',{name:'Playlist name',exact:true}).fill(longName);
+  await imported.getByRole('button',{name:'Save name'}).click();
+  await imported.getByRole('heading',{name:longName}).waitFor();
+  const window=await app.browserWindow(host);
+  const prior=await window.evaluate(w=>({ size:w.getContentSize(), zoom:w.webContents.getZoomFactor() }));
+  await window.evaluate(w=>{ w.unmaximize(); w.setContentSize(780,600); w.webContents.setZoomFactor(1.4); });
+  await waitForHostCondition(host,()=>innerWidth<600);
+  await checkRows();
+  await rows.first().click();
+  await imported.getByRole('button',{name:/^Move /}).first().click();
+  await imported.getByLabel('Move to').waitFor();
+  assert.ok(await imported.evaluate(section=>section.scrollWidth<=section.clientWidth+1),'A long destination must fit the Move form.');
+  await imported.getByLabel('Move to').selectOption({label:longName});
+  await imported.getByRole('button',{name:'Move song',exact:true}).click();
+  await imported.getByRole('status').filter({hasText:longName}).waitFor();
+  assert.deepEqual(await rows.locator('small').allTextContents(),['4 songs','2 songs']);
+  await checkRows();
+  assert.ok(await imported.evaluate(section=>section.scrollWidth<=section.clientWidth+1),'The move confirmation must wrap long names.');
+  await window.evaluate((w,{size,zoom})=>{ w.webContents.setZoomFactor(zoom); w.setContentSize(...size); },prior);
+  await host.getByRole('button',{name:'Sources',exact:true}).click();
   await app.evaluate((_,path)=>{globalThis.choose=path;},folder);
   const remove=sources.getByRole('button',{ name:'Remove Folder…',exact:true });
   await remove.click();
@@ -104,7 +150,7 @@ try {
   host=await launch();
   assert.deepEqual((await active()).map(v=>v.title),['Single']);
   for (const [file, bytes] of files) assert.equal(bytes.equals(await readFile(file)),true);
-  console.log('PASS: mixed folder, five first-import templates, individual file, cancelled and confirmed subtree removal, preserved originals and restart.');
+  console.log('PASS: mixed folder, five first-import templates, individual file, playlist spacing and Move at 140% zoom, cancelled and confirmed subtree removal, preserved originals and restart.');
 } finally {
   await app?.close();
   if(root.startsWith(tmp+sep+'booth-source-') && await realpath(root)===root) await rm(root,{recursive:true,force:true});
