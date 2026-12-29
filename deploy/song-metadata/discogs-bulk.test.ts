@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { extractDiscogsBulk, type DiscogsBulkProvenance, type DiscogsBulkProgress } from './discogs-bulk';
+import { DiscogsBulkError, extractDiscogsBulk, type DiscogsBulkProvenance, type DiscogsBulkProgress } from './discogs-bulk';
 import type { CatalogSong } from './enrichment-model';
 
 const catalog: CatalogSong[] = [{ videoId: 'aaaaaaaaaaA', artist: 'Fixture Artist', title: 'Fixture Song' }];
@@ -218,17 +218,30 @@ test('aborts a caller-owned stream and propagates stream failures without return
   const bytes = gzipSync(Buffer.from(xml(release()))); const controller = new AbortController(); controller.abort();
   await assert.rejects(extractDiscogsBulk(chunks(bytes), catalog, provenance(bytes), { signal: controller.signal }), /abort/i);
   async function* failed() { yield bytes.subarray(0, 10); throw new Error('Synthetic stream unavailable.'); }
-  await assert.rejects(extractDiscogsBulk(failed(), catalog, provenance(bytes)), /Synthetic stream unavailable/);
+  await assert.rejects(extractDiscogsBulk(failed(), catalog, provenance(bytes)), error => error instanceof DiscogsBulkError && error.code === 'INPUT_IO');
 });
 
-function execute(args: string[]) {
-  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', resolvePath(), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '', stderr = '';
-    child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
-    child.on('error', reject); child.on('close', code => resolve({ code, stdout, stderr }));
+function launch(args: string[]) {
+  const child = spawn(process.execPath, ['--import', 'tsx', resolvePath(), ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '', pending = ''; let progressResolve = () => {};
+  const progress = new Promise<void>(resolve => { progressResolve = resolve; });
+  child.stdin.on('error', () => { /* The tested early refusal may close stdin. */ });
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => {
+    stderr += chunk; const lines = (pending + String(chunk)).split('\n'); pending = lines.pop()!;
+    for (const line of lines) try { if (JSON.parse(line).phase === 'progress') progressResolve(); } catch { /* Assert complete receipts below. */ }
   });
+  const completion = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, stdout, stderr }); });
+  });
+  return { child, completion, waitProgress: () => Promise.race([progress, completion.then(() => { throw Error('Child ended before progress.'); })]) };
 }
+async function execute(args: string[], input?: Buffer) {
+  const execution = launch(args); execution.child.stdin.end(input); return execution.completion;
+}
+const receipts = (stderr: string) => stderr.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
 const resolvePath = () => resolve('deploy/song-metadata/discogs-bulk.ts');
 test('actual CLI emits a private exclusive evidence file only after successful complete verification', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-bulk-test-'));
@@ -240,7 +253,92 @@ test('actual CLI emits a private exclusive evidence file only after successful c
     const content = await readFile(output); assert.equal(JSON.parse(content.toString()).candidates[0].scope, 'release-context');
     if (process.platform !== 'win32') assert.equal((await stat(output)).mode & 0o777, 0o600);
     const again = await execute(args); assert.notEqual(again.code, 0); assert.deepEqual(await readFile(output), content);
+    assert.equal(receipts(again.stderr).at(-1)?.code, 'OUTPUT_EXISTS');
+    assert.equal(receipts(again.stderr).at(-1)?.outputState, 'not-created');
     const bad = await execute(['17', songs, source, '2026-12-01', '0'.repeat(64), join(root, 'not-published.json')]);
     assert.notEqual(bad.code, 0); await assert.rejects(stat(join(root, 'not-published.json')));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('parser resource failures expose typed static codes without source text', async () => {
+  await assert.rejects(extract(xml(release()), catalog, { limits: { maxDepth: 2 } }), error =>
+    error instanceof DiscogsBulkError && error.code === 'RESOURCE_LIMIT' && error.resource === 'xml-structure');
+  await assert.rejects(extract(xml(release()), catalog, { limits: { maxCompressedBytes: 10 } }), error =>
+    error instanceof DiscogsBulkError && error.code === 'RESOURCE_LIMIT' && error.resource === 'compressed-bytes');
+});
+
+test('stdin CLI retains full verification, safe receipts and the existing success summary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-stdin-test-'));
+  try {
+    const songs = join(root, 'catalog.jsonl'), output = join(root, 'output.json');
+    await writeFile(songs, JSON.stringify(catalog[0]) + '\n');
+    const bytes = gzipSync(Buffer.from(xml(release())));
+    const result = await execute(['17', songs, '-', '2026-12-01', sha(bytes), output], bytes);
+    assert.equal(result.code, 0, result.stderr); assert.equal(result.signal, null);
+    const content = await readFile(output), summary = JSON.parse(result.stdout);
+    assert.equal(summary.outputSha256, sha(content)); assert.equal(summary.candidateGroups, 1); assert.equal(summary.compressedBytes, bytes.length);
+    const lines = receipts(result.stderr);
+    assert.deepEqual(lines[0], { version: 1, source: 'discogs-bulk', phase: 'input', input: 'stdin' });
+    assert.ok(lines.some(line => line.phase === 'verified' && line.verified === true));
+    assert.equal(lines.at(-1)?.phase, 'complete'); assert.equal(lines.at(-1)?.outputState, 'complete');
+    assert.equal(lines.at(-1)?.outputSha256, sha(content)); assert.equal(lines.at(-1)?.outputBytes, content.length);
+    assert.equal(result.stderr.includes(root), false); assert.equal(result.stderr.includes('Fixture Artist'), false);
+    assert.deepEqual((await readdir(root)).sort(), ['catalog.jsonl', 'output.json']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('stdin target stays absent until EOF and full compressed verification', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-atomic-test-'));
+  try {
+    const songs = join(root, 'catalog.jsonl'), output = join(root, 'output.json');
+    await writeFile(songs, JSON.stringify(catalog[0]) + '\n');
+    const bytes = gzipSync(Buffer.from(xml(release()))), execution = launch(['17', songs, '-', '2026-12-01', sha(bytes), output]);
+    execution.child.stdin.write(bytes.subarray(0, bytes.length - 8)); await execution.waitProgress();
+    await assert.rejects(stat(output), { code: 'ENOENT' });
+    execution.child.stdin.end(bytes.subarray(bytes.length - 8));
+    const result = await execution.completion; assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse((await readFile(output)).toString()).candidates.length, 1);
+    assert.deepEqual((await readdir(root)).sort(), ['catalog.jsonl', 'output.json']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('stdin pin and XML failures produce only closed JSON receipts and no candidate file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-refusal-test-'));
+  try {
+    const songs = join(root, 'catalog.jsonl'); await writeFile(songs, JSON.stringify(catalog[0]) + '\n');
+    for (const kind of ['pin', 'xml', 'provenance']) {
+      const privateSentinel = 'UNTRUSTED_SOURCE_TEXT_MUST_NOT_APPEAR';
+      const bytes = gzipSync(Buffer.from(kind === 'xml' ? '<releases><' + privateSentinel + '></releases>' : xml(release())));
+      const output = join(root, kind + '.json');
+      const result = await execute(['17', songs, '-', '2026-12-01', kind === 'pin' ? '0'.repeat(64) : kind === 'provenance' ? 'invalid' : sha(bytes), output], bytes);
+      assert.notEqual(result.code, 0); assert.equal(result.stdout, ''); await assert.rejects(stat(output), { code: 'ENOENT' });
+      const final = receipts(result.stderr).at(-1)!;
+      assert.equal(final.phase, 'failed'); assert.equal(final.outputState, 'not-created');
+      assert.equal(final.code, kind === 'pin' ? 'PIN_MISMATCH' : kind === 'xml' ? 'INVALID_XML' : 'INVALID_PROVENANCE');
+      for (const key of ['compressedBytes', 'xmlBytes', 'observedReleases', 'eligibleReleases', 'matchedReleases', 'retainedGroups', 'maxRssKiB'])
+        assert.ok(Number.isSafeInteger(final[key]) && Number(final[key]) >= 0, key);
+      assert.equal(final.verified, false); assert.equal(result.stderr.includes(privateSentinel), false); assert.equal(result.stderr.includes(root), false);
+    }
+    assert.deepEqual(await readdir(root), ['catalog.jsonl']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('SIGINT and SIGTERM abort a held stdin worker with typed counters and no partial candidate', { skip: process.platform === 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tpv-discogs-abort-test-'));
+  try {
+    const songs = join(root, 'catalog.jsonl'); await writeFile(songs, JSON.stringify(catalog[0]) + '\n');
+    const bytes = gzipSync(Buffer.from(xml(release())));
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+      const output = join(root, signal + '.json'), execution = launch(['17', songs, '-', '2026-12-01', sha(bytes), output]);
+      execution.child.stdin.write(bytes.subarray(0, 12)); await execution.waitProgress();
+      assert.equal(execution.child.kill(signal), true);
+      const result = await execution.completion;
+      assert.equal(result.code, signal === 'SIGINT' ? 130 : 143, result.stderr); assert.equal(result.signal, null); assert.equal(result.stdout, '');
+      const final = receipts(result.stderr).at(-1)!;
+      assert.equal(final.phase, 'failed'); assert.equal(final.code, 'ABORTED'); assert.equal(final.signal, signal); assert.equal(final.outputState, 'not-created');
+      assert.ok(Number.isSafeInteger(final.compressedBytes)); assert.ok(Number.isSafeInteger(final.xmlBytes)); assert.equal(final.verified, false);
+      await assert.rejects(stat(output), { code: 'ENOENT' });
+    }
+    assert.deepEqual(await readdir(root), ['catalog.jsonl']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

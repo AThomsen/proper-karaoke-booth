@@ -186,15 +186,17 @@ async function assertCurrent(root: Root, expected: string | null, legacy: SafeFi
 }
 
 /** No age-based recovery: incomplete publication evidence requires a root-owned, hash-bound reconciliation. */
-export async function assertDiscoverReceiptsReconciled(receiptDirectory: string, options: { outputRoot?: string } = {}) {
-  const root = await safeRoot(receiptDirectory, ownUid(), true);
+export async function assertDiscoverReceiptsReconciled(receiptDirectory: string, options: { outputRoot?: string; expectedOwnerUid?: number } = {}) {
+  const uid = options.expectedOwnerUid ?? ownUid();
+  if (!integer(uid, 0, 0xffffffff)) throw new DiscoverPublishError('INVALID', 'Invalid Discover receipt owner UID.');
+  const root = await safeRoot(receiptDirectory, uid, true);
   const names = await readdir(root.path);
   if (names.length > 10000) throw new DiscoverPublishError('UNCONFIRMED', 'The private Discover receipt index requires operator review.');
   function hold(path: string): never { throw new DiscoverPublishError('UNCONFIRMED', 'An incomplete Discover publication receipt requires root reconciliation.', path); }
   for (const name of names) {
     const path = join(root.path, name);
     if (!/^discover-\d{8}T\d{9}Z-[a-f0-9]{12}-[a-f0-9]{8}$/.test(name)) hold(path);
-    const receipt = await safeRoot(path, ownUid(), true);
+    const receipt = await safeRoot(path, uid, true);
     const files = await readdir(path);
     const allowed = ['intent.json', 'prior-manifest.json', 'prior-legacy-v1.json', 'outcome.json', 'failure.json', 'reconciliation.json'];
     if (files.some(file => !allowed.includes(file))) hold(path);

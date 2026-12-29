@@ -1,0 +1,12 @@
+[Unit]
+Description=Retry only a busy Discogs intake within its fixed private retry budget
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=10min
+AccuracySec=1min
+Unit=tpv-discogs-intake.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

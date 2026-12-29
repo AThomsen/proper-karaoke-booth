@@ -1,8 +1,9 @@
 import { isOperatorEntrypoint } from './operator-entrypoint';
 /** Offline CC0 dump evidence only. A Discogs release is not a recording/work assertion. */
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, createReadStream, type Stats } from 'node:fs';
+import { lstat, open, link, realpath, unlink, type FileHandle } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
@@ -10,6 +11,18 @@ import { SaxesParser } from 'saxes';
 import { songCreditKey, validRevision, type CatalogSong } from './enrichment-model';
 
 const GiB = 1024 ** 3;
+export type DiscogsBulkFailureCode = 'INVALID_ARGUMENTS' | 'INVALID_PROVENANCE' | 'INVALID_LIMITS' | 'INVALID_CATALOG' |
+  'INPUT_IO' | 'INVALID_GZIP' | 'INVALID_XML' | 'RESOURCE_LIMIT' | 'PIN_MISMATCH' | 'OUTPUT_EXISTS' | 'OUTPUT_IO' | 'ABORTED' | 'INTERNAL';
+export type DiscogsBulkResource = 'catalog-entries' | 'catalog-bytes' | 'catalog-line' | 'compressed-bytes' | 'xml-bytes' |
+  'xml-structure' | 'xml-token' | 'matched-release-ids' | 'output-bytes';
+export type DiscogsBulkOutputState = 'not-created' | 'created-unconfirmed' | 'complete';
+/** Codes and resources are safe for operator receipts; messages are never printed by the CLI. */
+export class DiscogsBulkError extends Error {
+  constructor(readonly code: DiscogsBulkFailureCode, message: string, readonly resource?: DiscogsBulkResource) {
+    super(message); this.name = 'DiscogsBulkError';
+  }
+}
+const stopped = (signal?: AbortSignal) => { if (signal?.aborted) throw new DiscogsBulkError('ABORTED', 'Discogs extraction was aborted.'); };
 const defaults = {
   maxCatalogEntries: 250_000, maxCompressedBytes: 16 * GiB, maxXmlBytes: 256 * GiB,
   maxDepth: 64, maxPendingXmlCharacters: 128 * 1024, maxReleaseCharacters: 2 * 1024 * 1024,
@@ -61,34 +74,34 @@ const labels = (values: string[]) => [...new Map(values.map(value => [text(value
 function validateProvenance(value: DiscogsBulkProvenance): void {
   if (!value || Object.keys(value).some(key => !['dumpDate', 'sha256', 'sourceUrl', 'catalogRevision', 'compressedBytes'].includes(key)) ||
       !['dumpDate', 'sha256', 'sourceUrl', 'catalogRevision'].every(key => typeof value[key as keyof DiscogsBulkProvenance] === 'string'))
-    throw new Error('Invalid Discogs dump provenance.');
+    throw new DiscogsBulkError('INVALID_PROVENANCE', 'Invalid Discogs dump provenance.');
   const date = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value.dumpDate) && new Date(value.dumpDate + 'T00:00:00.000Z');
   if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value.dumpDate ||
-      !/^[a-f0-9]{64}$/.test(value.sha256) || !validRevision.test(value.catalogRevision)) throw new Error('Invalid Discogs dump provenance.');
+      !/^[a-f0-9]{64}$/.test(value.sha256) || !validRevision.test(value.catalogRevision)) throw new DiscogsBulkError('INVALID_PROVENANCE', 'Invalid Discogs dump provenance.');
   let url: URL;
-  try { url = new URL(value.sourceUrl); } catch { throw new Error('Invalid official Discogs dump URL.'); }
+  try { url = new URL(value.sourceUrl); } catch { throw new DiscogsBulkError('INVALID_PROVENANCE', 'Invalid official Discogs dump URL.'); }
   const key = 'data/' + value.dumpDate.slice(0, 4) + '/discogs_' + value.dumpDate.replaceAll('-', '') + '_releases.xml.gz';
   if (url.protocol !== 'https:' || url.hostname !== 'data.discogs.com' || url.port || url.username || url.password || url.hash ||
       url.pathname !== '/' || [...url.searchParams].length !== 1 || url.searchParams.get('download') !== key)
-    throw new Error('Invalid official Discogs dump URL.');
+    throw new DiscogsBulkError('INVALID_PROVENANCE', 'Invalid official Discogs dump URL.');
   if (value.compressedBytes !== undefined && (!Number.isSafeInteger(value.compressedBytes) || value.compressedBytes < 1))
-    throw new Error('Invalid Discogs compressed byte pin.');
+    throw new DiscogsBulkError('INVALID_PROVENANCE', 'Invalid Discogs compressed byte pin.');
 }
 
 /** One bounded streaming pass. No evidence is returned before gzip, XML and full compressed SHA verification. */
 export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Iterable<Uint8Array>, catalog: readonly CatalogSong[],
   provenance: DiscogsBulkProvenance, options: { signal?: AbortSignal; limits?: Partial<DiscogsBulkLimits>;
     onProgress?: (progress: DiscogsBulkProgress) => void } = {}): Promise<DiscogsBulkResult> {
-  validateProvenance(provenance);
+  stopped(options.signal); validateProvenance(provenance);
   const limits: DiscogsBulkLimits = { ...defaults, ...options.limits };
   for (const name of Object.keys(limits) as (keyof DiscogsBulkLimits)[])
-    if (!(name in defaults) || !Number.isSafeInteger(limits[name]) || limits[name] < 1 || limits[name] > defaults[name]) throw new Error('Invalid Discogs resource limit.');
-  if (!Array.isArray(catalog) || !catalog.length || catalog.length > limits.maxCatalogEntries) throw new Error('Invalid public catalog size.');
+    if (!Object.hasOwn(defaults, name) || !Number.isSafeInteger(limits[name]) || limits[name] < 1 || limits[name] > defaults[name]) throw new DiscogsBulkError('INVALID_LIMITS', 'Invalid Discogs resource limit.');
+  if (!Array.isArray(catalog) || !catalog.length || catalog.length > limits.maxCatalogEntries) throw new DiscogsBulkError('INVALID_CATALOG', 'Invalid public catalog size.', 'catalog-entries');
   const groups = new Map<string, Group>(), videoIds = new Set<string>();
   for (const row of catalog) {
     if (!row || !/^[A-Za-z0-9_-]{11}$/.test(row.videoId) || videoIds.has(row.videoId) ||
         typeof row.artist !== 'string' || typeof row.title !== 'string' || row.artist.length > 500 || row.title.length > 500 ||
-        /[\p{Cc}\p{Cs}]/u.test(row.artist + row.title)) throw new Error('Invalid or duplicate public catalog identity.');
+        /[\p{Cc}\p{Cs}]/u.test(row.artist + row.title)) throw new DiscogsBulkError('INVALID_CATALOG', 'Invalid or duplicate public catalog identity.');
     videoIds.add(row.videoId);
     const key = songCreditKey(row), group = groups.get(key);
     if (group) group.videoIds.push(row.videoId);
@@ -136,7 +149,7 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
       else drop('duplicate-release-row');
       return;
     }
-    if (seenMatchedReleaseIds.size >= limits.maxMatchedReleaseIds) throw new Error('Discogs matched release identity index exceeds its bound.');
+    if (seenMatchedReleaseIds.size >= limits.maxMatchedReleaseIds) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs matched release identity index exceeds its bound.', 'matched-release-ids');
     seenMatchedReleaseIds.set(context.releaseId, { group, fingerprint });
     if (group.ambiguous || group.limited) { drop('previously-suppressed-group'); return; }
     if (group.artistId && group.artistId !== artist.id) { discard(group, 'ambiguous'); return; }
@@ -162,19 +175,19 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
     if (release && parser.position - release.start > limits.maxReleaseCharacters) invalid('oversized-release');
   };
   const leaf = (path: string, receive: (value: string) => void, max = 500) => { capture = { path, value: '', receive, max }; };
-  parser.on('error', () => { throw new Error('Invalid Discogs XML.'); });
-  parser.on('doctype', () => { throw new Error('Discogs XML DTDs are not accepted.'); });
-  parser.on('processinginstruction', () => { throw new Error('Discogs XML processing instructions are not accepted.'); });
+  parser.on('error', () => { throw new DiscogsBulkError('INVALID_XML', 'Invalid Discogs XML.'); });
+  parser.on('doctype', () => { throw new DiscogsBulkError('INVALID_XML', 'Discogs XML DTDs are not accepted.'); });
+  parser.on('processinginstruction', () => { throw new DiscogsBulkError('INVALID_XML', 'Discogs XML processing instructions are not accepted.'); });
   parser.on('xmldecl', declaration => {
-    event(); if (declaration.version !== '1.0' || declaration.encoding && !/^utf-?8$/i.test(declaration.encoding)) throw new Error('Discogs XML must be UTF-8 XML 1.0.');
+    event(); if (declaration.version !== '1.0' || declaration.encoding && !/^utf-?8$/i.test(declaration.encoding)) throw new DiscogsBulkError('INVALID_XML', 'Discogs XML must be UTF-8 XML 1.0.');
   });
   parser.on('comment', event);
   parser.on('opentag', tag => {
     event(); if (capture) invalid();
     stack.push(tag.name);
-    if (stack.length > limits.maxDepth || Object.keys(tag.attributes).length > 64) throw new Error('Discogs XML structure exceeds its bound.');
+    if (stack.length > limits.maxDepth || Object.keys(tag.attributes).length > 64) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs XML structure exceeds its bound.', 'xml-structure');
     const path = stack.join('/');
-    if (stack.length === 1) { if (tag.name !== 'releases' || rootSeen) throw new Error('Invalid Discogs XML root.'); rootSeen = true; }
+    if (stack.length === 1) { if (tag.name !== 'releases' || rootSeen) throw new DiscogsBulkError('INVALID_XML', 'Invalid Discogs XML root.'); rootSeen = true; }
     if (path === 'releases/release') {
       observed++;
       release = { id: String(tag.attributes.id ?? ''), title: '', released: '', master: '', artists: [], tracks: 0,
@@ -182,7 +195,7 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
       if (!id(release.id) || tag.attributes.status !== undefined && tag.attributes.status !== 'Accepted') invalid();
       return;
     }
-    if (!release) { if (stack.length > 1) throw new Error('Unexpected Discogs XML root child.'); return; }
+    if (!release) { if (stack.length > 1) throw new DiscogsBulkError('INVALID_XML', 'Unexpected Discogs XML root child.'); return; }
     boundedRelease(); if (++release.elements > 20_000) invalid('oversized-release');
     if (release.invalid) return;
     const local = path.slice('releases/release/'.length);
@@ -237,27 +250,42 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
     const size = Math.max(1, Math.min(64 * 1024, Math.floor(limits.maxPendingXmlCharacters / 2)));
     for (let offset = 0; offset < value.length; offset += size) {
       const part = value.slice(offset, offset + size);
-      if (pendingCharacters + part.length > limits.maxPendingXmlCharacters) throw new Error('Discogs XML token exceeds its bound.');
+      if (pendingCharacters + part.length > limits.maxPendingXmlCharacters) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs XML token exceeds its bound.', 'xml-token');
       pendingCharacters += part.length; parser.write(part); boundedRelease();
     }
   };
   const hash = createHash('sha256');
-  await pipeline(Readable.from(gzip), new Transform({ transform(chunk: Buffer, _encoding, callback) {
+  progress();
+  // Preserve ownership of a real Readable so abort destroys a held stdin pipe
+  // directly rather than waiting for its async iterator to receive EOF.
+  try { await pipeline(gzip instanceof Readable ? gzip : Readable.from(gzip), new Transform({ transform(chunk: Buffer, _encoding, callback) {
     compressedBytes += chunk.length;
-    if (compressedBytes > limits.maxCompressedBytes) { callback(new Error('Discogs compressed input exceeds its bound.')); return; }
+    if (compressedBytes > limits.maxCompressedBytes) { callback(new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs compressed input exceeds its bound.', 'compressed-bytes')); return; }
     hash.update(chunk);
     try { if (compressedBytes >= nextProgress) { progress(); nextProgress = compressedBytes + limits.progressEveryCompressedBytes; } callback(null, chunk); }
-    catch { callback(new Error('Discogs progress handler failed.')); }
+    catch { callback(new DiscogsBulkError('INTERNAL', 'Discogs progress handler failed.')); }
   } }), createGunzip({ chunkSize: 64 * 1024 }), new Writable({ write(chunk: Buffer, _encoding, callback) {
     try {
-      xmlBytes += chunk.length; if (xmlBytes > limits.maxXmlBytes) throw new Error('Discogs XML input exceeds its bound.');
+      xmlBytes += chunk.length; if (xmlBytes > limits.maxXmlBytes) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs XML input exceeds its bound.', 'xml-bytes');
       feed(decoder.decode(chunk, { stream: true })); callback();
-    } catch (error) { callback(error as Error); }
-  } }), { signal: options.signal });
-  feed(decoder.decode()); parser.close();
-  if (!rootSeen || release || stack.length) throw new Error('Incomplete Discogs XML.');
+    } catch (error) { callback(error instanceof DiscogsBulkError ? error : new DiscogsBulkError('INVALID_XML', 'Discogs XML must be valid UTF-8.')); }
+  } }), { signal: options.signal }); }
+  catch (error) {
+    try { progress(); } catch { /* Preserve the original typed failure. */ }
+    stopped(options.signal);
+    if (error instanceof DiscogsBulkError) throw error;
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    if (code === 'Z_DATA_ERROR' || code === 'Z_BUF_ERROR' || code === 'Z_NEED_DICT')
+      throw new DiscogsBulkError('INVALID_GZIP', 'Discogs gzip data or checksum is invalid.');
+    throw new DiscogsBulkError('INPUT_IO', 'Discogs compressed input could not be read.');
+  }
+  stopped(options.signal);
+  progress();
+  try { feed(decoder.decode()); parser.close(); }
+  catch (error) { throw error instanceof DiscogsBulkError ? error : new DiscogsBulkError('INVALID_XML', 'Discogs XML must be valid UTF-8.'); }
+  if (!rootSeen || release || stack.length) throw new DiscogsBulkError('INVALID_XML', 'Incomplete Discogs XML.');
   if (hash.digest('hex') !== provenance.sha256 || provenance.compressedBytes !== undefined && compressedBytes !== provenance.compressedBytes)
-    throw new Error('Discogs compressed dump pin mismatch.');
+    throw new DiscogsBulkError('PIN_MISMATCH', 'Discogs compressed dump pin mismatch.');
   const candidates: DiscogsBulkCandidate[] = [];
   for (const group of groups.values()) {
     if (!group.contexts.size || group.ambiguous || group.limited) continue;
@@ -275,40 +303,121 @@ export async function extractDiscogsBulk(gzip: AsyncIterable<Uint8Array> | Itera
     provenance: { ...provenance, licence: 'CC0-1.0', licenceUrl: 'https://data.discogs.com/', compressedBytes, catalogSha256: catalogHash.digest('hex') },
     counts: { catalogEntries: catalog.length, catalogGroups: groups.size, observedReleases: observed, eligibleReleases: eligible,
       matchedReleases: matched, candidateGroups: candidates.length, ambiguousGroups, unknownGroups: groups.size - candidates.length, dropped }, candidates };
-  if (Buffer.byteLength(JSON.stringify(result)) > limits.maxOutputBytes) throw new Error('Discogs evidence output exceeds its bound.');
+  if (Buffer.byteLength(JSON.stringify(result)) > limits.maxOutputBytes) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs evidence output exceeds its bound.', 'output-bytes');
+  stopped(options.signal);
   progress(true);
   return result;
 }
 
-async function main() {
-  const [catalogRevision, catalogFile, gzipFile, dumpDate, sha256, output] = process.argv.slice(2);
-  if (!validRevision.test(catalogRevision) || !catalogFile || !gzipFile || !dumpDate || !sha256 || !output || process.argv.length !== 8)
-    throw new Error('Provide REVISION CATALOG.jsonl RELEASES.xml.gz DUMP_DATE SHA256 OUTPUT.json.');
+async function readCatalog(catalogFile: string, signal: AbortSignal) {
   const catalog: CatalogSong[] = [];
   const decoder = new TextDecoder('utf-8', { fatal: true }); let catalogBytes = 0, pending = '';
   const accept = (line: string) => {
     if (!line.trim()) return;
-    if (line.length > 4096 || catalog.length >= defaults.maxCatalogEntries) throw new Error('Public catalog input exceeds its bound.');
+    if (line.length > 4096 || catalog.length >= defaults.maxCatalogEntries)
+      throw new DiscogsBulkError('RESOURCE_LIMIT', 'Public catalog input exceeds its bound.', line.length > 4096 ? 'catalog-line' : 'catalog-entries');
     catalog.push(JSON.parse(line) as CatalogSong);
   };
-  for await (const chunk of createReadStream(catalogFile)) {
-    catalogBytes += chunk.length;
-    if (catalogBytes > 128 * 1024 * 1024) throw new Error('Public catalog input exceeds its bound.');
-    const lines = (pending + decoder.decode(chunk, { stream: true })).split('\n'); pending = lines.pop()!;
-    if (pending.length > 4096) throw new Error('Public catalog input exceeds its bound.');
-    for (const line of lines) accept(line);
-  }
-  accept(pending + decoder.decode());
-  const sourceUrl = 'https://data.discogs.com/?download=' + encodeURIComponent('data/' + dumpDate.slice(0, 4) + '/discogs_' + dumpDate.replaceAll('-', '') + '_releases.xml.gz');
-  const controller = new AbortController(); const stop = () => controller.abort(); process.once('SIGINT', stop); process.once('SIGTERM', stop);
   try {
-    const result = await extractDiscogsBulk(createReadStream(gzipFile), catalog, { catalogRevision, dumpDate, sha256, sourceUrl }, {
-      signal: controller.signal, onProgress: progress => console.error(JSON.stringify({ source: 'discogs-bulk', ...progress })),
+    for await (const chunk of createReadStream(catalogFile, { signal })) {
+      stopped(signal); catalogBytes += chunk.length;
+      if (catalogBytes > 128 * 1024 * 1024) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Public catalog input exceeds its bound.', 'catalog-bytes');
+      const lines = (pending + decoder.decode(chunk, { stream: true })).split('\n'); pending = lines.pop()!;
+      if (pending.length > 4096) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Public catalog input exceeds its bound.', 'catalog-line');
+      for (const line of lines) accept(line);
+    }
+    accept(pending + decoder.decode());
+  } catch (error) {
+    stopped(signal); if (error instanceof DiscogsBulkError) throw error;
+    throw new DiscogsBulkError(error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_CATALOG' : 'INPUT_IO', 'Public catalog input is unavailable or invalid.');
+  }
+  return catalog;
+}
+
+/** The target appears only after complete verification and a private, fsynced temporary file. */
+async function writeEvidence(output: string, bytes: Buffer, signal: AbortSignal, state: (value: DiscogsBulkOutputState) => void) {
+  if (bytes.length > defaults.maxOutputBytes) throw new DiscogsBulkError('RESOURCE_LIMIT', 'Discogs evidence output exceeds its bound.', 'output-bytes');
+  const requested = resolve(output), parent = await realpath(dirname(requested));
+  const directory = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  let file: FileHandle | undefined, pending = false;
+  const temporaryName = '.discogs-output-' + randomUUID() + '.tmp';
+  const scoped = process.platform === 'linux' ? '/proc/self/fd/' + directory.fd : parent;
+  const temporary = join(scoped, temporaryName), target = join(scoped, basename(requested));
+  let original: Stats;
+  const checkDirectory = async () => {
+    const current = await directory.stat(), named = await lstat(parent);
+    if (!current.isDirectory() || named.isSymbolicLink() || current.dev !== original.dev || current.ino !== original.ino ||
+        named.dev !== original.dev || named.ino !== original.ino || process.platform !== 'win32' &&
+        ((current.mode & 0o077) !== 0 || current.uid !== process.getuid!())) throw new DiscogsBulkError('OUTPUT_IO', 'Use an owned private output directory.');
+  };
+  try {
+    original = await directory.stat();
+    stopped(signal); await checkDirectory();
+    file = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600); pending = true;
+    await file.chmod(0o600);
+    for (let at = 0; at < bytes.length;) {
+      stopped(signal); const written = await file.write(bytes, at, Math.min(1024 * 1024, bytes.length - at), at);
+      if (written.bytesWritten < 1) throw new DiscogsBulkError('OUTPUT_IO', 'Discogs output write stopped.'); at += written.bytesWritten;
+    }
+    await file.sync(); const descriptor = await file.stat(), named = await lstat(temporary);
+    if (!descriptor.isFile() || descriptor.nlink !== 1 || descriptor.size !== bytes.length || descriptor.dev !== named.dev || descriptor.ino !== named.ino ||
+        process.platform !== 'win32' && ((descriptor.mode & 0o777) !== 0o600 || descriptor.uid !== process.getuid!()))
+      throw new DiscogsBulkError('OUTPUT_IO', 'Discogs output file identity changed.');
+    await checkDirectory(); stopped(signal);
+    await link(temporary, target); state('created-unconfirmed');
+    // After the exclusive commit, finish its durability sequence even if a signal arrives.
+    await directory.sync(); await unlink(temporary); pending = false; await directory.sync();
+    const completed = await lstat(target), final = await file.stat();
+    if (!completed.isFile() || completed.nlink !== 1 || completed.dev !== descriptor.dev || completed.ino !== descriptor.ino ||
+        final.size !== bytes.length || completed.size !== bytes.length) throw new DiscogsBulkError('OUTPUT_IO', 'Discogs output file identity changed.');
+    await checkDirectory(); state('complete');
+  } catch (error) {
+    if (error instanceof DiscogsBulkError) throw error;
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    throw new DiscogsBulkError(code === 'EEXIST' ? 'OUTPUT_EXISTS' : 'OUTPUT_IO', 'Discogs evidence output could not be committed.');
+  } finally {
+    try { await file?.close(); } finally {
+      try { if (pending) await unlink(temporary); } finally { await directory.close(); }
+    }
+  }
+}
+
+async function main() {
+  const controller = new AbortController(); let interrupted: 'SIGINT' | 'SIGTERM' | undefined;
+  let outputState: DiscogsBulkOutputState = 'not-created', phase: 'input' | 'extract' | 'output' = 'input';
+  let snapshot: DiscogsBulkProgress = { compressedBytes: 0, xmlBytes: 0, observedReleases: 0, eligibleReleases: 0,
+    matchedReleases: 0, retainedGroups: 0, maxRssKiB: process.resourceUsage().maxRSS, verified: false };
+  const signal = (value: 'SIGINT' | 'SIGTERM') => { interrupted ??= value; controller.abort(); };
+  const interrupt = () => signal('SIGINT'), terminate = () => signal('SIGTERM');
+  const receipt = (value: Record<string, unknown>) => process.stderr.write(JSON.stringify({ version: 1, source: 'discogs-bulk', ...value }) + '\n');
+  const brokenReceipt = () => { controller.abort(); process.exitCode = 1; };
+  process.stdout.on('error', brokenReceipt); process.stderr.on('error', brokenReceipt);
+  process.once('SIGINT', interrupt); process.once('SIGTERM', terminate);
+  try {
+    const [catalogRevision, catalogFile, gzipFile, dumpDate, sha256, output] = process.argv.slice(2);
+    if (!validRevision.test(catalogRevision) || !catalogFile || !gzipFile || !dumpDate || !sha256 || !output || process.argv.length !== 8)
+      throw new DiscogsBulkError('INVALID_ARGUMENTS', 'Provide REVISION CATALOG.jsonl RELEASES.xml.gz DUMP_DATE SHA256 OUTPUT.json.');
+    const sourceUrl = 'https://data.discogs.com/?download=' + encodeURIComponent('data/' + dumpDate.slice(0, 4) + '/discogs_' + dumpDate.replaceAll('-', '') + '_releases.xml.gz');
+    const provenance = { catalogRevision, dumpDate, sha256, sourceUrl }; validateProvenance(provenance);
+    receipt({ phase: 'input', input: gzipFile === '-' ? 'stdin' : 'file' });
+    const catalog = await readCatalog(catalogFile, controller.signal); phase = 'extract';
+    const result = await extractDiscogsBulk(gzipFile === '-' ? process.stdin : createReadStream(gzipFile), catalog, provenance, {
+      signal: controller.signal, onProgress: progress => { snapshot = { ...progress }; receipt({ phase: progress.verified ? 'verified' : 'progress', ...progress }); },
     });
-    await writeFile(output, JSON.stringify(result) + '\n', { flag: 'wx', mode: 0o600 });
-    console.log(JSON.stringify({ ...result.counts, compressedBytes: result.provenance.compressedBytes, maxRssKiB: process.resourceUsage().maxRSS,
-      outputSha256: createHash('sha256').update(JSON.stringify(result) + '\n').digest('hex') }));
-  } finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+    phase = 'output'; stopped(controller.signal); const bytes = Buffer.from(JSON.stringify(result) + '\n');
+    await writeEvidence(output, bytes, controller.signal, value => { outputState = value; });
+    if (interrupted) throw new DiscogsBulkError('ABORTED', 'Discogs extraction was aborted after committing its verified output.');
+    const outputSha256 = createHash('sha256').update(bytes).digest('hex');
+    receipt({ phase: 'complete', outputState, outputBytes: bytes.length, outputSha256 });
+    process.stdout.write(JSON.stringify({ ...result.counts, compressedBytes: result.provenance.compressedBytes,
+      maxRssKiB: process.resourceUsage().maxRSS, outputSha256 }) + '\n');
+  } catch (error) {
+    const failure = error instanceof DiscogsBulkError ? error : new DiscogsBulkError(phase === 'input' ? 'INPUT_IO' : phase === 'output' ? 'OUTPUT_IO' : 'INTERNAL', 'Discogs operation failed.');
+    snapshot.maxRssKiB = process.resourceUsage().maxRSS;
+    receipt({ phase: 'failed', code: interrupted && outputState === 'not-created' ? 'ABORTED' : failure.code,
+      ...(failure.resource ? { resource: failure.resource } : {}), ...(interrupted ? { signal: interrupted } : {}), outputState, ...snapshot });
+    process.exitCode = interrupted === 'SIGINT' ? 130 : interrupted === 'SIGTERM' ? 143 : 1;
+  } finally { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', terminate); }
 }
 if (isOperatorEntrypoint(import.meta.url, 'discogs-bulk'))
-  main().catch(() => { console.error('Discogs bulk extraction failed; no verified evidence was published.'); process.exitCode = 1; });
+  void main();
