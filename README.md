@@ -36,47 +36,47 @@ KaraBooth 1.4.0 on Windows and mobile web with fictional show data. The native m
 
 ### Host workspace
 
-![KaraBooth 1.4.0 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-5e9b15ab5228.png)
+![KaraBooth 1.4.0 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-d4f3cc758b3b.png)
 
 ### Account Songbook
 
-![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-ad39984ea49b.png)
+![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-3bccd772b5ee.png)
 
 ### Discover
 
-![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-c8428a6ca3ee.png)
+![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-1ae10d00df26.png)
 
 ### Filesystem sources
 
-![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-16cc31955d83.png)
+![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-35f16a8095ce.png)
 
 ### Recording formats
 
-![The Format column identifies paired lyric tracks, CD+G, video and a TPV Kit with a KaraStudio tooltip.](docs/screenshots/screenshot-booth-desktop-format-6ede01e6712b.png)
+![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-366f012754e3.png)
 
 ### Add to Queue
 
-![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-214709096b54.png)
+![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-febef59e25b8.png)
 
 ### Singer Display
 
-![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-68ef9c71875f.png)
+![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-ed283370aae5.png)
 
 ### Live Queue preferences
 
-![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-df5c884a58e9.png)
+![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-5203a25cdeed.png)
 
 ### My Music on mobile
 
-![My Music with Starred Songs, a playlist and a performance history entry.](docs/screenshots/screenshot-booth-mobile-web-my-music-939762ba6e85.png)
+![My Music with Starred Songs, a saved playlist and the Performance History section.](docs/screenshots/screenshot-booth-mobile-web-my-music-a234e1810148.png)
 
 ### Mobile playlist
 
-![Two songs in a mobile playlist with reorder handles and individual song menus.](docs/screenshots/screenshot-booth-mobile-web-playlist-e6310e1e1a09.png)
+![Two songs in a mobile playlist with reorder handles and individual song menus.](docs/screenshots/screenshot-booth-mobile-web-playlist-b10365dc84ea.png)
 
 ### Mobile song details
 
-![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-913f918affe8.png)
+![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-7f45306bb6ef.png)
 
 ### Mobile companion on Android
 
