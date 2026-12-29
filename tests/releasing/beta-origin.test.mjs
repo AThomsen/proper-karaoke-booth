@@ -73,7 +73,9 @@ test('promote only the advertised, validated preview newer than the stable versi
   await mkdir(build, { recursive: true });
   await writeFile(join(root,'index.html'), '<a href="./v' + manifest.version + '/release-manifest.json">manifest</a>');
   await writeFile(join(build,'release-manifest.json'), JSON.stringify(manifest));
-  assert.equal(await newerPublishedBeta(directory, '0.10.50'), true);
+  assert.equal(await newerPublishedBeta(directory, '0.10.47'), true);
+  assert.equal(await newerPublishedBeta(directory, '0.10.48'), false);
+  assert.equal(await newerPublishedBeta(directory, '0.10.50'), false);
   assert.equal(await newerPublishedBeta(directory, '1.0.0'), false);
   assert.equal(await newerPublishedBeta(directory, '1.3.0'), false);
   await writeFile(join(build,'release-manifest.json'), '{');

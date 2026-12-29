@@ -201,7 +201,8 @@ export async function newerPublishedBeta(publicDirectory, stable) {
     const manifest = JSON.parse(bytes.toString('utf8'));
     if (manifest.channel !== 'beta' || manifest.version !== version) return false;
     manifestRecords(manifest, version);
-    return newestFirst(releaseBetaTag(manifest.tag).slice(1).split('-')[0], releaseVersion(stable)) < 0;
+    const target = releaseBetaTag(manifest.tag).slice(1).split('-')[0];
+    return newestFirst(version, releaseVersion(stable)) < 0 && newestFirst(target, stable) < 0;
   } catch { return false; } // An absent or incomplete preview cannot block stable publication.
 }
 
