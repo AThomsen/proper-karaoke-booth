@@ -53,3 +53,10 @@ test('directory templates and repeated placeholders must match before proposing 
   const result = previewMetadata(versions, id => ({ path: paths[id] }), ['${Artist}/${Artist} - ${Title}'], 'artist-title');
   assert.equal(result.length, 1); assert.equal(result[0].artist, 'Nada Surf'); assert.equal(result[0].title, 'Popular');
 });
+
+test('preview does not replace paired CDG metadata with the name of its ZIP container', () => {
+  const version: Version = { id: 'zip', artist: 'East', title: 'Fifth', rating: 'unrated' };
+  const media = () => ({path:'/converted/track.mp4',sourcePath:'/music/Set/Bundle.ZIP'});
+  assert.deepEqual(previewMetadata([version],media,['${Artist}/${Title}'],'artist-title'),[]);
+  assert.deepEqual(previewMetadata([version],media,[],'artist-title'),[]);
+});

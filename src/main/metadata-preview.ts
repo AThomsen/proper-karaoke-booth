@@ -14,7 +14,9 @@ function proposal(version: Version, media: PreviewMedia, templates: readonly str
   if (version.source || version.removedFromLibrary) return null;
   const stored = media(version.id);
   const path = stored?.sourcePath ?? stored?.path;
-  if (!path || !(version.localFormat === 'tpvkit' ? /\.tpvkit$/i.test(path) : KARAOKE_FILENAME_EXTENSION.test(path))) return null;
+  // ZIP imports take metadata from the matched CDG member. The stored source
+  // names the container only, so re-parsing it would silently rename the song.
+  if (!path || /\.zip$/i.test(path) || !(version.localFormat === 'tpvkit' ? /\.tpvkit$/i.test(path) : KARAOKE_FILENAME_EXTENSION.test(path))) return null;
   const parsed = metadataForImport(path, templates, fallback);
   if (!parsed.matchedTemplate || !parsed.title.trim() || parsed.title.length > 500 || parsed.artist.length > 500) return null;
   // A template can capture a subset of the metadata. Preserve the previously
