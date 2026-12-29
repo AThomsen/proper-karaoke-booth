@@ -1809,8 +1809,19 @@ function App() {
       </>}
     </main>
     {compactSources && sourceAccountNotices}
-    {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
-      onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
+    <div className="workspace-notices">
+      {showId && <PhotoReviewNotices key={showId} compact={viewport.width <= 850} pending={photoReview.review?.photos?.pending.map(({ id, singer }) => ({ id, singer })) ?? []}
+        onReview={() => { navigateWorkspace('remote'); setLiveQueueView('photos'); requestAnimationFrame(() => document.getElementById('room-photo-review-heading')?.focus()); }} />}
+      <div className="host-notices" aria-label="Notifications">
+        <YouTubeDownloadsPanel onOpenTrack={openHostTrack} bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
+          hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
+          onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
+        {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
+          {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
+          {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
+        </HostNotice>}
+      </div>
+    </div>
     {hostVisiblePanels.library && hasRightPanels && <PanelSeparator className="queue-separator" label={libraryLayout ? 'Resize Host Queue Height' : 'Resize Host Queue Width'} orientation={libraryLayout ? 'horizontal' : 'vertical'} reverse value={libraryLayout ? fittedPanels.libraryQueue : Math.min(fittedPanels.queue, queueMaximum)} minimum={libraryLayout ? 100 : 260} maximum={libraryLayout ? libraryQueueMaximum : queueMaximum} defaultValue={libraryLayout ? DEFAULT_HOST_PANEL_SIZES.libraryQueue : DEFAULT_HOST_PANEL_SIZES.queue} onChange={value => changePanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} onCommit={value => commitPanelSize(libraryLayout ? 'libraryQueue' : 'queue', value)} />}
     {hasRightPanels && <aside className="host-queue-panel" aria-label={hostVisiblePanels.queue ? "Singer rotation" : "Singer preview"} data-preview-position={settings.hostPreviewPosition}>
       {settings.hostPreviewPosition === 'above' && <>{preview}{previewSeparator}</>}
@@ -1962,15 +1973,6 @@ function App() {
       setNotice(queueNotice || (settings.autoApprove ? 'Song added to the queue.' : 'Request submitted for review.'), 'success');
     }} />}
     {playlistVersion && state && <AddToPlaylistDialog song={playlistVersion} singers={state.singers.filter(s => !s.archived)} playlists={collections.playlists} onClose={() => setPlaylistVersion(null)} onSave={async playlistId => { if (!await mutateCollections({ type: 'add', playlistId, versionId: playlistVersion.id })) throw new Error('Could not add the song.'); }} />}
-    <div className="host-notices" aria-label="Notifications">
-      <YouTubeDownloadsPanel onOpenTrack={openHostTrack} bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
-        hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
-        onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
-      {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
-        {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
-        {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}
-      </HostNotice>}
-    </div>
     {mediaManagerOpen && state && <LibraryMediaManager onOpenTrack={openHostTrack} bridge={window.tpv} versions={state.versions} refresh={filenameRefresh}
       importing={importActive || importPickerBusy} fileOperation={relinkBusy} onAdd={beginImport} onRemove={removeLibraryMedia} onClose={() => setMediaManagerOpen(false)} />}
     {mediaReviewOpen && <MediaReviewDialog onOpenTrack={openHostTrack} bridge={window.tpv} versions={versions} onRelink={relinkSong} onRemove={removeLibraryMedia} onClose={() => setMediaReviewOpen(false)} />}
