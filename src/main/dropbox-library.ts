@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ShowState } from '../domain';
-import { metadataFromPath } from '../domain/metadata';
+import { metadataForImport } from '../domain/metadata';
 import type { Settings } from '../domain/settings';
 import type { DropboxSource } from '../domain/streaming-source';
 import type { DropboxVideo } from './dropbox-api';
@@ -19,7 +19,7 @@ export function indexDropboxFolder(state: ShowState, folderId: string, accountSc
   });
   for (const video of byFile.values()) {
     const { title, artist, djCode, trackNumber, metadataFields, matchedTemplate, ambiguous } =
-      metadataFromPath(video.path, settings.metadataTemplates, settings.metadataFormat);
+      metadataForImport(video.path, settings.metadataTemplates, settings.metadataFormat);
     const source: DropboxSource = { provider: 'dropbox', accountScope, folderId, fileId: video.id };
     versions.push({ id: randomUUID(), title: title.trim() || video.name, artist, rating: 'unrated', source,
       ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),

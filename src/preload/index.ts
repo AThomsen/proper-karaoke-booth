@@ -12,6 +12,7 @@ import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/
 // reach unrelated main-process capabilities; main still validates every call.
 contextBridge.exposeInMainWorld('tpv', {
   applause: { trigger: () => ipcRenderer.invoke('host:applause-trigger') },
+  openKaraStudio: () => ipcRenderer.invoke('host:open-karastudio'),
   openProviderPlans: (provider: 'karafun' | 'partytyme') => ipcRenderer.invoke('host:provider-plans', provider),
   partyTyme: {
     status: () => ipcRenderer.invoke('host:partytyme-status'),

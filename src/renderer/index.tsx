@@ -216,6 +216,7 @@ declare global {
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
       getCatalogDiscover: () => Promise<DiscoverResult>;
       openKaraokeOnDemandCatalog: () => Promise<void>;
+      openKaraStudio: () => Promise<void>;
       openProviderPlans: (provider: SubscriptionProvider) => Promise<void>;
 
       singerScreens: SingerScreenBridge;
@@ -1300,6 +1301,8 @@ function App() {
     }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion) return;
     switch (action) {
+      case 'manageFiles': setMediaManagerOpen(true); break;
+      case 'removeFolder': void removeLibraryMedia({ kind: 'folder' }); break;
       case 'showSources': navigateWorkspace('sources', true); break;
       case 'toggleAutoApprove': void savePreferencePatch({ autoApprove: !settings.autoApprove }); break;
       case 'queueMoveUp': moveSelectedQueueItem(-1); break;
@@ -1549,7 +1552,18 @@ function App() {
             </form>
           </details>
         </>}
-        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2><SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
+        {screen === 'sources' && <div className="sources-panel"><h2>Sources</h2>
+          <section className="filesystem-sources" aria-label="Filesystem">
+            <h3>Filesystem</h3>
+            <p className="muted">Add TPV Kits, MP4 videos, CD+G, LRC or ZIP files. Folders include subfolders. Removing songs keeps your original files.</p>
+            <div className="filesystem-actions">
+              <button disabled={busy || importPickerBusy || importActive || relinkBusy} onClick={() => void beginImport('files')}>Add Files…</button>
+              <button disabled={busy || importPickerBusy || importActive || relinkBusy} onClick={() => void beginImport('folder')}>Add Folder…</button>
+              <button disabled={busy || importPickerBusy || relinkBusy} onClick={() => setMediaManagerOpen(true)}>Manage Files and Folders…</button>
+              <button disabled={busy || importPickerBusy || importActive || relinkBusy} onClick={() => void removeLibraryMedia({ kind: 'folder' })}>Remove Folder…</button>
+            </div>
+          </section>
+          <SourceToggles value={searchSourceChoices(settings)} managedSources={managedSources} dropboxConfigured={dropboxStatus.state !== 'unconfigured'} dropboxControls={window.tpv.dropboxCloud && <DropboxCloudSettings bridge={window.tpv.dropboxCloud} status={dropboxStatus} />} onSave={async value => setSettings(await window.tpv.saveSettings(sourceSearchPatch(settings, value)))} />{window.tpv.managedLibrary && <section aria-label="Manage library sources"><h3>Manage My Sources</h3>
             <ManagedLibrarySettings bridge={window.tpv.managedLibrary} status={managedLibraryStatus} /></section>}
           <KaraFunPanel bridge={window.tpv.karaFun} status={karaFunAccount} versions={state.versions}
             openPlans={() => window.tpv.openProviderPlans('karafun')} />
@@ -1782,6 +1796,7 @@ function App() {
       {contextMenu.version.source?.provider === 'youtube' && <button role="menuitem" disabled={busy || !!contextMenu.version.youtubeSearchReceipt} onClick={() => { const version = contextMenu.version; setContextMenu(null); void run(async () => { const result = await downloadLibrarySong(version, window.tpv); if (result.ok && result.versionId) setSelectedVersionId(result.versionId); return result; }); }}>Download Video / Retry</button>}
       <button role="menuitem" disabled={relinkBusy || !contextMenu.version.persisted || !!contextMenu.version.source} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void relinkSong(id); }}>Relink File…</button>
       {contextMenu.version.persisted && !contextMenu.version.source && <button role="menuitem" disabled={busy || relinkBusy} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void removeLibraryMedia({ kind: 'file', id }); }}>Remove from Library…</button>}
+      {contextMenu.version.persisted && !contextMenu.version.source && <button role="menuitem" disabled={busy || relinkBusy || importActive} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void removeLibraryMedia({ kind: 'parent', id }); }}>Remove Containing Folder…</button>}
       <button role="menuitem" disabled={!contextMenu.version.persisted || !!contextMenu.version.source && !cachedVideoIds.includes(contextMenu.version.id)} onClick={() => { const id = contextMenu.version.id; setContextMenu(null); void run(() => window.tpv.revealMedia(id)); }}>Show in Files…</button>
     </div>}
     {queueVersion && state && <SongRequestDialog version={state.versions.find(version => version.id === queueVersion.id) ?? queueVersion}

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MAX_FILENAME_METADATA_BATCH, metadataFieldKey, metadataFromPath, validCapturedMetadata, type MetadataFormat } from '../domain/metadata';
+import { KARAOKE_FILENAME_EXTENSION, MAX_FILENAME_METADATA_BATCH, metadataFieldKey, metadataForImport, validCapturedMetadata, type MetadataFormat } from '../domain/metadata';
 import type { ShowState, Version } from '../domain';
 
 type PreviewMedia = (id: string) => { path: string; sourcePath?: string } | undefined;
@@ -14,8 +14,8 @@ function proposal(version: Version, media: PreviewMedia, templates: readonly str
   if (version.source || version.removedFromLibrary) return null;
   const stored = media(version.id);
   const path = stored?.sourcePath ?? stored?.path;
-  if (!path || !(version.localFormat === 'tpvkit' ? /\.tpvkit$/i.test(path) : /\.mp4$/i.test(path))) return null;
-  const parsed = metadataFromPath(path, templates, fallback);
+  if (!path || !(version.localFormat === 'tpvkit' ? /\.tpvkit$/i.test(path) : KARAOKE_FILENAME_EXTENSION.test(path))) return null;
+  const parsed = metadataForImport(path, templates, fallback);
   if (!parsed.matchedTemplate || !parsed.title.trim() || parsed.title.length > 500 || parsed.artist.length > 500) return null;
   // A template can capture a subset of the metadata. Preserve the previously
   // saved optional fields that this pattern did not describe.

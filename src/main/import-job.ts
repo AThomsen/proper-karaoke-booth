@@ -5,6 +5,8 @@ import type { ImportProgress, ImportResult, ImportResultsPage, ImportSelection }
 import { hashImportFile, ImportCancelled, ImportFileError } from './import-hash';
 import { mediaIdentityMatches, type MediaIdentity } from './media-verification';
 
+export const DIRECT_IMPORT_EXTENSIONS = ['mp4', 'tpvkit'];
+const direct = new Set(DIRECT_IMPORT_EXTENSIONS.map(extension => '.' + extension));
 type Candidate = { path: string; name: string; kind: 'file' | 'directory'; error?: true; convert?: true; importDirectory?: string };
 type ImportCommitResult = { outcome: 'imported' | 'duplicate'; needsReview?: boolean };
 /** Optional metadata reading may yield before the atomic commit. */
@@ -165,7 +167,7 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
       if (signal.aborted) throw new ImportCancelled();
       const extension = extname(path).toLowerCase();
       if (paired.has(extension) && extension !== '.zip' && !lyrics.has(extension) && lyricStems.has(stemKey(path))) continue;
-      yield { path, name: basename(path), kind: 'file', ...(extension === '.mp4' || extension === '.tpvkit' ? {} : paired.has(extension) ? { convert: true } : { error: true }) };
+      yield { path, name: basename(path), kind: 'file', ...(direct.has(extension) ? {} : paired.has(extension) ? { convert: true } : { error: true }) };
     }
     return;
   }
@@ -185,17 +187,27 @@ async function* candidates(kind: 'files' | 'folder', paths: string[], signal: Ab
     }
     catch { if (signal.aborted) throw new ImportCancelled(); yield { path: directory.path, name: label(directory.path), kind: 'directory', error: true }; continue; }
     try {
+      // Audio companions are consumed by the lyric worker, regardless of
+      // directory enumeration order. Count only genuinely orphaned audio.
+      const lyricNames = new Set<string>();
+      const companions: string[] = [];
       while (!signal.aborted) {
         const entry = await dir.read();
         if (!entry) break;
         const path = join(directory.path, entry.name);
         if (entry.isDirectory()) stack.push({ path, root: directory.root, importDirectory });
-        else if (entry.isFile() && ['.mp4', '.tpvkit'].includes(extname(entry.name).toLowerCase())) yield { path, name: label(path), kind: 'file', importDirectory };
-        else if (entry.isFile() && paired.has(extname(entry.name).toLowerCase()) && (lyrics.has(extname(entry.name).toLowerCase()) || extname(entry.name).toLowerCase() === '.zip'))
-          yield { path, name: label(path), kind: 'file', convert: true, importDirectory };
-        else if (entry.isFile()) onScan('unsupported', label(path));
+        else if (entry.isFile()) {
+          const extension = extname(entry.name).toLowerCase();
+          if (direct.has(extension)) yield { path, name: label(path), kind: 'file', importDirectory };
+          else if (!paired.has(extension)) onScan('unsupported', label(path));
+          else if (lyrics.has(extension) || extension === '.zip') {
+            if (lyrics.has(extension)) lyricNames.add(stemKey(path));
+            yield { path, name: label(path), kind: 'file', convert: true, importDirectory };
+          } else companions.push(path);
+        }
       }
       if (signal.aborted) throw new ImportCancelled();
+      for (const path of companions) if (!lyricNames.has(stemKey(path))) onScan('unsupported', label(path));
     } catch (error) {
       if (signal.aborted || error instanceof ImportCancelled) throw new ImportCancelled();
       yield { path: directory.path, name: label(directory.path), kind: 'directory', error: true };

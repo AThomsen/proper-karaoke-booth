@@ -25,7 +25,7 @@ import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
 import { KJ_PICKS_ID, type HistoryEntry } from '../domain/collections';
 import { isMissingSongStatus, normalizeMissingRequest } from '../domain/missing-request';
-import { metadataFromPath } from '../domain/metadata';
+import { metadataForImport } from '../domain/metadata';
 import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
@@ -124,6 +124,7 @@ import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
 import { CdgImport } from './cdg-import';
+import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
 import { lyricBackdropPath, validateLyricBackdropFile } from './lyric-backdrop';
 import { ShowBackup } from './show-backup';
@@ -1484,6 +1485,7 @@ function reportEventLogWindowFailure(): void {
 }
 const brandingDirectory = join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'assets'), 'branding');
 const applicationIcon = join(brandingDirectory, process.platform === 'win32' ? 'app.ico' : 'app.png');
+const studioReleasePage = 'https://release.thepropervolume.com/studio/';
 const boothReleasePage = 'https://release.thepropervolume.com/booth/';
 
 const queueDisplay = new QueueDisplayWindow({
@@ -2051,6 +2053,11 @@ function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
   if (action === 'whatsNew') {
     void shell.openExternal(new URL('latest/RELEASE_NOTES.md', boothReleasePage).href)
       .catch(() => dialog.showErrorBox('Release notes unavailable', 'Booth could not open the release notes in your browser.'));
+    return;
+  }
+  if (action === 'getKaraStudio') {
+    void shell.openExternal(studioReleasePage)
+      .catch(() => dialog.showErrorBox('KaraStudio unavailable', 'Could not open the download page in your browser.'));
     return;
   }
   if (action === 'getMobileApp') {
@@ -2733,6 +2740,20 @@ async function executeDesktopOperation(command: ImmediateControlOperation, signa
   signal.throwIfAborted();
   switch (command.operation) {
     case 'controller.status': return { available: !!remoteController?.liveUrl && !endShowActive() };
+    case 'resources.mobile': case 'resources.studio':
+      await shell.openExternal(command.operation === 'resources.mobile' ? new URL('#mobile', boothReleasePage).href : studioReleasePage);
+      return { opened: true };
+    case 'library.sources': case 'library.files': case 'library.add-files': case 'library.add-folder':
+    case 'library.remove-folder': case 'library.remove-file': case 'library.discover': case 'library.refresh':
+      if (workspaceMenuContext.modal || removingLibraryMedia || relinking || catalogImportActive() || cdgImport?.active())
+        throw new ControlError('busy', 'Complete the pending desktop action first.');
+      showHostWindow();
+      dispatchHostAction(({
+        'library.sources': 'showSources', 'library.files': 'manageFiles', 'library.add-files': 'importVideo',
+        'library.add-folder': 'importDirectory', 'library.remove-folder': 'removeFolder', 'library.remove-file': 'manageFiles',
+        'library.discover': 'showDiscover', 'library.refresh': 'refreshDiscover',
+      } as const)[command.operation]);
+      return { opened: true };
     case 'controller.settings':
       if (workspaceMenuContext.modal) throw new ControlError('busy','Complete the pending desktop action first.');
       dispatchHostAction('settings:remote-host');
@@ -3911,7 +3932,7 @@ async function startLyricImport(path: string, importSettings: Settings, signal?:
 }
 async function importFiles(kind: ImportSelection | 'choose') {
   if (!host || host.isDestroyed() || shuttingDown || !importJob) throw new Error('Import is unavailable.');
-  if (importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive()) throw new Error('An import is already in progress.');
+  if (removingLibraryMedia || importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive()) throw new Error('An import is already in progress.');
   importPickerOpen = true;
   try {
     if (kind === 'choose') {
@@ -3923,7 +3944,7 @@ async function importFiles(kind: ImportSelection | 'choose') {
     if (shuttingDown || host.isDestroyed()) return null;
     const selection = await dialog.showOpenDialog(host, kind === 'folder'
       ? { title: 'Import karaoke folder', properties: ['openDirectory'] }
-      : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, TPV Kit, paired lyrics and ZIP', extensions: ['mp4', 'tpvkit', ...LYRIC_FILE_EXTENSIONS] }] });
+      : { title: 'Import karaoke files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Karaoke video, TPV Kit, paired lyrics and ZIP', extensions: [...DIRECT_IMPORT_EXTENSIONS, ...LYRIC_FILE_EXTENSIONS] }] });
     if (selection.canceled || shuttingDown || !selection.filePaths.length) return null;
     batchImportSettings = structuredClone(settings);
     importParsing = { metadataFormat: batchImportSettings.metadataFormat, metadataTemplates: batchImportSettings.metadataTemplates };
@@ -3939,10 +3960,10 @@ function localMediaSelection(input: { kind: 'file' | 'folder' | 'parent'; id?: s
     const nested = relative(folder, path);
     return nested !== '' && nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested);
   };
-  return store.libraryMediaLocations().filter(row => available.has(row.id) && (inFolder(row.path) || !!row.sourcePath && inFolder(row.sourcePath)));
+  return store.libraryMediaLocations().filter(row => available.has(row.id) && inFolder(row.sourcePath ?? row.path));
 }
 async function removeIndexedMedia(input: { kind: 'file' | 'folder' | 'parent'; id?: string }) {
-  if (!host || host.isDestroyed() || shuttingDown || removingLibraryMedia || relinking || restorePending)
+  if (!host || host.isDestroyed() || shuttingDown || removingLibraryMedia || relinking || restorePending || importPickerOpen || cdgPickerOpen || cdgImport?.active() || catalogImportActive())
     return { ok: false, error: 'Finish the current library operation first.' };
   const window = host;
   const { showId, hostEpoch } = state;
@@ -3971,10 +3992,14 @@ async function removeIndexedMedia(input: { kind: 'file' | 'folder' | 'parent'; i
     const message = folder ? `Remove ${media.length} ${media.length === 1 ? 'song' : 'songs'} from ${basename(folder) || 'this drive'}?`
       : `Remove “${state.versions.find(version => version.id === input.id)?.title}” from the library?`;
     const confirmed = await dialog.showMessageBox(window, { type: 'question', message,
-      detail: 'Booth will remove the selected library entries and keep the files on disk. Performance history is kept. Removed songs disappear from playlists.',
+      detail: (folder ? `Includes this folder and its subfolders\n${folder}\n\n` : '') +
+        'KaraBooth will keep your files and performance history. Removed songs disappear from local playlists.',
       buttons: ['Remove from Library', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
     if (confirmed.response !== 0) return { ok: true, cancelled: true };
     if (!current()) return { ok: false, error: 'The show changed. Choose the files again.' };
+    const latest = localMediaSelection(input, folder);
+    if (latest.length !== ids.length || latest.some((row, i) => row.id !== ids[i] || row.path !== media[i].path))
+      return { ok: false, error: 'The selection changed. Please review it again.' };
     const result = plan();
     if (!result.outcome.ok) return { ok: false, error: result.outcome.message };
     store.removeLocalMedia(result.state, media);
@@ -4372,11 +4397,12 @@ else {
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
     if (store.mediaReferences(path).some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
-    const id = randomUUID(), parsed = metadataFromPath(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
+    const id = randomUUID(), parsed = metadataForImport(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
     const kitArtist = kit?.artist.replace(/\s+/g, ' ').trim(), kitTitle = kit?.title.replace(/\s+/g, ' ').trim();
-    const artist = kitArtist || parsed.artist, title = kitTitle || parsed.title;
-    const metadataAmbiguous = parsed.ambiguous && !(kitArtist && kitTitle);
+    const artist = parsed.matchedTemplate ? parsed.artist || kitArtist || '' : kitArtist || parsed.artist;
+    const title = parsed.matchedTemplate ? parsed.title : kitTitle || parsed.title;
+    const metadataAmbiguous = parsed.ambiguous;
     let sourceDate: string | undefined;
     try {
       const info = lstatSync(lyrics?.sourcePath ?? path);
@@ -4439,7 +4465,7 @@ else {
     },
   });
   cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, directory) =>
-    commitImported(path, fingerprint, directory, { metadataPath: metadataPath.slice(0, -extname(metadataPath).length) + '.mp4', sourcePath }).outcome);
+    commitImported(path, fingerprint, directory, { metadataPath, sourcePath }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
@@ -4647,6 +4673,12 @@ else {
     guardHost(event.sender.id);
     if (typeof id === 'string' && id.length === 36) mediaReview.cancel(id);
   });
+  const metadataMedia = (id: string) => {
+    const media = store.media(id);
+    const sourcePath = media && store.mediaSourcePath(id);
+    return sourcePath ? { ...media!, sourcePath } : media;
+  };
+  ipcMain.handle('host:open-karastudio', event => { guardHost(event.sender.id); return shell.openExternal(studioReleasePage); });
   ipcMain.handle('host:get-library-filenames', event => { guardHost(event.sender.id); return store.mediaFilenames(); });
   ipcMain.handle('host:get-library-media-entries', event => {
     guardHost(event.sender.id);
@@ -4677,7 +4709,7 @@ else {
     if (typeof dateOnly !== 'boolean' || !Array.isArray(ids) || ids.length > MAX_LIBRARY_METADATA_BATCH ||
         !ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200)) throw new Error('Invalid library metadata request.');
     return libraryMediaMetadata.load([...new Set<string>(ids)].flatMap(id => {
-      const media = store.media(id);
+      const media = metadataMedia(id);
       return media ? [media] : [];
     }), settings.metadataTemplates, settings.metadataFormat, dateOnly);
   });
@@ -4685,12 +4717,12 @@ else {
     guardHost(event.sender.id);
     const parsing = draft === undefined ? settings
       : applySettingsPatch(settings, { metadataTemplates: draft.metadataTemplates, metadataFormat: draft.metadataFormat });
-    return previewMetadata(state.versions, id => store.media(id), parsing.metadataTemplates, parsing.metadataFormat, draft !== undefined);
+    return previewMetadata(state.versions, metadataMedia, parsing.metadataTemplates, parsing.metadataFormat, draft !== undefined);
   });
   ipcMain.handle('host:apply-filename-metadata', (event, selected: unknown) => {
     guardHost(event.sender.id);
     if (shuttingDown) throw new Error('The application is closing.');
-    const applied = applyFilenameMetadata(state, selected, id => store.media(id), settings.metadataTemplates, settings.metadataFormat);
+    const applied = applyFilenameMetadata(state, selected, metadataMedia, settings.metadataTemplates, settings.metadataFormat);
     if (applied.state !== state) {
       store.save(applied.state);
       installShowState(applied.state);

@@ -7,6 +7,8 @@ export const CONTROL_READ_OPERATIONS = [
   'playback.status', 'bumper.status', 'tempo.status', 'key.status', 'singers.list', 'cache.status', 'providers.status', 'reports.list', 'reports.tracks', 'update.status',
 ] as const;
 export const CONTROL_DESKTOP_OPERATIONS = [...incidentActions,
+  'library.sources', 'library.files', 'library.add-files', 'library.add-folder', 'library.remove-file', 'library.remove-folder',
+  'library.discover', 'library.refresh', 'resources.mobile', 'resources.studio',
   'controller.status', 'controller.settings', 'controller.open', 'controller.copy-url', 'home-assistant.edit', 'home-assistant.entities', 'home-assistant.reload', 'shortcuts.set', 'shortcuts.reset', 'update.check', 'update.download'] as const;
 export const CONTROL_PLAYBACK_OPERATIONS = ['playback.play', 'playback.pause', 'playback.stop', 'playback.skip', 'playback.restart', 'playback.seek',
   'playback.rewind', 'playback.forward', 'playback.mute', 'playback.volume-up', 'playback.volume-down',

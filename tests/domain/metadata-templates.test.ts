@@ -123,3 +123,19 @@ test('many unused captures retain the bounded-search ambiguity signal', () => {
   assert.equal(result.ambiguous, true);
 });
 
+
+test('first import detects all built-in naming layouts across supported formats', async () => {
+  const { metadataForImport } = await import('../../src/domain/metadata');
+  for (const ext of ['mp4','TPVKIT','CdG','LRC','ZIP','mp3','flac','m4a','aac','wav','ogg','opus']) {
+    for (const path of ['Tracks/TV-003 - North - Cloud','North/North - Cloud','North/Cloud','Tracks/North - Cloud']) {
+      const row = metadataForImport('C:\\Music\\' + path + '.' + ext, [], 'artist-title');
+      assert.equal(row.artist, 'North'); assert.equal(row.title, 'Cloud');
+      assert.equal(row.ambiguous, false); assert.ok(row.matchedTemplate);
+      if (path.includes('003')) { assert.equal(row.djCode, 'TV'); assert.equal(row.trackNumber, '003'); }
+    }
+  }
+  assert.equal(metadataForImport('TPVKIT/Cloud.tpvkit', [], 'artist-title').artist, '');
+  assert.equal(metadataForImport('Cloud - North.LRC', [], 'title-artist').artist, 'North');
+  assert.equal(metadataForImport('North/Cloud - Test.CDG', ['${Artist}/${Title}'], 'artist-title').title, 'Cloud - Test');
+  assert.equal(metadataForImport('Cloud by North.TPVKIT', ['${Title} by ${Artist}.CDG'], 'artist-title').artist, 'North');
+});

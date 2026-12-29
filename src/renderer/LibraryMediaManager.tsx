@@ -98,9 +98,10 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
         <button type="button" aria-pressed={tab === 'songs'} onClick={() => switchTab('songs')}>Songs ({songs.length})</button>
         <button type="button" aria-pressed={tab === 'folders'} onClick={() => switchTab('folders')}>Folders ({folders.length})</button>
       </div>
-      <div role="group" aria-label="Add to library">
+      <div role="group" aria-label="Manage library files">
         <button type="button" disabled={disabled} onClick={() => void add('files')}>Add Files…</button>
         <button type="button" disabled={disabled} onClick={() => void add('folder')}>Add Folder…</button>
+        <button type="button" disabled={disabled} onClick={() => void remove({ kind: 'folder' })}>Choose Folder to Remove…</button>
       </div>
     </div>
     <label>Find {tab}<input type="search" value={query} autoFocus onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
@@ -114,7 +115,7 @@ export function LibraryMediaManager({ bridge, versions, refresh, importing, file
         <div><strong>{song.title}</strong>{song.artist && <small>{song.artist}</small>}{song.filename && <small>{song.filename}</small>}</div>
         <button type="button" disabled={disabled} aria-label={`Remove ${song.title} from library`} onClick={() => void remove({ kind: 'file', id: song.id })}>Remove…</button>
       </li>) : matchedFolders.slice(start, start + PAGE_SIZE).map(folder => <li className="track-row" key={folder.path}>
-        <div><strong>{folder.path}</strong><small>{folder.count} {folder.count === 1 ? 'song' : 'songs'} in this folder</small></div>
+        <div><strong>{folder.path}</strong><small>{folder.count} {folder.count === 1 ? 'song' : 'songs'} directly in this folder. Removal includes subfolders.</small></div>
         <button type="button" disabled={disabled} aria-label={`Remove folder ${folder.path} from library`} onClick={() => void remove({ kind: 'parent', id: folder.id })}>Remove Folder…</button>
       </li>)}
     </ul>}

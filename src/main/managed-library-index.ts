@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ShowState } from '../domain';
-import { metadataFromPath } from '../domain/metadata';
+import { metadataForImport } from '../domain/metadata';
 import type { Settings } from '../domain/settings';
 import type { ManagedLibraryProvider } from '../domain/managed-library';
 
@@ -24,7 +24,7 @@ export function indexManagedLibrary(
     return old.contentRevision === contentRevision ? rest : { ...rest, source: { ...old, contentRevision }, rating: 'unrated' as const };
   });
   for (const file of byId.values()) {
-    const parsed = metadataFromPath(file.name, settings.metadataTemplates, settings.metadataFormat);
+    const parsed = metadataForImport(file.name, settings.metadataTemplates, settings.metadataFormat);
     versions.push({
       id: randomUUID(), title: parsed.title.trim() || file.name, artist: parsed.artist, rating: 'unrated',
       localAddedDate: dateAdded, source: { provider, libraryId, fileId: file.id, contentRevision: managedContentRevision(file.revision) },

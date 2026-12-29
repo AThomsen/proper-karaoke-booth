@@ -42,6 +42,14 @@ export const grammar: Command = {
     capabilities: leaf('Read the available operations on this desktop.'),
     state: leaf('Read the current show snapshot.'),
     library: { summary: 'Find saved track versions.', defaultAction: 'search', implicitOperands: true, commands: {
+      sources: leaf('Open My Sources on the host.'),
+      files: leaf('Manage local files and folders on the host.'),
+      'add-files': leaf('Choose karaoke files in the desktop picker.'),
+      'add-folder': leaf('Choose a folder to scan recursively on the desktop.'),
+      'remove-file': leaf('Choose a file in the desktop manager and confirm removal from the library.'),
+      'remove-folder': leaf('Choose a folder on the host and confirm recursive removal from the library.'),
+      discover: leaf('Browse genres, styles and moods on the host.'),
+      refresh: leaf('Refresh Discover and match library songs on the host.'),
       search: { ...leaf('Search saved tracks or resume the same search with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
     } },
     queue: { summary: 'Read or manage requests. Queue writes require the desktop queue-control opt-in.', defaultAction: 'list', commands: {
@@ -63,6 +71,10 @@ export const grammar: Command = {
       stop: leaf('Stop Live Queue.'),
       toggle: leaf('Toggle Live Queue. Run room status to confirm the transition.'),
       resume: leaf('Resume the same recoverable Live Queue and admitted singers. Run room status to check availability.'),
+    } },
+    resources: { summary: 'Open download pages in the host browser.', commands: {
+      mobile: leaf('Download KaraBooth Mobile.'),
+      studio: leaf('Download KaraStudio Desktop.'),
     } },
     controller: { summary: 'Use the private-network controller on the desktop.', defaultAction: 'status', commands: {
       status: leaf('Check whether the private controller URL is available.'),
