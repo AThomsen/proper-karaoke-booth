@@ -1,0 +1,45 @@
+[Unit]
+Description=Catch up the public KaraBooth Discover metadata edition
+After=network-online.target tpv-karaoke-catalog.service
+Wants=network-online.target
+Requires=tpv-karaoke-catalog.service
+ConditionPathExists=/etc/tpv-discover-refresh/config.json
+
+[Service]
+Type=oneshot
+User=tpv-discover-refresh
+Group=tpv-discover-refresh
+UMask=0077
+StateDirectory=tpv-discover-refresh
+StateDirectoryMode=0700
+# Operator supplies this root-controlled read-only credential path at installation.
+LoadCredential=catalog-reader-token:/etc/tpv-karaoke-catalog/service-token
+ExecStart=/opt/tpv-discover-refresh/node --max-old-space-size=768 /opt/tpv-discover-refresh/discover-refresh.mjs /etc/tpv-discover-refresh/config.json
+TimeoutStartSec=3h
+TimeoutStopSec=30s
+Nice=19
+CPUQuota=50%
+MemoryMax=1G
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/tpv-discover-refresh /var/lib/tpv-catalog-discover
+StandardOutput=journal
+StandardError=journal
+

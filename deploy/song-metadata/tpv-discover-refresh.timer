@@ -1,0 +1,12 @@
+[Unit]
+Description=Hourly public catalog metadata catch-up
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10m
+Persistent=true
+Unit=tpv-discover-refresh.service
+
+[Install]
+WantedBy=timers.target
+
