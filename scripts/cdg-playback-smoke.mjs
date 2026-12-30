@@ -100,6 +100,13 @@ try {
       assert.ok(Math.abs(shown.tiles - Math.floor(shown.time + 1)) <= 1, `picture ${shown.tiles} at ${shown.time}`);
       drift[position] = Number((sample.heard + lag - sample.time).toFixed(2));
     }
+    // Seeking the song must not hide the backdrop behind the song's own background.
+    const hidden = await display.evaluate(async () => {
+      const context = document.querySelector('#cdg-graphics').getContext('2d'), end = performance.now() + 6000; let frames = 0;
+      while (performance.now() < end) { await new Promise(requestAnimationFrame); if (context.getImageData(150, 150, 1, 1).data[3]) frames++; }
+      return frames;
+    });
+    assert.equal(hidden, 0, `The backdrop was hidden for ${hidden} frames.`);
     results.push({ name, duration: Number(shown.duration.toFixed(2)), lag: Number(lag.toFixed(2)), drift });
     if (name === 'constant') {
       assert.equal((await host.evaluate(() => window.tpv.playPause())).ok, true);

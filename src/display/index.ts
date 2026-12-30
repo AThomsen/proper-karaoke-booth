@@ -185,14 +185,23 @@ function stopCdg(): void {
   clearNativeBackdrop();
   cdgCanvas?.getContext('2d')?.clearRect(0, 0, CDG_WIDTH, CDG_HEIGHT);
 }
+/** The backdrop is only decoration. Seeking it to follow the song can take seconds and freeze it. */
+function loopCdgBackdrop(playing: boolean): void {
+  if (!backdrop?.hasAttribute('src')) return;
+  if (!playing) { backdrop.pause(); kitBackdropPlayRequested = false; }
+  else if (backdrop.paused && !kitBackdropPlayRequested) {
+    kitBackdropPlayRequested = true;
+    void backdrop.play().catch(() => { /* An optional visual cannot interrupt the audio. */ });
+  }
+}
 function animateCdg(): void {
   if (!cdg || current?.generation !== cdg.generation) { cdgAnimation = null; return; }
   const position = video.currentTime || 0;
-  if (backdrop && backdrop.playbackRate !== video.playbackRate) backdrop.playbackRate = video.playbackRate;
-  syncKitBackdrop(position, !video.paused);
+  loopCdgBackdrop(!video.paused);
   const context = cdgCanvas?.getContext('2d');
-  // Keep the song's own background until the optional backdrop can be shown.
-  const backdropReady = !!backdrop?.hasAttribute('src') && !backdrop.error && backdrop.readyState >= 2;
+  // Keep the song's own background until the optional backdrop can be shown. After
+  // that, it holds its last frame while it loops or buffers, so it stays visible.
+  const backdropReady = !!backdrop?.hasAttribute('src') && !backdrop.error && (cdg.backdropReady || backdrop.readyState >= 2);
   if (cdg.decoder && context) {
     const changed = cdg.decoder.seek(position);
     if (changed || !cdg.image || backdropReady !== cdg.backdropReady) {
@@ -220,6 +229,7 @@ function updateCdg(state: CdgPlayback): void {
   if (backdrop.getAttribute('src') === state.backdropSrc) return;
   backdrop.muted = true; backdrop.volume = 0; backdrop.loop = true;
   kitBackdropPlayRequested = false;
+  cdg.backdropReady = false; cdg.image = null;
   backdrop.src = state.backdropSrc; backdrop.load();
 }
 function reportTimeline(force = false): void {

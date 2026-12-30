@@ -189,9 +189,12 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     const nativeSources = context.sources.length;
     await publish(view(cdgSong)); await new Promise(resolve => setTimeout(resolve, 5));
     assert.equal(video.src, cdgSong.src); assert.equal(video.paused, false); assert.equal(context.sources.length, nativeSources);
+    const backdropTime = backdrop.currentTime;
     video.currentTime = 4; tickFrame();
     assert.equal(cdgPixels![3], 0, 'the border reveals a ready backdrop');
-    assert.equal(backdrop.src, cdgSong.backdropSrc); assert.equal(backdrop.paused, false); assert.equal(backdrop.currentTime, 4); assert.equal(backdrop.muted, true);
+    assert.equal(backdrop.src, cdgSong.backdropSrc); assert.equal(backdrop.paused, false); assert.equal(backdrop.currentTime, backdropTime, 'the backdrop loops without following the song'); assert.equal(backdrop.muted, true);
+    const readyState = backdrop.readyState; backdrop.readyState = 1; video.currentTime = 90; tickFrame();
+    assert.equal(cdgPixels![3], 0, 'a buffering backdrop stays visible'); backdrop.readyState = readyState;
     await publish(view({ ...cdgSong, status: 'paused', backdropSrc: null })); tickFrame();
     assert.equal(backdrop.src, ''); assert.equal(cdgPixels![3], 255, 'the song background returns without a backdrop');
     await publish(view({ ...common, generation: 'new-video', kind: 'video' })); tickFrame();
