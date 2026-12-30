@@ -124,7 +124,7 @@ import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
-import { cdgSourceMatches, checkCdgSong, isDirectCdg, readCdgSong, type CdgSong, type CdgSource } from './cdg-song';
+import { cdgSourceMatches, checkCdgSong, isDirectCdg, linkCdgSong, readCdgSong, type CdgSong, type CdgSource } from './cdg-song';
 import { CdgImport } from './cdg-import';
 import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
@@ -4589,7 +4589,7 @@ else {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
       let song: CdgSource | undefined;
-      try { if (await isDirectCdg(path)) song = await checkCdgSong(path, signal); }
+      try { if (await isDirectCdg(path)) song = await linkCdgSong(path, signal); }
       catch (error) { throw new KaraokeImportFileError(error instanceof Error && !('syscall' in error) ? error.message : 'The song could not be read. Check its location, permissions and cloud sync.'); }
       if (song) {
         const { fingerprint, metadataPath, format, durationSeconds } = song;

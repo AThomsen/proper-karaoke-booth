@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, rename, rm, open, realpath } from 'node:fs/promi
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { AUDIO_LIMIT, checkCdgSong, isDirectCdg } from './cdg-song';
+import { AUDIO_LIMIT, isDirectCdg, linkCdgSong } from './cdg-song';
 import { hashImportFile } from './import-hash';
 import { convertLrc, LRC_BYTE_LIMIT, resolveLrcPair } from './lrc-import';
 import type { LocalLyricPairFormat } from '../domain/library-recording-format';
@@ -55,7 +55,7 @@ export class CdgImport {
     try {
       if (await isDirectCdg(selected)) {
         // CDG songs play directly from the original files, so nothing is copied or converted.
-        const song = await checkCdgSong(selected, controller.signal); checkAbort(controller.signal);
+        const song = await linkCdgSong(selected, controller.signal); checkAbort(controller.signal);
         progress.phase = 'importing';
         const outcome = this.commit(song.path, song.fingerprint, song.metadataPath, song.path, song.format, importDirectory, song.durationSeconds);
         progress.outcome = outcome;

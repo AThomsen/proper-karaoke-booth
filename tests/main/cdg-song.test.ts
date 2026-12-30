@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { CdgImport } from '../../src/main/cdg-import';
-import { cdgSourceMatches, checkCdgSong, isDirectCdg, readCdgSong, resolveCdgPair } from '../../src/main/cdg-song';
+import { cdgSourceMatches, checkCdgSong, isDirectCdg, linkCdgSong, readCdgSong, resolveCdgPair } from '../../src/main/cdg-song';
+import { mediaVerificationDetail } from '../../src/main/media-error-message';
 import { readMp3, wrapMp3 } from '../../src/main/mp3-audio';
 
 const mp3Duration = (data: Buffer) => readMp3(data).durationSeconds;
@@ -33,10 +34,10 @@ const temporary = async (run: (dir: string) => Promise<void>) => {
   try { await run(dir); } finally { await rm(dir, { recursive: true, force: true }); }
 };
 
-test('a ZIP is unpacked in memory with a fingerprint of the original file and nothing written', () => temporary(async dir => {
+test('a ZIP is unpacked in memory with a fingerprint of its songs and nothing written', () => temporary(async dir => {
   const path = join(dir, 'song.zip'), archive = zip(pair); await writeFile(path, archive);
   const song = await readCdgSong(path, signal());
-  assert.equal(song.fingerprint, createHash('sha256').update(archive).digest('hex'));
+  assert.equal(song.fingerprint, createHash('sha256').update(`cdg+mp3:${crc32(graphics)}:${graphics.length}:${crc32(audio)}:${audio.length}`).digest('hex'));
   assert.equal(song.audioType, 'audio/mp4'); assert.deepEqual(song.audio.subarray(-audio.length), audio, 'MP3 frames are not re-encoded'); assert.deepEqual(song.graphics, graphics);
   assert.equal(song.metadataPath, join(dir, 'folder/Artist - Title.mp3')); assert.deepEqual([song.path, song.format], [path, 'cdg-zip']);
   assert.ok(Math.abs(song.durationSeconds - 100 * 1152 / 44100) < 1e-9);
@@ -58,11 +59,27 @@ test('a ZIP rejects unsafe paths, ambiguous pairs, encryption, corruption, silen
   for (const [name, entries] of cases) {
     const path = join(dir, name + '.zip'); await writeFile(path, zip(entries));
     await assert.rejects(readCdgSong(path, signal()), Error, name);
+    if (!['corrupt', 'not-audio'].includes(name)) await assert.rejects(linkCdgSong(path, signal()), Error, name);
   }
   const good = join(dir, 'good.zip'); await writeFile(good, zip(pair));
-  await symlink(good, join(dir, 'link.zip')); await assert.rejects(readCdgSong(join(dir, 'link.zip'), signal()));
-  const cancelled = new AbortController(); cancelled.abort(); await assert.rejects(readCdgSong(good, cancelled.signal));
-  await assert.rejects(readCdgSong(join(dir, 'missing.zip'), signal()), { code: 'ENOENT' });
+  await symlink(good, join(dir, 'link.zip')); await assert.rejects(readCdgSong(join(dir, 'link.zip'), signal())); await assert.rejects(linkCdgSong(join(dir, 'link.zip'), signal()));
+  const cancelled = new AbortController(); cancelled.abort(); await assert.rejects(readCdgSong(good, cancelled.signal)); await assert.rejects(linkCdgSong(good, cancelled.signal));
+  for (const read of [readCdgSong, linkCdgSong]) await assert.rejects(read(join(dir, 'missing.zip'), signal()), { code: 'ENOENT' });
+}));
+
+test('a ZIP is linked from its index, and damage inside it is refused when the song is read', () => temporary(async dir => {
+  const path = join(dir, 'song.zip'), archive = zip(pair); await writeFile(path, archive);
+  const linked = await linkCdgSong(path, signal()), { durationSeconds, ...rest } = linked;
+  assert.equal(durationSeconds, graphics.length / 7200, 'the length comes from the CDG packet rate');
+  const { durationSeconds: _exact, ...checked } = await checkCdgSong(path, signal()); assert.deepEqual(rest, checked);
+  // Flip one byte of the stored MP3. The index still looks right, so only reading the song finds it.
+  const broken = Buffer.from(archive); broken[1000] ^= 1; await writeFile(path, broken);
+  assert.equal((await linkCdgSong(path, signal())).fingerprint, linked.fingerprint);
+  await assert.rejects(readCdgSong(path, signal()), (error: unknown) => { assert.match(mediaVerificationDetail(error, false), /damaged/); return true; });
+  // Repacking the same songs keeps their identity. Other contents do not.
+  await writeFile(path, zip([pair[1], pair[0], { name: 'readme.txt', data: Buffer.from('x') }])); assert.equal((await linkCdgSong(path, signal())).fingerprint, linked.fingerprint);
+  await writeFile(path, zip([{ ...pair[0], data: mp3(99) }, pair[1]])); assert.notEqual((await linkCdgSong(path, signal())).fingerprint, linked.fingerprint);
+  await writeFile(path, archive.subarray(0, archive.length - 40)); await assert.rejects(linkCdgSong(path, signal()), Error, 'an incomplete download has no index');
 }));
 
 test('importing a ZIP links the original without FFmpeg, a backdrop or a managed copy', () => temporary(async dir => {
@@ -76,7 +93,7 @@ test('importing a ZIP links the original without FFmpeg, a backdrop or a managed
   }
   const [saved, fingerprint, metadata, selected, format, directory, seconds] = commits[0];
   assert.deepEqual([saved, metadata, selected, format, directory], [path, join(dir, 'folder/Artist - Title.mp3'), path, 'cdg-zip', dir]);
-  assert.match(String(fingerprint), /^[a-f0-9]{64}$/); assert.ok(Number(seconds) > 2);
+  assert.match(String(fingerprint), /^[a-f0-9]{64}$/); assert.equal(seconds, graphics.length / 7200);
   assert.deepEqual(await readdir(dir), ['song.zip']);
   await rename(path, path + '.moved'); job.start(path); assert.equal((await job.wait())?.phase, 'failed'); assert.equal(commits.length, 2);
   await writeFile(path, zip(pair)); const progress = job.start(path); job.cancel(progress.id);
@@ -93,7 +110,8 @@ test('a loose pair plays from its original files whichever one is selected, and 
   assert.equal(song.audioType, 'audio/mp4'); assert.deepEqual(song.graphics, graphics); assert.deepEqual(song.audio.subarray(-audio.length), audio);
   const { audio: _audio, audioType: _type, graphics: _graphics, ...source } = song;
   assert.deepEqual(await checkCdgSong(mp3Path, signal()), source);
-  assert.equal(await cdgSourceMatches(song), true);
+  await writeFile(join(dir, 'packed.zip'), zip(pair)); assert.equal((await linkCdgSong(join(dir, 'packed.zip'), signal())).fingerprint, song.fingerprint, 'the same song in a ZIP is a duplicate');
+  await rm(join(dir, 'packed.zip')); assert.equal(await cdgSourceMatches(song), true);
   await writeFile(mp3Path, mp3(99)); assert.equal(await cdgSourceMatches(song), false, 'a changed MP3 is noticed');
   const changed = await readCdgSong(cdgPath, signal()); assert.notEqual(changed.fingerprint, song.fingerprint);
   await writeFile(cdgPath, Buffer.concat([graphics, graphics])); assert.notEqual((await readCdgSong(cdgPath, signal())).fingerprint, changed.fingerprint);

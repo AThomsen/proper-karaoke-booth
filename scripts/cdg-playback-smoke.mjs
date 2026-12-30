@@ -117,13 +117,21 @@ try {
   }
   console.log(JSON.stringify(results, null, 1));
   for (const { name, drift } of results) for (const [position, value] of Object.entries(drift)) assert.ok(Math.abs(value) < 0.25, `${name}: ${value}s apart after seeking to ${position}s`);
-  // A changed ZIP, or a changed MP3 beside an unchanged CDG, must not play under the saved identity.
-  for (const [title, file] of [['constant', 'Artist - constant.zip'], ['variable', 'Artist - variable.mp3']]) {
-  const changed = join(songs, file), requestId = `changed-${title}`;
-  await writeFile(changed, file.endsWith('.zip') ? originals.get('Artist - variable without index.zip') : originals.get(file).subarray(0, -20000));
+  // A changed ZIP, a changed MP3 beside an unchanged CDG, or a ZIP damaged behind an intact index must not play.
+  const damagedZip = Buffer.from(originals.get('Artist - constant.zip')); damagedZip[damagedZip.length >> 1] ^= 1;
+  for (const [title, file, data, reason] of [
+    ['constant', 'Artist - constant.zip', originals.get('Artist - variable without index.zip'), /song files have changed/],
+    ['constant', 'Artist - constant.zip', damagedZip, /is damaged/],
+    ['variable', 'Artist - variable.mp3', originals.get('Artist - variable.mp3').subarray(0, -20000), /song files have changed/]]) {
+  const changed = join(songs, file), requestId = `changed-${title}-${reason.source.length}`;
+  await writeFile(changed, data);
   await command(host, { type: 'request', requestId, singerId: 'qa', versionId: state.versions.find(version => version.title.toLowerCase() === title).id });
   await until(async () => (await host.evaluate(() => window.tpv.getState())).stagedRequestId === requestId, 'The changed song was not staged.');
-  const refused = await host.evaluate(() => window.tpv.playPause()); assert.equal(refused.ok, false); assert.match(refused.error, /song files have changed/);
+  const refused = await until(async () => {
+    const result = await host.evaluate(() => window.tpv.playPause()); assert.equal(result.ok, false);
+    return !/bumper music/.test(result.error) && result;
+  }, 'The changed song was not checked.');
+  assert.match(refused.error, reason);
   await writeFile(changed, originals.get(file));
   await command(host, { type: 'removeRequest', requestId });
   }

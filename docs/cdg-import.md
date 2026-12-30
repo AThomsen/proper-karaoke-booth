@@ -6,13 +6,15 @@ For LRC, select a UTF-8 `.lrc` file or its same-name MP3, WAV, FLAC, M4A, AAC, O
 
 ## CD+G songs play directly
 
-A CD+G ZIP or loose MP3/CDG pair is checked, fingerprinted and linked at import. It is not converted or copied, and FFmpeg is not needed. **Keep the files where they are**, because KaraBooth plays from the originals. Keep a loose pair together in one folder with matching names. Use relink if you move a song: choose its ZIP, or the CDG of a pair.
+A CD+G ZIP or loose MP3/CDG pair is linked at import. It is not converted or copied, and FFmpeg is not needed. **Keep the files where they are**, because KaraBooth plays from the originals. Keep a loose pair together in one folder with matching names. Use relink if you move a song: choose its ZIP, or the CDG of a pair.
 
-At Play, the files are read and verified again and held in memory. The fingerprint of a loose pair covers both files, so a change to either one is refused until you relink the song. The original MP3 frames are placed in an in-memory MP4 container without re-encoding, which gives exact seeking for variable-bitrate files. The graphics are drawn live from the audio clock. The Lyric Backdrop preference applies when a song plays, so a change takes effect from the next song without reimporting. The screen's memory-preset background and border are transparent over the backdrop. Songs are limited to one hour. A trailing partial CDG packet is ignored.
+Importing a ZIP reads only its index, which keeps large collections quick. The index must list exactly one supported pair. A song is identified by the sizes and checksums of its MP3 and CDG, which the index records, so repacking the same two files does not make a new song. The length in Song Library comes from the CDG size, because CD+G runs at a fixed rate. It can differ from the audio when the graphics stop early. Damage inside a ZIP is found at Play, not at import. A loose pair is read in full.
 
-Songs converted by an earlier version remain ordinary MP4 songs. Importing the same files again currently adds a second, directly played song. The same song as a ZIP and as a loose pair also counts as two songs.
+At Play, the files are read and verified in full and held in memory. A change to the MP3 or CDG is refused until you relink the song. For a damaged file, replace it with a good copy and press Play again. The original MP3 frames are placed in an in-memory MP4 container without re-encoding, which gives exact seeking for variable-bitrate files. The graphics are drawn live from the audio clock. The Lyric Backdrop preference applies when a song plays, so a change takes effect from the next song without reimporting. The screen's memory-preset background and border are transparent over the backdrop. Songs are limited to one hour. A trailing partial CDG packet is ignored.
 
-Limits are 256 MiB for MP3, 32 MiB for CDG and 288 MiB for a ZIP, with at most 1,000 archive entries. Encrypted, unsupported-compression, unsafe-path and symbolic-link archives are rejected. Expanded size and CRC are checked.
+Songs converted by an earlier version remain ordinary MP4 songs. Importing the same files again currently adds a second, directly played song. The same song as a ZIP and as a loose pair is recognized as a duplicate when the MP3 and CDG are identical.
+
+Limits are 256 MiB for MP3, 32 MiB for CDG and 288 MiB for a ZIP, with at most 1,000 archive entries. Encrypted, unsupported-compression, unsafe-path and symbolic-link archives are rejected. Expanded size and CRC are checked when the song is read.
 
 ## LRC pairs are converted
 
