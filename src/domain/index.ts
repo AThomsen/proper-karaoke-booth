@@ -26,13 +26,13 @@ export type Rating = 'clean' | 'explicit' | 'unrated' | 'uncertain';
 export type Version = { id: string; title: string; artist: string; rating: Rating; removedFromLibrary?: true;
   source?: StreamingSource; discoveryOrigin?: 'karaokenerds'; djCode?: string; trackNumber?: string; metadataAmbiguous?: boolean;
   metadataTemplate?: string; metadataFields?: CapturedMetadataField[]; isDuet?: boolean; hostAnnotations?: HostSongAnnotations;
-  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit'; localDurationSeconds?: number;
+  releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit' | 'cdg'; localDurationSeconds?: number;
   localLyricPairFormat?: LocalLyricPairFormat };
 
-/** Portable kits are local media with a bounded manifest duration. */
+/** Portable kits and directly played CDG ZIPs are local media with a bounded duration. */
 export function validLocalKitMetadata(version: { source?: unknown; localFormat?: unknown; localDurationSeconds?: unknown }): boolean {
   if (version.localFormat === undefined && version.localDurationSeconds === undefined) return true;
-  return version.source === undefined && version.localFormat === 'tpvkit' && typeof version.localDurationSeconds === 'number' &&
+  return version.source === undefined && (version.localFormat === 'tpvkit' || version.localFormat === 'cdg') && typeof version.localDurationSeconds === 'number' &&
     Number.isFinite(version.localDurationSeconds) && version.localDurationSeconds > 0 && version.localDurationSeconds <= 3600;
 }
 export type Singer = { id: string; name: string; unavailableUntilMs?: number; archived?: boolean; accountLinked?: true; remoteReplaced?: true };

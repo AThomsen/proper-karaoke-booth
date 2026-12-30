@@ -57,6 +57,15 @@ test('portable configuration preserves TPV Kit source format and duration', () =
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('portable configuration keeps a directly played CDG ZIP linked to a ZIP', () => {
+  const version: Version = { id: 'cdg', title: 'Song', artist: 'Fixture', rating: 'unrated', localFormat: 'cdg', localDurationSeconds: 200.5 };
+  const media = { id: version.id, path: join(tmpdir(), 'fixture.ZIP'), fingerprint: 'a'.repeat(64) };
+  const bundle = makeConfiguration(DEFAULT_SETTINGS, DEFAULT_SHORTCUTS, [version], () => media);
+  const restored = mergeConfiguration(createInitialState('show', 'host'), parseConfiguration(bundle), () => undefined);
+  assert.equal(restored.state.versions[0].localFormat, 'cdg'); assert.equal(restored.state.versions[0].localDurationSeconds, 200.5);
+  assert.throws(() => parseConfiguration({ ...bundle, localRecordings: [{ version, media: { ...media, path: join(tmpdir(), 'fixture.tpvkit') } }] }), /invalid local/i);
+});
+
 test('QRs only share a live public room and validated custom destinations', () => {
   const online: InternetSessionStatus = {
     available: true, state: 'online', suggestedSlug: 'test-show', slug: 'test-show',

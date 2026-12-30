@@ -124,6 +124,7 @@ import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
+import { readCdgZip, type CdgSong } from './cdg-song';
 import { CdgImport } from './cdg-import';
 import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
@@ -283,6 +284,8 @@ let activeKaraFun: { generation: string; versionId: string; media: KaraFunPrepar
 type KitPlayback = { media: PreparedTpvKit; timing: ReturnType<typeof tpvKitTiming> };
 let activeTpvKit: (KitPlayback & { generation: string; versionId: string; linked: StoredMedia }) | null = null;
 let preparingTpvKit: PreparedTpvKit | undefined;
+/** The playing CDG song, unpacked in memory. Its ZIP is read again only for the next Play. */
+let activeCdg: { song: CdgSong; generation: string; versionId: string; linked: StoredMedia } | null = null;
 let tpvKitCache: TpvKitMediaCache | undefined;
 type KitRecording = { versionId: string; path: string; fingerprint: string };
 function kitRecording(version: Version | undefined): KitRecording | undefined {
@@ -1318,7 +1321,7 @@ function blockRecording(version: Version, reason: InvalidTrack['reason'], messag
   store.save(next);
   if (generation) {
     queuedVideoStart = null; verifiedPlayback = null; refreshedPlaybackFile = null;
-    activeKaraFun = null; activePartyTyme = null; activeTpvKit = null;
+    activeKaraFun = null; activePartyTyme = null; activeTpvKit = null; activeCdg = null;
     showAdvance.cancel(); automaticBumper.cancel(); bumper?.karaokeEnded();
   }
   installShowState(next);
@@ -1442,7 +1445,7 @@ function deferStagedPlayback(requestId: string, generationId?: string): Playback
   store.save(next);
   installShowState(next);
   if (generationId) {
-    verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activeTpvKit = null; activePartyTyme = null;
+    verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activeTpvKit = null; activeCdg = null; activePartyTyme = null;
     bumper?.karaokeEnded();
   }
   try { broadcast(); } catch { /* The recovered queue has already been saved. */ }
@@ -1730,6 +1733,13 @@ function currentNativeTpvKit(): typeof activeTpvKit {
   return activeTpvKit && activeTpvKit.generation === playback?.generationId && activeTpvKit.versionId === version?.id &&
     version?.localFormat === 'tpvkit' && !version.source && media && sameStoredMedia(activeTpvKit.linked, media) ? activeTpvKit : null;
 }
+function currentCdg(): typeof activeCdg {
+  const playback = state.playback;
+  const request = state.requests.find(item => item.id === playback?.requestId);
+  const media = activeCdg && store.media(activeCdg.versionId);
+  return activeCdg && activeCdg.generation === playback?.generationId && activeCdg.versionId === request?.versionId &&
+    media && sameStoredMedia(activeCdg.linked, media) ? activeCdg : null;
+}
 const karaFunMixer = new KaraFunMixer(() => {
   const kit = currentNativeTpvKit();
   if (kit) return { generation: kit.generation, versionId: kit.versionId, source: 'tpvkit',
@@ -1776,11 +1786,12 @@ function publishDisplay(): void {
     .map(r => singerNames(performerIds(r)) || 'Unknown singer') : [];
   const native = currentNativeKaraFun();
   const kit = currentNativeTpvKit();
-  const backdrop = (native || kit) ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
+  const cdg = currentCdg();
+  const backdrop = (native || kit || cdg) ? lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath }) : undefined;
   const partyReady = playback && activePartyTyme?.generation === playback.generationId && activePartyTyme.versionId === version?.id && activePartyTyme.revision === partyTymeAccount?.revision() && partyTymeAccount.status().state === 'connected';
   const fileReady = !(media?.dropbox || isManagedLibrarySource(version?.source)) || verifiedPlayback?.generation === playback?.generationId;
-  const current = playback && request && version && media && fileReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) && (version.localFormat !== 'tpvkit' || kit) ? { generation: playback.generationId, status: playback.status,
-    kind: kit ? 'tpvkit' : native ? 'karafun' : 'video',
+  const current = playback && request && version && media && fileReady && (version.source?.provider !== 'karafun' || native) && (version.source?.provider !== 'partytyme' || partyReady) && (version.localFormat !== 'tpvkit' || kit) && (version.localFormat !== 'cdg' || cdg) ? { generation: playback.generationId, status: playback.status,
+    kind: kit ? 'tpvkit' : native ? 'karafun' : cdg ? 'cdg' : 'video',
     ...(kit ? { karaFun: { timing: kit.timing, durationSeconds: kit.media.metadata.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: kit.media.stems.map(stem => ({ id: stem.index, role: stem.role, voice: stem.voice, src: `tpv-media://tpvkit-stem/${encodeURIComponent(playback.generationId)}/${stem.index}` })) },
@@ -1790,7 +1801,10 @@ function publishDisplay(): void {
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
       stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
-    src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
+    ...(cdg ? { graphicsSrc: `tpv-media://cdg-graphics/${encodeURIComponent(playback.generationId)}`,
+      backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
+    src: cdg ? `tpv-media://cdg-audio/${encodeURIComponent(playback.generationId)}`
+      : `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
   const external = playback && isSingaSource(version?.source) && version ? { title: version.title, singer: singer || '' } : undefined;
   display.webContents.send('display:state', { playback: current, ...(external ? { externalPlayback: external } : {}), queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily,
@@ -1836,7 +1850,7 @@ function perform(command: Command, actor: 'host' | 'engine' = 'host', control?: 
   if (result.outcome.ok && command.type === 'release') autoStageSuspended = true;
   if (result.outcome.ok && command.type === 'playNow') autoStageSuspended = false;
   if (result.outcome.ok && command.type === 'setPolicy') youtubeSearch.cancel();
-  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activeTpvKit = null; activePartyTyme = null; outputRecovery = null; }
+  if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) { verifiedPlayback = null; refreshedPlaybackFile = null; activeKaraFun = null; activeTpvKit = null; activeCdg = null; activePartyTyme = null; outputRecovery = null; }
   if (result.outcome.ok && (command.type === 'complete' || command.type === 'skip' || command.type === 'stop')) bumper?.karaokeEnded();
   if (result.outcome.ok && previousGeneration && (command.type === 'complete' || command.type === 'skip')) { automaticBumper.arm(previousGeneration); showAdvance.arm(); }
   if (result.outcome.ok && ['request','accept','editRequest','moveRequest','promoteRequest','removeRequest','rejectRequest','setPolicy'].includes(command.type)) syncQueuedDownloads();
@@ -2448,7 +2462,7 @@ function beginEndShow(expected: Pick<ShowState, 'showId' | 'hostEpoch'>): ShowEn
   verifiedPlayback = null;
   refreshedPlaybackFile = null;
   activeKaraFun = null;
-  activeTpvKit = null;
+  activeTpvKit = null; activeCdg = null;
   activePartyTyme = null;
   outputRecovery = null;
   singerScreenRequested = false;
@@ -3844,9 +3858,19 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       }
       const check = new AbortController(); mediaChecks.add(check);
       let sourceIdentity: MediaIdentity;
+      let preparedCdg: CdgSong | undefined;
       try {
         if (preparedKit) sourceIdentity = preparedKit.media.source.identity;
         else if (preparedCloud) sourceIdentity = preparedCloud.identity;
+        else if (version?.localFormat === 'cdg') {
+          const { path, fingerprint } = media, pinnedCdg = command.type === 'resume' ? currentCdg() : null;
+          preparedCdg = pinnedCdg && await mediaIdentityMatches(path, pinnedCdg.song.identity) ? pinnedCdg.song
+            : await withMediaProgress((signal, progress) => readCdgZip(path, signal, progress), check.signal);
+          if (!current()) return { ok: false, error: 'Playback was cancelled.' };
+          if (preparedCdg.fingerprint !== fingerprint)
+            return recordingFileProblem(versionId, 'The saved ZIP has changed since it was added. Relink it to use the current file.');
+          sourceIdentity = preparedCdg.identity;
+        }
         else if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
             verifiedPlayback.id === media.id && verifiedPlayback.path === media.path && verifiedPlayback.fingerprint === media.fingerprint &&
             await mediaIdentityMatches(media.path, verifiedPlayback.identity)) sourceIdentity = verifiedPlayback.identity;
@@ -3937,7 +3961,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       if (nativeMedia && (nativeRevision !== karaFunAccount.revision() || karaFunAccount.accountScope() !== nativeMedia.accountScope))
         return { ok: false, error: 'The KaraFun account changed. Sign in and press Play again.' };
       const previousNative = activeKaraFun;
-      const previousKit = activeTpvKit;
+      const previousKit = activeTpvKit, previousCdg = activeCdg;
       if (partyMedia && (partyRevision !== partyTymeAccount.revision() || partyMedia.accountScope !== partyTymeAccount.accountScope())) return {ok:false,error:'The Party Tyme account changed. Sign in and press Play again.'};
       const previousParty = activePartyTyme;
       const generation = command.type === 'resume' ? state.playback!.generationId : command.generationId;
@@ -3952,8 +3976,10 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
       else if (command.type === 'playNow') activeKaraFun = null;
       if (preparedKit) activeTpvKit = { ...preparedKit, generation, versionId: versionId!, linked: media };
       else if (command.type === 'playNow') activeTpvKit = null;
+      if (preparedCdg) activeCdg = { song: preparedCdg, generation, versionId: versionId!, linked: media };
+      else if (command.type === 'playNow') activeCdg = null;
       if (command.type === 'start' && requestId && !nativeMedia && (automaticCurrent || transportCurrent) &&
-          (extname(media.path).toLowerCase() === '.mp4' || preparedKit)) {
+          (extname(media.path).toLowerCase() === '.mp4' || preparedKit || preparedCdg)) {
         queuedVideoStart = { generation, requestId, current: intentCurrent,
           ...(automaticCurrent ? { automatic: showAdvance.isArmed('queued') ? 'queued' : 'advance' } : {}) };
       }
@@ -3966,7 +3992,7 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
             if (existingManagedMedia) managedPlaybackMedia.set(media.id, existingManagedMedia);
             else managedPlaybackMedia.delete(media.id);
           }
-          activeKaraFun = previousNative; activeTpvKit = previousKit; activePartyTyme = previousParty; verifiedPlayback = previousVerification;
+          activeKaraFun = previousNative; activeTpvKit = previousKit; activeCdg = previousCdg; activePartyTyme = previousParty; verifiedPlayback = previousVerification;
         }
       }
       if (result.ok && state.playback) {
@@ -4002,7 +4028,9 @@ function catalogImportActive(): boolean {
   return phase === 'scanning' || phase === 'hashing' || phase === 'cancelling';
 }
 async function startLyricImport(path: string, importSettings: Settings, signal?: AbortSignal, importDirectory?: string) {
-  const backdrop = lyricBackdropPath(importSettings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath });
+  // A ZIP uses the backdrop chosen when it plays, so its import does not depend on one.
+  const backdrop = extname(path).toLowerCase() === '.zip' ? undefined
+    : lyricBackdropPath(importSettings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath });
   if (backdrop) await validateLyricBackdropFile(backdrop);
   if (shuttingDown || signal?.aborted) return null;
   cdgImportParsing = { metadataFormat: importSettings.metadataFormat, metadataTemplates: importSettings.metadataTemplates };
@@ -4121,12 +4149,28 @@ async function serveMedia(request: Request): Promise<Response> {
     } catch { return new Response(null, { status: 404 }); }
     finally { await file?.close().catch(() => {}); }
   }
+  if (url.hostname === 'cdg-audio' || url.hostname === 'cdg-graphics') {
+    const cdg = currentCdg(), origin = request.headers.get('origin');
+    if (origin && origin !== 'null' && origin !== 'file://') return new Response(null, { status: 403 });
+    if (request.method !== 'GET' || !cdg || shuttingDown || url.search || url.hash || url.pathname !== `/${encodeURIComponent(cdg.generation)}` ||
+        state.playback?.status === 'paused' && state.policy.ageRestricted && !isVersionAllowed(state, cdg.versionId, settings))
+      return new Response(null, { status: 404 });
+    const audio = url.hostname === 'cdg-audio', data = audio ? cdg.song.audio : cdg.song.graphics;
+    const range = mediaRange(request.headers.get('range'), data.length);
+    if (!range) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${data.length}` } });
+    const { start, end, partial } = range;
+    const headers: Record<string, string> = { 'Content-Type': audio ? cdg.song.audioType : 'application/octet-stream', 'Content-Length': String(end - start + 1),
+      'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    if (origin) headers['Access-Control-Allow-Origin'] = origin;
+    if (partial) headers['Content-Range'] = `bytes ${start}-${end}/${data.length}`;
+    return new Response(data.subarray(start, end + 1) as BodyInit, { status: partial ? 206 : 200, headers });
+  }
   if (url.hostname === 'karafun-stem' || url.hostname === 'lyric-backdrop') {
     const native = activeKaraFun, parts = url.pathname.split('/');
     const origin = request.headers.get('origin');
     if (origin && origin !== 'null' && origin !== 'file://') return new Response(null, { status: 403 });
     const source = state.versions.find(version => version.id === native?.versionId)?.source;
-    const kit = url.hostname === 'lyric-backdrop' ? currentNativeTpvKit() : null;
+    const kit = url.hostname === 'lyric-backdrop' ? currentNativeTpvKit() ?? currentCdg() : null;
     const karaFunAuthorized = !!native && native.generation === state.playback?.generationId &&
       native.revision === karaFunAccount.revision() && karaFunAccount.status().state === 'connected' &&
       source?.provider === 'karafun' && source.catalog === native.media.source.catalog && source.songId === native.media.source.songId;
@@ -4159,7 +4203,7 @@ async function serveMedia(request: Request): Promise<Response> {
   if (song && playback.status === 'paused' && state.policy.ageRestricted && !isVersionAllowed(state, song.versionId, settings))
     return new Response(null, { status: 404 });
   const selected = state.versions.find(version => version.id === song?.versionId);
-  if (selected?.source?.provider === 'karafun' || selected?.localFormat === 'tpvkit') return new Response(null, { status: 404 });
+  if (selected?.source?.provider === 'karafun' || selected?.localFormat) return new Response(null, { status: 404 });
   const partySource = state.versions.find(version=>version.id===song?.versionId)?.source?.provider === 'partytyme';
   const partyAuthorized = () => !partySource || !!activePartyTyme && activePartyTyme.generation===playback.generationId && activePartyTyme.versionId===song?.versionId && activePartyTyme.revision===partyTymeAccount.revision() && activePartyTyme.media.accountScope===partyTymeAccount.accountScope() && partyTymeAccount.status().state==='connected';
   if (!partyAuthorized()) return new Response(null,{status:404});
@@ -4470,7 +4514,7 @@ else {
     }
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:partytyme-account', value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string; format: LocalLyricPairFormat },
+  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string; format: LocalLyricPairFormat; durationSeconds?: number },
     releaseDate?: string, kit?: TpvKitMetadata) => {
     if (shuttingDown) throw new Error('Import is unavailable.');
     if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
@@ -4492,11 +4536,12 @@ else {
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
       actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
         ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
-        ...(lyrics ? { localLyricPairFormat: lyrics.format } : {}),
+        ...(lyrics?.durationSeconds ? { localFormat: 'cdg' as const, localDurationSeconds: lyrics.durationSeconds }
+          : lyrics ? { localLyricPairFormat: lyrics.format } : {}),
         ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
         ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous } } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
-    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
+    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics && lyrics.sourcePath !== path ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
@@ -4544,8 +4589,8 @@ else {
       } finally { signal.removeEventListener('abort', cancel); }
     },
   });
-  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, format, directory) =>
-    commitImported(path, fingerprint, directory, { metadataPath, sourcePath, format }).outcome);
+  cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, format, directory, durationSeconds) =>
+    commitImported(path, fingerprint, directory, { metadataPath, sourcePath, format, durationSeconds }).outcome);
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
@@ -5127,35 +5172,38 @@ else {
       state.versions.some(item => item.id === version.id && !item.source && !item.removedFromLibrary);
     relinking = true;
     try {
-      const kitFormat = version.localFormat === 'tpvkit';
-      const expectedExtension = kitFormat ? 'tpvkit' : 'mp4';
+      const kitFormat = version.localFormat === 'tpvkit', cdgFormat = version.localFormat === 'cdg';
+      const expectedExtension = kitFormat ? 'tpvkit' : cdgFormat ? 'zip' : 'mp4';
+      const formatLabel = kitFormat ? 'TPV Kit' : cdgFormat ? 'CDG ZIP' : 'MP4';
       const selection = await dialog.showOpenDialog(window, { title: 'Relink ' + basename(original.path), defaultPath: original.path,
-        properties: ['openFile'], filters: [{ name: kitFormat ? 'TPV Kit' : 'MP4 video', extensions: [expectedExtension] }] });
+        properties: ['openFile'], filters: [{ name: kitFormat || cdgFormat ? formatLabel : 'MP4 video', extensions: [expectedExtension] }] });
       if (selection.canceled || !selection.filePaths[0]) return { ok: true, cancelled: true };
       const path = selection.filePaths[0];
-      if (!isAbsolute(path) || extname(path).toLowerCase() !== '.' + expectedExtension) return { ok: false, error: kitFormat ? 'Choose a TPV Kit file.' : 'Choose an MP4 video file.' };
+      if (!isAbsolute(path) || extname(path).toLowerCase() !== '.' + expectedExtension) return { ok: false, error: kitFormat ? 'Choose a TPV Kit file.' : cdgFormat ? 'Choose a ZIP file.' : 'Choose an MP4 video file.' };
       if (!current()) return { ok: false, error: 'The show or playback changed. Stop this song and try relinking again.' };
       const check = new AbortController(); mediaChecks.add(check);
       try {
         const checked = await fingerprintPlaybackMedia(path, check.signal).catch(() => null);
-        if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable ' + (kitFormat ? 'TPV Kit.' : 'MP4.') };
+        if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable ' + formatLabel + '.' };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
         const replacing = checked.fingerprint !== original.fingerprint;
         const samePath = mediaPathKey(path) === mediaPathKey(original.path);
         const kit = kitFormat ? await inspectTpvKit(path, check.signal).catch(() => null) : undefined;
         if (kitFormat && !kit) return { ok: false, error: 'The selected TPV Kit is not a valid portable project. Check the archive and try again.' };
+        const cdg = cdgFormat ? await readCdgZip(path, check.signal).catch(() => null) : undefined;
+        if (cdgFormat && cdg?.fingerprint !== checked.fingerprint) return { ok: false, error: 'The selected ZIP does not contain one playable MP3 and CDG pair.' };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
-        if (replacing && (!samePath || kitFormat)) {
+        if (replacing && (!samePath || kitFormat || cdgFormat)) {
           if (store.byFingerprint(checked.fingerprint)) return { ok: false, error: 'This file is already in the library. Choose the original, or use the existing version.' };
           const confirmed = await dialog.showMessageBox(window, { type: 'warning',
             message: 'The selected file differs from the original recording.',
-            detail: `Booth found different file contents in “${basename(path)}”. A revised export or Dropbox conflicted copy can differ. Select Cancel to choose the original. Use This Replacement only if this is the ${kitFormat ? 'kit' : 'video'} you want linked to “${version.title}”. Booth keeps the song and queue entries, resets its content rating for review, and leaves both files on disk.`,
+            detail: `Booth found different file contents in “${basename(path)}”. A revised export or Dropbox conflicted copy can differ. Select Cancel to choose the original. Use This Replacement only if this is the ${kitFormat ? 'kit' : cdgFormat ? 'song' : 'video'} you want linked to “${version.title}”. Booth keeps the song and queue entries, resets its content rating for review, and leaves both files on disk.`,
             buttons: ['Use This Replacement', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
           if (confirmed.response !== 0) return { ok: true, cancelled: true };
         }
         if (!await mediaIdentityMatches(path, checked.identity) || !current() || check.signal.aborted)
           return { ok: false, error: 'The song or selected file changed while relinking. Try again after it stops or finishes syncing.' };
-        if (replacing && samePath && !kitFormat) {
+        if (replacing && samePath && !kitFormat && !cdgFormat) {
           const completeVideo = await hasMp4MediaBoxes(path, checked.identity);
           if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
           if (!completeVideo) return { ok: false, error: 'The updated file is not a complete MP4. Wait for the export or sync to finish and try again.' };
@@ -5166,7 +5214,7 @@ else {
         if (replacing) {
           const next = { ...state, revision: state.revision + 1,
             versions: state.versions.map(item => item.id === version.id ? { ...item, rating: 'unrated' as const, localLyricPairFormat: undefined,
-              ...(kit ? { localDurationSeconds: kit.durationSeconds } : {}) } : item) };
+              ...(kit ?? cdg ? { localDurationSeconds: (kit ?? cdg)!.durationSeconds } : {}) } : item) };
           const outcome = store.replaceMedia(next, original, { path, fingerprint: checked.fingerprint });
           if (outcome === 'duplicate') return { ok: false, error: 'This replacement was just imported as another song. Choose the original, or use the existing version.' };
           if (outcome === 'stale') return { ok: false, error: 'The original link changed. Select the file again.' };

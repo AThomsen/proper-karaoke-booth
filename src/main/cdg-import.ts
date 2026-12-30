@@ -2,17 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, open, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, join, sep } from 'node:path';
-import { crc32 } from 'node:zlib';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import * as yauzl from 'yauzl';
+import { AUDIO_LIMIT, CDG_LIMIT, readCdgZip } from './cdg-song';
 import { hashImportFile } from './import-hash';
 import { runFfmpegConversion } from './ffmpeg-conversion';
 import { convertLrc, LRC_BYTE_LIMIT, resolveLrcPair, useLrcPair } from './lrc-import';
 import type { LocalLyricPairFormat } from '../domain/library-recording-format';
 
 export type CdgProgress = { id: string; phase: 'preparing' | 'converting' | 'importing' | 'completed' | 'cancelled' | 'failed'; name: string; seconds: number; message: string; outcome?: 'imported' | 'duplicate' };
-const AUDIO_LIMIT = 256 * 1024 * 1024, CDG_LIMIT = 32 * 1024 * 1024;
 const checkAbort = (signal: AbortSignal) => { if (signal.aborted) throw new Error('Import cancelled.'); };
 
 /** Bound copied bytes and refuse source replacement during asynchronous staging. */
@@ -49,46 +47,6 @@ export async function resolveCdgPair(selected: string): Promise<{ audio: string;
     if (!info.isFile() || info.isSymbolicLink() || !info.size || info.size > limit) throw new Error('The pair must contain regular files within the import size limits.');
   }
   return pair;
-}
-
-/** ZIP paths are never extracted as paths: only two validated entries get fixed names. */
-export async function extractCdgZip(selected: string, directory: string, signal: AbortSignal): Promise<{ audio: string; graphics: string; metadataName: string }> {
-  const info = await lstat(selected);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > AUDIO_LIMIT + CDG_LIMIT) throw new Error('Choose a regular ZIP smaller than 288 MiB.');
-  const zip = await new Promise<yauzl.ZipFile>((resolve, reject) => yauzl.open(selected, { lazyEntries: true, autoClose: false, validateEntrySizes: true, strictFileNames: true }, (error, file) => error ? reject(error) : resolve(file)));
-  try {
-    const entries = await new Promise<yauzl.Entry[]>((resolve, reject) => {
-      const found: yauzl.Entry[] = []; let count = 0;
-      const failed = (error: Error) => { zip.removeAllListeners('entry'); reject(error); };
-      zip.once('error', failed);
-      zip.once('end', () => { zip.removeListener('error', failed); resolve(found); });
-      zip.on('entry', entry => {
-        if (++count > 1000 || signal.aborted) { failed(new Error('ZIP has too many entries or import was cancelled.')); return; }
-        const name: string = entry.fileName;
-        if (name.includes('\\') || name.startsWith('/') || /^[A-Za-z]:/.test(name) || name.split('/').some(part => part === '..') || (entry.externalFileAttributes >>> 16 & 0xf000) === 0xa000) {
-          failed(new Error('ZIP contains an unsafe path or symbolic link.')); return;
-        }
-        if (/\.(mp3|cdg)$/i.test(name)) found.push(entry);
-        zip.readEntry();
-      });
-      zip.readEntry();
-    });
-    checkAbort(signal);
-    const audioEntry = entries.filter(entry => /\.mp3$/i.test(entry.fileName));
-    const graphicEntry = entries.filter(entry => /\.cdg$/i.test(entry.fileName));
-    if (audioEntry.length !== 1 || graphicEntry.length !== 1 || audioEntry[0].fileName.slice(0, -4).toLowerCase() !== graphicEntry[0].fileName.slice(0, -4).toLowerCase()) throw new Error('ZIP must contain exactly one matching MP3/CDG pair in the same directory.');
-    const extract = async (entry: yauzl.Entry, path: string, limit: number) => {
-      if (entry.isEncrypted() || ![0, 8].includes(entry.compressionMethod) || !entry.uncompressedSize || entry.uncompressedSize > limit) throw new Error('ZIP uses encryption, unsupported compression or exceeds import size limits.');
-      const input = await new Promise<NodeJS.ReadableStream>((resolve, reject) => zip.openReadStream(entry, (error, stream) => error ? reject(error) : resolve(stream)));
-      let bytes = 0, checksum = 0;
-      const bound = new Transform({ transform(chunk: Buffer, _encoding, callback) { bytes += chunk.length; checksum = crc32(chunk, checksum); callback(bytes > limit ? new Error('ZIP entry exceeds size limit.') : null, chunk); } });
-      await pipeline(input, bound, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
-      if (checksum !== entry.crc32) throw new Error('ZIP entry failed its integrity check.');
-    };
-    const audio = join(directory, 'audio.mp3'), graphics = join(directory, 'lyrics.cdg');
-    await extract(audioEntry[0], audio, AUDIO_LIMIT); await extract(graphicEntry[0], graphics, CDG_LIMIT);
-    return { audio, graphics, metadataName: audioEntry[0].fileName };
-  } finally { zip.close(); }
 }
 
 /**
@@ -196,7 +154,7 @@ export class CdgImport {
   private controller: AbortController | null = null;
   private completion: Promise<void> | null = null;
   constructor(private readonly root: string, private readonly commit: (path: string, fingerprint: string, metadataPath: string,
-    selectedPath: string, format: LocalLyricPairFormat, importDirectory?: string) => 'imported' | 'duplicate') {}
+    selectedPath: string, format: LocalLyricPairFormat, importDirectory?: string, durationSeconds?: number) => 'imported' | 'duplicate') {}
   snapshot(): CdgProgress | null { return this.progress && { ...this.progress }; }
   active(): boolean { return !!this.controller; }
   start(selected: string, backdropPath?: string, importDirectory?: string): CdgProgress {
@@ -215,23 +173,27 @@ export class CdgImport {
     let directoryIdentity: { dev: number; ino: number } | null = null;
     let canonicalRoot = '';
     try {
+      if (extname(selected).toLowerCase() === '.zip') {
+        // ZIPs play directly from the original file, so nothing is copied or converted.
+        const song = await readCdgZip(selected, controller.signal); checkAbort(controller.signal);
+        progress.phase = 'importing';
+        const outcome = this.commit(selected, song.fingerprint, join(dirname(selected), song.entryName), selected, 'cdg-zip', importDirectory, song.durationSeconds);
+        progress.outcome = outcome;
+        progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Keep the ZIP in place: it plays from there.';
+        return;
+      }
       await mkdir(this.root, { recursive: true }); checkAbort(controller.signal);
       canonicalRoot = await realpath(this.root);
       directory = await mkdtemp(join(this.root, 'track-'));
       const created = await lstat(directory); directoryIdentity = { dev: created.dev, ino: created.ino };
-      let audio: string, lyrics: string, metadataPath = selected;
+      let audio: string, lyrics: string;
       const isLrc = await useLrcPair(selected);
-      const isZip = extname(selected).toLowerCase() === '.zip';
       if (isLrc) {
         const pair = await resolveLrcPair(selected);
         audio = join(directory, `audio${extname(pair.audio).toLowerCase()}`); lyrics = join(directory, 'lyrics.lrc');
         stages = [basename(audio), 'lyrics.lrc', 'lyrics.vtt'];
         await copyAsset(pair.audio, audio, AUDIO_LIMIT, controller.signal);
         await copyAsset(pair.lyrics, lyrics, LRC_BYTE_LIMIT, controller.signal);
-      } else if (isZip) {
-        const pair = await extractCdgZip(selected, directory, controller.signal);
-        ({ audio, graphics: lyrics } = pair); metadataPath = join(dirname(selected), pair.metadataName);
-        stages = ['audio.mp3', 'lyrics.cdg'];
       } else {
         const pair = await resolveCdgPair(selected); checkAbort(controller.signal);
         audio = join(directory, 'audio.mp3'); lyrics = join(directory, 'lyrics.cdg');
@@ -251,7 +213,7 @@ export class CdgImport {
         format = await convertLrc(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
       } else {
         await convertCdg(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
-        format = isZip ? 'cdg-zip' : 'cdg';
+        format = 'cdg';
       }
       checkAbort(controller.signal); progress.phase = 'importing';
       const path = join(directory, 'track.mp4'); await rename(temporary, path);
@@ -259,7 +221,7 @@ export class CdgImport {
       // Once persistence starts the commit outcome may be uncertain. Retain the
       // complete asset if it throws so a durable row never points at deleted bytes.
       retain = true;
-      const outcome = this.commit(path, fingerprint, metadataPath, selected, format, importDirectory);
+      const outcome = this.commit(path, fingerprint, selected, selected, format, importDirectory);
       if (outcome === 'duplicate') retain = false;
       progress.outcome = outcome;
       progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Sources were left unchanged.';
