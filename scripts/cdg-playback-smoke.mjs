@@ -1,4 +1,4 @@
-// Direct CDG ZIP playback: synthetic sources, muted output, isolated profile.
+// Direct CDG playback from ZIPs and a loose pair: synthetic sources, muted output, isolated profile.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -24,10 +24,11 @@ for (let second = 0; second < DURATION; second++) packet(second * 300 + 2, 6, [0
 const sound = `aevalsrc='0.4*sin(2*PI*(400*t+10*t*t))+if(lt(t,60),0.25*(random(0)-0.5),0)':d=${DURATION}:s=44100`;
 const formats = { constant: ['-b:a', '128k'], variable: ['-q:a', '6'], 'variable without index': ['-q:a', '6', '-write_xing', '0'] };
 await Promise.all(Object.entries(formats).map(async ([name, options]) => {
-  const directory = join(temp, name); await mkdir(directory);
+  // One song stays a loose pair. The others are packed as ZIPs.
+  const loose = name === 'variable', directory = loose ? songs : join(temp, name); if (!loose) await mkdir(directory);
   await writeFile(join(directory, `Artist - ${name}.cdg`), graphics);
   run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', sound, ...options, join(directory, `Artist - ${name}.mp3`)]);
-  run('python3', ['-I', '-m', 'zipfile', '-c', join(songs, `Artist - ${name}.zip`), `Artist - ${name}.cdg`, `Artist - ${name}.mp3`], directory);
+  if (!loose) run('python3', ['-I', '-m', 'zipfile', '-c', join(songs, `Artist - ${name}.zip`), `Artist - ${name}.cdg`, `Artist - ${name}.mp3`], directory);
 }));
 const originals = new Map(await Promise.all((await readdir(songs)).map(async name => [name, await readFile(join(songs, name))])));
 
@@ -116,15 +117,18 @@ try {
   }
   console.log(JSON.stringify(results, null, 1));
   for (const { name, drift } of results) for (const [position, value] of Object.entries(drift)) assert.ok(Math.abs(value) < 0.25, `${name}: ${value}s apart after seeking to ${position}s`);
-  // A changed ZIP must not play under the saved identity.
-  const changed = join(songs, 'Artist - constant.zip');
-  await writeFile(changed, originals.get('Artist - variable.zip'));
-  await command(host, { type: 'request', requestId: 'changed', singerId: 'qa', versionId: state.versions.find(version => version.title.toLowerCase() === 'constant').id });
-  await until(async () => (await host.evaluate(() => window.tpv.getState())).stagedRequestId === 'changed', 'The changed song was not staged.');
-  const refused = await host.evaluate(() => window.tpv.playPause()); assert.equal(refused.ok, false); assert.match(refused.error, /ZIP has changed/);
-  await writeFile(changed, originals.get('Artist - constant.zip'));
+  // A changed ZIP, or a changed MP3 beside an unchanged CDG, must not play under the saved identity.
+  for (const [title, file] of [['constant', 'Artist - constant.zip'], ['variable', 'Artist - variable.mp3']]) {
+  const changed = join(songs, file), requestId = `changed-${title}`;
+  await writeFile(changed, file.endsWith('.zip') ? originals.get('Artist - variable without index.zip') : originals.get(file).subarray(0, -20000));
+  await command(host, { type: 'request', requestId, singerId: 'qa', versionId: state.versions.find(version => version.title.toLowerCase() === title).id });
+  await until(async () => (await host.evaluate(() => window.tpv.getState())).stagedRequestId === requestId, 'The changed song was not staged.');
+  const refused = await host.evaluate(() => window.tpv.playPause()); assert.equal(refused.ok, false); assert.match(refused.error, /song files have changed/);
+  await writeFile(changed, originals.get(file));
+  await command(host, { type: 'removeRequest', requestId });
+  }
   for (const [name, data] of originals) assert.deepEqual(await readFile(join(songs, name)), data);
-  console.log('Direct CDG ZIP import, playback, seeking, pause, restart, backdrop and changed-file refusal verified in an isolated muted profile.');
+  console.log('Direct CDG ZIP and loose pair import, playback, seeking, pause, restart, backdrop and changed-file refusal verified in an isolated muted profile.');
 } finally {
   if (app) await app.close();
   if (temp.startsWith(root + sep) && await realpath(temp) === temp) await rm(temp, { recursive: true, force: true });

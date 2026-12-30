@@ -166,7 +166,7 @@ export class ImportJob<T = never> {
           this.changed(); continue;
         }
         state.phase = 'hashing';
-        state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert && extname(candidate.path).toLowerCase() !== '.zip' ? { converting: true } : {}) }; this.changed();
+        state.current = { name: candidate.name, bytesRead: 0, bytesTotal: 0, ...(candidate.convert && !['.zip', '.cdg'].includes(extname(candidate.path).toLowerCase()) ? { converting: true } : {}) }; this.changed();
         try {
           // Once an atomic commit begins, finish recording its actual result even if cancellation arrives.
           const committed = candidate.convert && this.conversion ? await this.conversion.convert(candidate.path, controller.signal, candidate.importDirectory)

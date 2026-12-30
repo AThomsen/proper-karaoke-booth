@@ -124,7 +124,7 @@ import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
-import { readCdgZip, type CdgSong } from './cdg-song';
+import { cdgSourceMatches, isDirectCdg, readCdgSong, type CdgSong } from './cdg-song';
 import { CdgImport } from './cdg-import';
 import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
@@ -3866,11 +3866,11 @@ async function executeHostCommand(command: Command, transportOwned = false, obse
         else if (preparedCloud) sourceIdentity = preparedCloud.identity;
         else if (version?.localFormat === 'cdg') {
           const { path, fingerprint } = media, pinnedCdg = command.type === 'resume' ? currentCdg() : null;
-          preparedCdg = pinnedCdg && await mediaIdentityMatches(path, pinnedCdg.song.identity) ? pinnedCdg.song
-            : await withMediaProgress((signal, progress) => readCdgZip(path, signal, progress), check.signal);
+          preparedCdg = pinnedCdg && await cdgSourceMatches(pinnedCdg.song) ? pinnedCdg.song
+            : await withMediaProgress((signal, progress) => readCdgSong(path, signal, progress), check.signal);
           if (!current()) return { ok: false, error: 'Playback was cancelled.' };
           if (preparedCdg.fingerprint !== fingerprint)
-            return recordingFileProblem(versionId, 'The saved ZIP has changed since it was added. Relink it to use the current file.');
+            return recordingFileProblem(versionId, 'The saved song files have changed since they were added. Relink the song to use the current files.');
           sourceIdentity = preparedCdg.identity;
         }
         else if (command.type === 'resume' && state.playback && verifiedPlayback?.generation === state.playback.generationId &&
@@ -4030,8 +4030,8 @@ function catalogImportActive(): boolean {
   return phase === 'scanning' || phase === 'hashing' || phase === 'cancelling';
 }
 async function startLyricImport(path: string, importSettings: Settings, signal?: AbortSignal, importDirectory?: string) {
-  // A ZIP uses the backdrop chosen when it plays, so its import does not depend on one.
-  const backdrop = extname(path).toLowerCase() === '.zip' ? undefined
+  // A CDG song uses the backdrop chosen when it plays, so its import does not depend on one.
+  const backdrop = await isDirectCdg(path).catch(() => true) ? undefined
     : lyricBackdropPath(importSettings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath });
   if (backdrop) await validateLyricBackdropFile(backdrop);
   if (shuttingDown || signal?.aborted) return null;
@@ -4588,14 +4588,14 @@ else {
     }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
-      if (extname(path).toLowerCase() === '.zip') {
-        let song: CdgSong;
-        try { song = await readCdgZip(path, signal); }
-        catch (error) { throw new KaraokeImportFileError(error instanceof Error && !('syscall' in error) ? error.message : 'The ZIP could not be read. Check its location, permissions and cloud sync.'); }
-        const { fingerprint, entryName, durationSeconds } = song;
-        if (alreadyImported(path, fingerprint)) return { outcome: 'duplicate' };
+      let song: CdgSong | undefined;
+      try { if (await isDirectCdg(path)) song = await readCdgSong(path, signal); }
+      catch (error) { throw new KaraokeImportFileError(error instanceof Error && !('syscall' in error) ? error.message : 'The song could not be read. Check its location, permissions and cloud sync.'); }
+      if (song) {
+        const { fingerprint, metadataPath, format, durationSeconds } = song;
+        if (alreadyImported(song.path, fingerprint)) return { outcome: 'duplicate' };
         cdgImportParsing = importParsing;
-        return { prepared: { path, fingerprint, importDirectory: directory, lyrics: { metadataPath: join(dirname(path), entryName), sourcePath: path, format: 'cdg-zip', durationSeconds } } };
+        return { prepared: { path: song.path, fingerprint, importDirectory: directory, lyrics: { metadataPath, sourcePath: song.path, format, durationSeconds } } };
       }
       const job = await startLyricImport(path, batchImportSettings ?? settings, signal, directory);
       if (!job) throw new KaraokeImportFileError('Import cancelled.');
@@ -5198,25 +5198,25 @@ else {
     relinking = true;
     try {
       const kitFormat = version.localFormat === 'tpvkit', cdgFormat = version.localFormat === 'cdg';
-      const expectedExtension = kitFormat ? 'tpvkit' : cdgFormat ? 'zip' : 'mp4';
-      const formatLabel = kitFormat ? 'TPV Kit' : cdgFormat ? 'CDG ZIP' : 'MP4';
+      const expectedExtensions = kitFormat ? ['tpvkit'] : cdgFormat ? ['zip', 'cdg'] : ['mp4'];
+      const formatLabel = kitFormat ? 'TPV Kit' : cdgFormat ? 'CDG or ZIP' : 'MP4';
       const selection = await dialog.showOpenDialog(window, { title: 'Relink ' + basename(original.path), defaultPath: original.path,
-        properties: ['openFile'], filters: [{ name: kitFormat || cdgFormat ? formatLabel : 'MP4 video', extensions: [expectedExtension] }] });
+        properties: ['openFile'], filters: [{ name: kitFormat || cdgFormat ? formatLabel : 'MP4 video', extensions: expectedExtensions }] });
       if (selection.canceled || !selection.filePaths[0]) return { ok: true, cancelled: true };
       const path = selection.filePaths[0];
-      if (!isAbsolute(path) || extname(path).toLowerCase() !== '.' + expectedExtension) return { ok: false, error: kitFormat ? 'Choose a TPV Kit file.' : cdgFormat ? 'Choose a ZIP file.' : 'Choose an MP4 video file.' };
+      if (!isAbsolute(path) || !expectedExtensions.includes(extname(path).slice(1).toLowerCase())) return { ok: false, error: kitFormat ? 'Choose a TPV Kit file.' : cdgFormat ? 'Choose a CDG or ZIP file.' : 'Choose an MP4 video file.' };
       if (!current()) return { ok: false, error: 'The show or playback changed. Stop this song and try relinking again.' };
       const check = new AbortController(); mediaChecks.add(check);
       try {
-        const checked = await fingerprintPlaybackMedia(path, check.signal).catch(() => null);
+        const cdg = cdgFormat ? await readCdgSong(path, check.signal).catch(() => null) : undefined;
+        if (cdgFormat && !cdg) return { ok: false, error: 'Booth could not play this selection. Choose a CDG with its MP3 in the same folder, or a ZIP containing one MP3 and CDG pair.' };
+        const checked = cdg ?? await fingerprintPlaybackMedia(path, check.signal).catch(() => null);
         if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable ' + formatLabel + '.' };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
         const replacing = checked.fingerprint !== original.fingerprint;
         const samePath = mediaPathKey(path) === mediaPathKey(original.path);
         const kit = kitFormat ? await inspectTpvKit(path, check.signal).catch(() => null) : undefined;
         if (kitFormat && !kit) return { ok: false, error: 'The selected TPV Kit is not a valid portable project. Check the archive and try again.' };
-        const cdg = cdgFormat ? await readCdgZip(path, check.signal).catch(() => null) : undefined;
-        if (cdgFormat && cdg?.fingerprint !== checked.fingerprint) return { ok: false, error: 'The selected ZIP does not contain one playable MP3 and CDG pair.' };
         if (!current() || check.signal.aborted) return { ok: false, error: 'The show or playback changed. Try relinking again.' };
         if (replacing && (!samePath || kitFormat || cdgFormat)) {
           if (store.byFingerprint(checked.fingerprint)) return { ok: false, error: 'This file is already in the library. Choose the original, or use the existing version.' };
@@ -5226,7 +5226,7 @@ else {
             buttons: ['Use This Replacement', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true });
           if (confirmed.response !== 0) return { ok: true, cancelled: true };
         }
-        if (!await mediaIdentityMatches(path, checked.identity) || !current() || check.signal.aborted)
+        if (!await (cdg ? cdgSourceMatches(cdg) : mediaIdentityMatches(path, checked.identity)) || !current() || check.signal.aborted)
           return { ok: false, error: 'The song or selected file changed while relinking. Try again after it stops or finishes syncing.' };
         if (replacing && samePath && !kitFormat && !cdgFormat) {
           const completeVideo = await hasMp4MediaBoxes(path, checked.identity);

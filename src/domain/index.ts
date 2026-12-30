@@ -29,7 +29,7 @@ export type Version = { id: string; title: string; artist: string; rating: Ratin
   releaseDate?: string; localAddedDate?: string; localFormat?: 'tpvkit' | 'cdg'; localDurationSeconds?: number;
   localLyricPairFormat?: LocalLyricPairFormat };
 
-/** Portable kits and directly played CDG ZIPs are local media with a bounded duration. */
+/** Portable kits and directly played CDG songs are local media with a bounded duration. */
 export function validLocalKitMetadata(version: { source?: unknown; localFormat?: unknown; localDurationSeconds?: unknown }): boolean {
   if (version.localFormat === undefined && version.localDurationSeconds === undefined) return true;
   return version.source === undefined && (version.localFormat === 'tpvkit' || version.localFormat === 'cdg') && typeof version.localDurationSeconds === 'number' &&

@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { lstat, mkdir, mkdtemp, readdir, rename, rm, open, realpath } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, rename, rm, open, realpath } from 'node:fs/promises';
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { AUDIO_LIMIT, CDG_LIMIT, readCdgZip } from './cdg-song';
+import { AUDIO_LIMIT, isDirectCdg, readCdgSong } from './cdg-song';
 import { hashImportFile } from './import-hash';
-import { runFfmpegConversion } from './ffmpeg-conversion';
-import { convertLrc, LRC_BYTE_LIMIT, resolveLrcPair, useLrcPair } from './lrc-import';
+import { convertLrc, LRC_BYTE_LIMIT, resolveLrcPair } from './lrc-import';
 import type { LocalLyricPairFormat } from '../domain/library-recording-format';
 
 export type CdgProgress = { id: string; phase: 'preparing' | 'converting' | 'importing' | 'completed' | 'cancelled' | 'failed'; name: string; seconds: number; message: string; outcome?: 'imported' | 'duplicate' };
@@ -28,125 +27,6 @@ async function copyAsset(source: string, destination: string, limit: number, sig
     if (bytes !== start.size || end.size !== start.size || end.mtimeMs !== start.mtimeMs || end.ctimeMs !== start.ctimeMs ||
         stillNamed.isSymbolicLink() || stillNamed.dev !== start.dev || stillNamed.ino !== start.ino || stillNamed.size !== start.size || stillNamed.mtimeMs !== start.mtimeMs) throw new Error('Source changed during import.');
   } finally { await file.close(); }
-}
-
-/** Select exactly one sibling pair. Case-insensitive duplicates are ambiguous. */
-export async function resolveCdgPair(selected: string): Promise<{ audio: string; graphics: string }> {
-  const extension = extname(selected).toLowerCase();
-  if (extension !== '.mp3' && extension !== '.cdg') throw new Error('Choose a CDG, MP3 or ZIP file.');
-  const stem = basename(selected, extname(selected)).toLowerCase();
-  const siblings = await readdir(dirname(selected));
-  const find = (suffix: string) => {
-    const matches = siblings.filter(name => name.toLowerCase() === stem + suffix);
-    if (matches.length !== 1) throw new Error('A unique MP3 and CDG with the same name must be in the same folder.');
-    return join(dirname(selected), matches[0]);
-  };
-  const pair = { audio: find('.mp3'), graphics: find('.cdg') };
-  for (const [path, limit] of [[pair.audio, AUDIO_LIMIT], [pair.graphics, CDG_LIMIT]] as const) {
-    const info = await lstat(path);
-    if (!info.isFile() || info.isSymbolicLink() || !info.size || info.size > limit) throw new Error('The pair must contain regular files within the import size limits.');
-  }
-  return pair;
-}
-
-/**
- * Derive an indexed alpha mask, never a chroma key. Three mask packets represent
- * each original packet: two grayscale palettes then the unchanged drawing opcode.
- * FFmpeg owns tile/XOR/scroll decoding for both streams, so colors and mask share
- * the same pixel-index semantics. Mask timestamps are compressed by three later.
- */
-async function writeCdgAlphaMask(source: string, destination: string, signal: AbortSignal, created: (identity: { dev: number; ino: number }) => void): Promise<void> {
-  const input = await open(source, 'r');
-  let output: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    const info = await input.stat();
-    if (!info.isFile() || !info.size || info.size > CDG_LIMIT || info.size % 24) throw new Error('CDG data must contain complete 24-byte packets within the import limit.');
-    output = await open(destination, 'wx', 0o600);
-    const identity = await output.stat(); created({ dev: identity.dev, ino: identity.ino });
-    const pendingAlpha = Array<number>(16).fill(255), activeAlpha = Array<number>(16).fill(0);
-    let background = 0;
-    const sourceBuffer = Buffer.alloc(24 * 1024), expanded = Buffer.alloc(24 * 1024 * 3);
-    let consumed = 0;
-    while (consumed < info.size) {
-      checkAbort(signal);
-      const { bytesRead } = await input.read(sourceBuffer, 0, Math.min(sourceBuffer.length, info.size - consumed), consumed);
-      if (!bytesRead || bytesRead % 24) throw new Error('CDG data changed while preparing the backdrop.');
-      for (let offset = 0; offset < bytesRead; offset += 24) {
-        const packet = sourceBuffer.subarray(offset, offset + 24), instruction = packet[1] & 63;
-        const recognized = (packet[0] & 63) === 9;
-        if (recognized && instruction === 1 && !(packet[5] & 15)) background = packet[4] & 15;
-        if (recognized && instruction === 28) for (let i = 0; i < 16; i++) pendingAlpha[i] = 255 - ((packet[4 + i] & 63) << 2);
-        if (recognized && (instruction === 30 || instruction === 31)) {
-          const first = instruction === 30 ? 0 : 8;
-          for (let i = first; i < first + 8; i++) activeAlpha[i] = pendingAlpha[i];
-        }
-        const base = offset * 3;
-        expanded.fill(0, base, base + 72);
-        for (let half = 0; half < 2; half++) {
-          const mask = expanded.subarray(base + half * 24, base + (half + 1) * 24);
-          mask[0] = 9; mask[1] = 30 + half;
-          for (let i = 0; i < 8; i++) {
-            const index = half * 8 + i, level = index === background ? 0 : Math.round(activeAlpha[index] / 17);
-            const color = level * 0x111;
-            mask[4 + 2 * i] = color >> 6; mask[5 + 2 * i] = color & 63;
-          }
-        }
-        if (recognized && ![28, 30, 31].includes(instruction)) packet.copy(expanded, base + 48);
-        else expanded[base + 48] = 9; // Command 9 / instruction 0 emits an unchanged frame.
-      }
-      const length = bytesRead * 3;
-      let written = 0;
-      while (written < length) { checkAbort(signal); written += (await output.write(expanded, written, length - written)).bytesWritten; }
-      consumed += bytesRead;
-    }
-    const after = await input.stat();
-    if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.ctimeMs !== info.ctimeMs) throw new Error('CDG data changed while preparing the backdrop.');
-  } finally { await output?.close(); await input.close(); }
-}
-
-/** A child process, never a shell. Cancellation waits for exit before deleting its files. */
-export async function convertCdg(audio: string, graphics: string, output: string, signal: AbortSignal, progress: (seconds: number) => void, backdropPath?: string): Promise<void> {
-  checkAbort(signal);
-  const maskPath = `${output}.alpha.cdg`;
-  let maskIdentity: { dev: number; ino: number } | undefined;
-  try {
-    if (backdropPath) {
-      try { const backdrop = await lstat(backdropPath); if (!backdrop.isFile() || !backdrop.size) throw new Error(); }
-      catch { throw new Error('The selected lyric backdrop is unavailable. Choose another backdrop or disable it in Preferences, then retry the import.'); }
-      await writeCdgAlphaMask(graphics, maskPath, signal, identity => { maskIdentity = identity; });
-    }
-    checkAbort(signal);
-    const inputs = ['-hide_banner', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe', '-f', 'cdg', '-i', graphics, '-protocol_whitelist', 'file,pipe', '-f', 'mp3', '-i', audio];
-    const plain = ['-map', '0:v:0', '-map', '1:a:0', '-vf', 'fps=25,scale=600:432:flags=neighbor,format=yuv420p,tpad=stop_mode=clone:stop_duration=7200'];
-    const composite = [
-      '-protocol_whitelist', 'file,pipe', '-f', 'cdg', '-i', maskPath,
-      '-protocol_whitelist', 'file,pipe', '-stream_loop', '-1', '-f', 'mov', '-i', backdropPath ?? '',
-      '-filter_complex',
-      '[0:v]fps=25:start_time=0,format=rgb24,scale=1000:720:flags=neighbor,setsar=1,tpad=stop_mode=clone:stop_duration=7200[colors];' +
-      "[2:v]select='eq(mod(n,3),2)',setpts=PTS/3-2/(900*TB),fps=25:start_time=0,format=gray," +
-      'drawbox=x=0:y=0:w=iw:h=12:color=black:t=fill,drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,' +
-      'drawbox=x=0:y=0:w=6:h=ih:color=black:t=fill,drawbox=x=iw-6:y=0:w=6:h=ih:color=black:t=fill,' +
-      'scale=1000:720:flags=neighbor,setsar=1,tpad=stop_mode=clone:stop_duration=7200[mask];' +
-      '[colors][mask]alphamerge[lyrics];' +
-      '[3:v]setpts=PTS-STARTPTS,fps=25,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1[backdrop];' +
-      '[backdrop][lyrics]overlay=x=(W-w)/2:y=(H-h)/2:format=auto,format=yuv420p[video]',
-      '-map', '[video]', '-map', '1:a:0',
-    ];
-    await runFfmpegConversion([
-      ...inputs, ...(backdropPath ? composite : plain),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart',
-    ], output, signal, progress, {
-      installMessage: 'FFmpeg was not found. Install an FFmpeg build with CD Graphics, H.264 and AAC support and add it to PATH.',
-      decodeMessage: backdropPath
-        ? 'FFmpeg could not render this CDG pair with the selected backdrop. Check the pair and backdrop video, or disable the backdrop in Preferences and retry.'
-        : 'FFmpeg could not decode this pair. Check that the audio and CDG are valid and matching.',
-    });
-  } finally {
-    if (maskIdentity) {
-      const current = await lstat(maskPath).catch(() => null);
-      if (current?.isFile() && !current.isSymbolicLink() && current.dev === maskIdentity.dev && current.ino === maskIdentity.ino) await rm(maskPath, { force: true });
-    }
-  }
 }
 
 export class CdgImport {
@@ -173,48 +53,28 @@ export class CdgImport {
     let directoryIdentity: { dev: number; ino: number } | null = null;
     let canonicalRoot = '';
     try {
-      if (extname(selected).toLowerCase() === '.zip') {
-        // ZIPs play directly from the original file, so nothing is copied or converted.
-        const song = await readCdgZip(selected, controller.signal); checkAbort(controller.signal);
+      if (await isDirectCdg(selected)) {
+        // CDG songs play directly from the original files, so nothing is copied or converted.
+        const song = await readCdgSong(selected, controller.signal); checkAbort(controller.signal);
         progress.phase = 'importing';
-        const outcome = this.commit(selected, song.fingerprint, join(dirname(selected), song.entryName), selected, 'cdg-zip', importDirectory, song.durationSeconds);
+        const outcome = this.commit(song.path, song.fingerprint, song.metadataPath, song.path, song.format, importDirectory, song.durationSeconds);
         progress.outcome = outcome;
-        progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Keep the ZIP in place: it plays from there.';
+        progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Keep the original files in place: the song plays from there.';
         return;
       }
       await mkdir(this.root, { recursive: true }); checkAbort(controller.signal);
       canonicalRoot = await realpath(this.root);
       directory = await mkdtemp(join(this.root, 'track-'));
       const created = await lstat(directory); directoryIdentity = { dev: created.dev, ino: created.ino };
-      let audio: string, lyrics: string;
-      const isLrc = await useLrcPair(selected);
-      if (isLrc) {
-        const pair = await resolveLrcPair(selected);
-        audio = join(directory, `audio${extname(pair.audio).toLowerCase()}`); lyrics = join(directory, 'lyrics.lrc');
-        stages = [basename(audio), 'lyrics.lrc', 'lyrics.vtt'];
-        await copyAsset(pair.audio, audio, AUDIO_LIMIT, controller.signal);
-        await copyAsset(pair.lyrics, lyrics, LRC_BYTE_LIMIT, controller.signal);
-      } else {
-        const pair = await resolveCdgPair(selected); checkAbort(controller.signal);
-        audio = join(directory, 'audio.mp3'); lyrics = join(directory, 'lyrics.cdg');
-        stages = ['audio.mp3', 'lyrics.cdg'];
-        await copyAsset(pair.audio, audio, AUDIO_LIMIT, controller.signal);
-        await copyAsset(pair.graphics, lyrics, CDG_LIMIT, controller.signal);
-      }
-      if (!isLrc) {
-        const info = await lstat(lyrics);
-        if (!info.size || info.size % 24 !== 0) throw new Error('CDG data must contain complete 24-byte packets.');
-      }
+      const pair = await resolveLrcPair(selected);
+      const audio = join(directory, `audio${extname(pair.audio).toLowerCase()}`), lyrics = join(directory, 'lyrics.lrc');
+      stages = [basename(audio), 'lyrics.lrc', 'lyrics.vtt'];
+      await copyAsset(pair.audio, audio, AUDIO_LIMIT, controller.signal);
+      await copyAsset(pair.lyrics, lyrics, LRC_BYTE_LIMIT, controller.signal);
       checkAbort(controller.signal); progress.phase = 'converting';
       const temporary = join(directory, 'converting.mp4');
       const conversionProgress = (seconds: number) => { progress.seconds = seconds; };
-      let format: LocalLyricPairFormat;
-      if (isLrc) {
-        format = await convertLrc(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
-      } else {
-        await convertCdg(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
-        format = 'cdg';
-      }
+      const format = await convertLrc(audio, lyrics, temporary, controller.signal, conversionProgress, backdropPath);
       checkAbort(controller.signal); progress.phase = 'importing';
       const path = join(directory, 'track.mp4'); await rename(temporary, path);
       const fingerprint = await hashImportFile(path, controller.signal); checkAbort(controller.signal);
