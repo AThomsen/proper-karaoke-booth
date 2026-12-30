@@ -19,7 +19,7 @@ import { unlink, readFile, lstat, mkdir, open, rm } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { userInfo } from 'node:os';
 import { Readable } from 'node:stream';
-import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, searchableVersions, visibleVersions, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
+import { applyCommand, createInitialState, isVersionAllowed, orderedFuture, requestSingersAvailable, remainingPauseSeconds, searchableVersions, visibleVersions, versionRejection, type Actor, type Command, type Outcome, type ShowState, type Version } from '../domain';
 import { parseHostSongAnnotations } from '../domain/host-song-annotations';
 import { nextSingerReturnAt } from '../domain/singer-availability';
 import { disambiguateSingerNames } from '../domain/singer-names';
@@ -714,7 +714,9 @@ const restoreRestartSwitch = 'after-show-restore';
 let startupBumperPending = !app.commandLine.hasSwitch(restoreRestartSwitch);
 let startingLaunchBumper = false;
 const youtubeAudioGate = new YouTubeAudioGate(isYouTubePlayerActive);
-let importJob: ImportJob | null = null;
+type ImportedSong = { path: string; fingerprint: string; importDirectory?: string; releaseDate?: string; kit?: TpvKitMetadata;
+  lyrics?: { metadataPath: string; sourcePath: string; format: LocalLyricPairFormat; durationSeconds?: number } };
+let importJob: ImportJob<ImportedSong> | null = null;
 let cdgImport: CdgImport | null = null;
 let cdgPickerOpen = false;
 let cdgImportParsing: Pick<Settings, 'metadataFormat' | 'metadataTemplates'> | null = null;
@@ -4514,41 +4516,51 @@ else {
     }
     if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:partytyme-account', value);
   });
-  const commitImported = (path: string, fingerprint: string, importDirectory?: string, lyrics?: { metadataPath: string; sourcePath: string; format: LocalLyricPairFormat; durationSeconds?: number },
-    releaseDate?: string, kit?: TpvKitMetadata) => {
-    if (shuttingDown) throw new Error('Import is unavailable.');
-    if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' as const };
-    if (store.mediaReferences(path).some(id => store.media(id)?.dropbox)) return { outcome: 'duplicate' as const };
+  const importedVersion = ({ path, lyrics, releaseDate, kit }: ImportedSong, now: number): Version => {
     const parsing = (lyrics ? cdgImportParsing : importParsing) ?? settings;
-    const id = randomUUID(), parsed = metadataForImport(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
+    const parsed = metadataForImport(lyrics?.metadataPath ?? path, parsing.metadataTemplates, parsing.metadataFormat);
     const { djCode, trackNumber, metadataFields, matchedTemplate } = parsed;
     const kitArtist = kit?.artist.replace(/\s+/g, ' ').trim(), kitTitle = kit?.title.replace(/\s+/g, ' ').trim();
     const artist = parsed.matchedTemplate ? parsed.artist || kitArtist || '' : kitArtist || parsed.artist;
     const title = parsed.matchedTemplate ? parsed.title : kitTitle || parsed.title;
-    const metadataAmbiguous = parsed.ambiguous;
     let sourceDate: string | undefined;
     try {
       const info = lstatSync(lyrics?.sourcePath ?? path);
       if (info.isFile() && info.birthtimeMs > 0) sourceDate = libraryDate(info.birthtime.toISOString());
     } catch { /* The first import date still records when the track entered the library. */ }
-    const now = Date.now();
-    const localAddedDate = sourceDate ?? new Date(now).toISOString().slice(0, 10);
+    return { id: randomUUID(), title, artist, rating: 'unrated', localAddedDate: sourceDate ?? new Date(now).toISOString().slice(0, 10),
+      ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
+      ...(lyrics?.durationSeconds ? { localFormat: 'cdg' as const, localDurationSeconds: lyrics.durationSeconds }
+        : lyrics ? { localLyricPairFormat: lyrics.format } : {}),
+      ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
+      ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous: parsed.ambiguous };
+  };
+  const alreadyImported = (path: string, fingerprint: string) => !!store.byFingerprint(fingerprint) || store.isDropboxPath(path);
+  // One transaction and one show update for the whole list. A song that cannot
+  // be added gets its own error; a failed save throws and adds none of them.
+  const commitImported = (songs: ImportedSong[]) => {
+    if (shuttingDown) throw new Error('Import is unavailable.');
+    const now = Date.now(), seen = new Set<string>(), added: { song: ImportedSong; version: Version }[] = [];
+    const results = songs.map(song => {
+      if (seen.has(song.fingerprint) || alreadyImported(song.path, song.fingerprint)) return { outcome: 'duplicate' as const };
+      const version = importedVersion(song, now);
+      if (versionRejection(version)) return new Error('The song metadata could not be added.');
+      seen.add(song.fingerprint); added.push({ song, version });
+      return { outcome: 'imported' as const, needsReview: !!version.metadataAmbiguous };
+    });
+    if (!added.length) return results;
     const result = applyCommand(state, { commandId: randomUUID(), showId: state.showId, hostEpoch: state.hostEpoch, expectedRevision: state.revision,
-      actor: { role: 'host', id: 'host' }, command: { type: 'addVersion', version: { id, title, artist, rating: 'unrated', localAddedDate,
-        ...(releaseDate ? { releaseDate } : {}), ...(kit ? { localFormat: 'tpvkit' as const, localDurationSeconds: kit.durationSeconds } : {}),
-        ...(lyrics?.durationSeconds ? { localFormat: 'cdg' as const, localDurationSeconds: lyrics.durationSeconds }
-          : lyrics ? { localLyricPairFormat: lyrics.format } : {}),
-        ...(djCode ? { djCode } : {}), ...(trackNumber ? { trackNumber } : {}), ...(metadataFields ? { metadataFields } : {}),
-        ...(matchedTemplate ? { metadataTemplate: matchedTemplate } : {}), metadataAmbiguous } } }, settings, now);
+      actor: { role: 'host', id: 'host' }, command: { type: 'addVersions', versions: added.map(item => item.version) } }, settings, now);
     if (!result.outcome.ok) throw new Error('The song metadata could not be added.');
-    store.saveImportedMedia(result.state, [{ id, path, fingerprint, ...(lyrics && lyrics.sourcePath !== path ? { sourcePath: lyrics.sourcePath } : {}) }], importDirectory);
+    store.saveImportedMedia(result.state, added.map(({ song: { path, fingerprint, lyrics, importDirectory }, version }) => ({ id: version.id, path, fingerprint, importDirectory,
+      ...(lyrics && lyrics.sourcePath !== path ? { sourcePath: lyrics.sourcePath } : {}) })));
     installShowState(result.state);
     // A UI notification must not make a successful durable import look failed.
     try { broadcast(); } catch { /* The host can reload the persisted show. */ }
-    return { outcome: 'imported' as const, needsReview: metadataAmbiguous };
+    return results;
   };
-  importJob = new ImportJob(async (path, fingerprint, directory, signal, sourceIdentity) => {
-    if (store.byFingerprint(fingerprint)) return { outcome: 'duplicate' };
+  importJob = new ImportJob<ImportedSong>(async (path, fingerprint, directory, signal, sourceIdentity) => {
+    if (alreadyImported(path, fingerprint)) return { outcome: 'duplicate' };
     if (extname(path).toLowerCase() === '.tpvkit') {
       if (!sourceIdentity || !await mediaIdentityMatches(path, sourceIdentity)) throw new KaraokeImportFileError('The TPV Kit changed while importing. Wait for sync to finish and retry.');
       let kit: TpvKitMetadata;
@@ -4560,11 +4572,11 @@ else {
       }
       if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
       if (!await mediaIdentityMatches(path, sourceIdentity)) throw new KaraokeImportFileError('The TPV Kit changed while importing. Wait for sync to finish and retry.');
-      return commitImported(path, fingerprint, directory, undefined, undefined, kit);
+      return { prepared: { path, fingerprint, importDirectory: directory, kit } };
     }
     const releaseDate = await readImportedVideoReleaseDate(path, signal);
     if (signal?.aborted) throw new KaraokeImportFileError('Import cancelled.');
-    return commitImported(path, fingerprint, directory, undefined, releaseDate);
+    return { prepared: { path, fingerprint, importDirectory: directory, releaseDate } };
   },
     progress => {
       if (progress.phase === 'completed' || progress.phase === 'cancelled') {
@@ -4576,6 +4588,15 @@ else {
     }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
+      if (extname(path).toLowerCase() === '.zip') {
+        let song: CdgSong;
+        try { song = await readCdgZip(path, signal); }
+        catch (error) { throw new KaraokeImportFileError(error instanceof Error && !('syscall' in error) ? error.message : 'The ZIP could not be read. Check its location, permissions and cloud sync.'); }
+        const { fingerprint, entryName, durationSeconds } = song;
+        if (alreadyImported(path, fingerprint)) return { outcome: 'duplicate' };
+        cdgImportParsing = importParsing;
+        return { prepared: { path, fingerprint, importDirectory: directory, lyrics: { metadataPath: join(dirname(path), entryName), sourcePath: path, format: 'cdg-zip', durationSeconds } } };
+      }
       const job = await startLyricImport(path, batchImportSettings ?? settings, signal, directory);
       if (!job) throw new KaraokeImportFileError('Import cancelled.');
       batchPairId = job.id;
@@ -4588,9 +4609,13 @@ else {
         throw new KaraokeImportFileError(result?.message || 'The karaoke pair could not be imported. Check the audio, lyric and ZIP files.');
       } finally { signal.removeEventListener('abort', cancel); }
     },
-  });
+  }, commitImported);
   cdgImport = new CdgImport(join(app.getPath('userData'), 'cdg-library'), (path, fingerprint, metadataPath, sourcePath, format, directory, durationSeconds) =>
-    commitImported(path, fingerprint, directory, { metadataPath, sourcePath, format, durationSeconds }).outcome);
+{
+    const [result] = commitImported([{ path, fingerprint, importDirectory: directory, lyrics: { metadataPath, sourcePath, format, durationSeconds } }]);
+    if (result instanceof Error) throw result;
+    return result.outcome;
+  });
   try {
     const staticHandler = createSingerStaticHandler(join(__dirname, '../ui'));
     const installCommitted = (committed: ShowState) => { if (shuttingDown) throw new Error('Show is shutting down.'); installShowState(committed, 'live-queue'); syncQueuedDownloads(); broadcast(); };
@@ -6058,7 +6083,7 @@ async function stopBeforeRestore(): Promise<void> {
   await restorePending.discard().catch(() => {});
   dialog.showErrorBox('Show restore stopped', 'Booth could not finish shutting down. Your current show is unchanged. Reopen Booth, end any active sessions and imports, then try again.');
 }
-function waitForImport(job: ImportJob): Promise<boolean> {
+function waitForImport(job: ImportJob<ImportedSong>): Promise<boolean> {
   return new Promise(resolve => {
     const timer = setTimeout(() => resolve(false), 5000);
     void job.wait().then(() => { clearTimeout(timer); resolve(true); }, () => { clearTimeout(timer); resolve(false); });
@@ -6077,6 +6102,7 @@ app.on('before-quit', event => {
   automaticBumper.close(); showAdvance.close();
   cancelPendingPlayback();
   clearTimeout(discoverScan); clearInterval(discoverUpdates); discoverClient?.close();
+  importJob?.flush(); // Keep songs that were checked but not yet saved.
   shuttingDown = true; photoReview.reset(); desktopBulkCache.stop(); mediaReview.cancel(); libraryMediaReview.cancel(); for (const check of mediaChecks) check.abort();
   queueDisplay.close();
   for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setAudioMuted(true);
