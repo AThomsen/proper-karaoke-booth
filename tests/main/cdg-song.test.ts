@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { CdgImport } from '../../src/main/cdg-import';
-import { cdgSourceMatches, isDirectCdg, readCdgSong, resolveCdgPair } from '../../src/main/cdg-song';
+import { cdgSourceMatches, checkCdgSong, isDirectCdg, readCdgSong, resolveCdgPair } from '../../src/main/cdg-song';
 import { readMp3, wrapMp3 } from '../../src/main/mp3-audio';
 
 const mp3Duration = (data: Buffer) => readMp3(data).durationSeconds;
@@ -40,6 +40,8 @@ test('a ZIP is unpacked in memory with a fingerprint of the original file and no
   assert.equal(song.audioType, 'audio/mp4'); assert.deepEqual(song.audio.subarray(-audio.length), audio, 'MP3 frames are not re-encoded'); assert.deepEqual(song.graphics, graphics);
   assert.equal(song.metadataPath, join(dir, 'folder/Artist - Title.mp3')); assert.deepEqual([song.path, song.format], [path, 'cdg-zip']);
   assert.ok(Math.abs(song.durationSeconds - 100 * 1152 / 44100) < 1e-9);
+  const { audio: _audio, audioType: _type, graphics: _graphics, ...source } = song;
+  assert.deepEqual(await checkCdgSong(path, signal()), source, 'an import check finds the same song without preparing playback');
   assert.deepEqual(await readdir(dir), ['song.zip']); assert.deepEqual(await readFile(path), archive);
 }));
 
@@ -89,6 +91,8 @@ test('a loose pair plays from its original files whichever one is selected, and 
   assert.deepEqual([song.path, song.metadataPath, song.format, song.companion?.path], [cdgPath, cdgPath, 'cdg', mp3Path]);
   assert.equal(other.path, cdgPath); assert.equal(other.fingerprint, song.fingerprint); assert.match(song.fingerprint, /^[a-f0-9]{64}$/);
   assert.equal(song.audioType, 'audio/mp4'); assert.deepEqual(song.graphics, graphics); assert.deepEqual(song.audio.subarray(-audio.length), audio);
+  const { audio: _audio, audioType: _type, graphics: _graphics, ...source } = song;
+  assert.deepEqual(await checkCdgSong(mp3Path, signal()), source);
   assert.equal(await cdgSourceMatches(song), true);
   await writeFile(mp3Path, mp3(99)); assert.equal(await cdgSourceMatches(song), false, 'a changed MP3 is noticed');
   const changed = await readCdgSong(cdgPath, signal()); assert.notEqual(changed.fingerprint, song.fingerprint);

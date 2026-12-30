@@ -6,14 +6,17 @@ import * as yauzl from 'yauzl';
 import { CDG_PACKET_BYTES } from '../domain/cdg';
 import { useLrcPair } from './lrc-import';
 import { mediaIdentityMatches, type MediaIdentity } from './media-verification';
-import { readMp3, wrapMp3 } from './mp3-audio';
+import { readMp3, wrapMp3, type Mp3Audio } from './mp3-audio';
 import { openVerifiedMediaFile } from './verified-media-file';
 
 export const AUDIO_LIMIT = 256 * 1024 * 1024, CDG_LIMIT = 32 * 1024 * 1024;
 export const MAX_CDG_SONG_SECONDS = 3600;
-export type CdgSong = { /** The file saved in the library: the ZIP, or the CDG of a loose pair. */ path: string; format: 'cdg' | 'cdg-zip';
-  fingerprint: string; identity: MediaIdentity; /** The MP3 beside a loose CDG. */ companion?: { path: string; identity: MediaIdentity }; audio: Buffer; audioType: 'audio/mp4' | 'audio/mpeg'; graphics: Buffer; durationSeconds: number;
+/** What the library needs to know about a song whose files have been checked. */
+export type CdgSource = { /** The file saved in the library: the ZIP, or the CDG of a loose pair. */ path: string; format: 'cdg' | 'cdg-zip';
+  fingerprint: string; identity: MediaIdentity; /** The MP3 beside a loose CDG. */ companion?: { path: string; identity: MediaIdentity }; durationSeconds: number;
   /** Where artist and title are parsed from. Inside a ZIP this names its MP3. */ metadataPath: string };
+export type CdgSong = CdgSource & { audio: Buffer; audioType: 'audio/mp4' | 'audio/mpeg'; graphics: Buffer };
+type LoadedCdg = { source: CdgSource; mp3: Buffer; frames: Mp3Audio; graphics: Buffer };
 
 async function readSource(path: string, limit: number, kind: string, signal: AbortSignal, progress?: () => void): Promise<{ data: Buffer; identity: MediaIdentity }> {
   const named = await lstat(path);
@@ -99,35 +102,45 @@ export async function isDirectCdg(selected: string): Promise<boolean> {
  * covers the same bytes that are played, so a file replaced meanwhile cannot be played.
  */
 export async function readCdgSong(selected: string, signal: AbortSignal, progress?: () => void): Promise<CdgSong> {
+  const { source, mp3, frames, graphics } = await loadCdg(selected, signal, progress), wrapped = wrapMp3(mp3, frames);
+  return { ...source, audio: wrapped ?? mp3, audioType: wrapped ? 'audio/mp4' : 'audio/mpeg', graphics };
+}
+
+/** The same checks and fingerprint as readCdgSong, without preparing audio for playback. */
+export async function checkCdgSong(selected: string, signal: AbortSignal): Promise<CdgSource> {
+  return (await loadCdg(selected, signal)).source;
+}
+
+function loadCdg(selected: string, signal: AbortSignal, progress?: () => void): Promise<LoadedCdg> {
   return extname(selected).toLowerCase() === '.zip' ? readCdgZip(selected, signal, progress) : readCdgPair(selected, signal, progress);
 }
 
 /** Whether every file behind an already loaded song is still the one that was read. */
-export async function cdgSourceMatches({ path, identity, companion }: CdgSong): Promise<boolean> {
+export async function cdgSourceMatches({ path, identity, companion }: CdgSource): Promise<boolean> {
   return await mediaIdentityMatches(path, identity) && (!companion || await mediaIdentityMatches(companion.path, companion.identity));
 }
 
-function playableSong(mp3: Buffer, graphics: Buffer): Pick<CdgSong, 'audio' | 'audioType' | 'graphics' | 'durationSeconds'> {
+function checkedFrames(mp3: Buffer, graphics: Buffer): Mp3Audio {
   if (graphics.length < CDG_PACKET_BYTES) throw new Error('The CDG file contains no graphics.');
   const frames = readMp3(mp3), { durationSeconds } = frames;
   if (!durationSeconds) throw new Error('The MP3 contains no playable audio.');
   if (durationSeconds > MAX_CDG_SONG_SECONDS) throw new Error('Songs longer than one hour are not supported.');
-  const wrapped = wrapMp3(mp3, frames);
-  return { audio: wrapped ?? mp3, audioType: wrapped ? 'audio/mp4' : 'audio/mpeg', graphics, durationSeconds };
+  return frames;
 }
 
 /** The CDG identifies the song, whichever file was selected. Its fingerprint covers both files. */
-async function readCdgPair(selected: string, signal: AbortSignal, progress?: () => void): Promise<CdgSong> {
+async function readCdgPair(selected: string, signal: AbortSignal, progress?: () => void): Promise<LoadedCdg> {
   const pair = await resolveCdgPair(selected);
   const graphics = await readSource(pair.graphics, CDG_LIMIT, 'CDG', signal, progress);
   const mp3 = await readSource(pair.audio, AUDIO_LIMIT, 'MP3', signal, progress);
   const hash = createHash('sha256').update('cdg+mp3');
   for (const { data } of [graphics, mp3]) hash.update(createHash('sha256').update(data).digest());
-  return { path: pair.graphics, format: 'cdg', fingerprint: hash.digest('hex'), identity: graphics.identity, companion: { path: pair.audio, identity: mp3.identity },
-    ...playableSong(mp3.data, graphics.data), metadataPath: pair.graphics };
+  const frames = checkedFrames(mp3.data, graphics.data);
+  return { mp3: mp3.data, frames, graphics: graphics.data, source: { path: pair.graphics, format: 'cdg', fingerprint: hash.digest('hex'), identity: graphics.identity,
+    companion: { path: pair.audio, identity: mp3.identity }, durationSeconds: frames.durationSeconds, metadataPath: pair.graphics } };
 }
 
-async function readCdgZip(path: string, signal: AbortSignal, progress?: () => void): Promise<CdgSong> {
+async function readCdgZip(path: string, signal: AbortSignal, progress?: () => void): Promise<LoadedCdg> {
   const { data, identity } = await readSource(path, AUDIO_LIMIT + CDG_LIMIT, 'ZIP', signal, progress);
   const zip = await new Promise<yauzl.ZipFile>((resolve, reject) => yauzl.fromBuffer(data,
     { lazyEntries: true, validateEntrySizes: true, strictFileNames: true }, (error, file) => error ? reject(error) : resolve(file)));
@@ -138,6 +151,7 @@ async function readCdgZip(path: string, signal: AbortSignal, progress?: () => vo
   if (audioEntry.length !== 1 || graphicEntry.length !== 1 || audioEntry[0].fileName.slice(0, -4).toLowerCase() !== graphicEntry[0].fileName.slice(0, -4).toLowerCase()) throw new Error('ZIP must contain exactly one matching MP3/CDG pair in the same directory.');
   const mp3 = await readEntry(zip, audioEntry[0], AUDIO_LIMIT, signal);
   const graphics = await readEntry(zip, graphicEntry[0], CDG_LIMIT, signal);
-  return { path, format: 'cdg-zip', fingerprint: createHash('sha256').update(data).digest('hex'), identity,
-    ...playableSong(mp3, graphics), metadataPath: join(dirname(path), audioEntry[0].fileName) };
+  const frames = checkedFrames(mp3, graphics);
+  return { mp3, frames, graphics, source: { path, format: 'cdg-zip', fingerprint: createHash('sha256').update(data).digest('hex'), identity,
+    durationSeconds: frames.durationSeconds, metadataPath: join(dirname(path), audioEntry[0].fileName) } };
 }

@@ -124,7 +124,7 @@ import { isInitialVideoFailure } from '../display/media-error';
 import { mediaRange } from './media-range';
 import { ImportJob, KaraokeImportFileError } from './import-job';
 import { inspectTpvKit, type TpvKitMetadata } from './tpvkit';
-import { cdgSourceMatches, isDirectCdg, readCdgSong, type CdgSong } from './cdg-song';
+import { cdgSourceMatches, checkCdgSong, isDirectCdg, readCdgSong, type CdgSong, type CdgSource } from './cdg-song';
 import { CdgImport } from './cdg-import';
 import { DIRECT_IMPORT_EXTENSIONS } from './import-job';
 import { LYRIC_FILE_EXTENSIONS } from './lrc-import';
@@ -4588,8 +4588,8 @@ else {
     }, undefined, {
     selectedExtensions: LYRIC_FILE_EXTENSIONS,
     async convert(path, signal, directory) {
-      let song: CdgSong | undefined;
-      try { if (await isDirectCdg(path)) song = await readCdgSong(path, signal); }
+      let song: CdgSource | undefined;
+      try { if (await isDirectCdg(path)) song = await checkCdgSong(path, signal); }
       catch (error) { throw new KaraokeImportFileError(error instanceof Error && !('syscall' in error) ? error.message : 'The song could not be read. Check its location, permissions and cloud sync.'); }
       if (song) {
         const { fingerprint, metadataPath, format, durationSeconds } = song;
@@ -5208,7 +5208,7 @@ else {
       if (!current()) return { ok: false, error: 'The show or playback changed. Stop this song and try relinking again.' };
       const check = new AbortController(); mediaChecks.add(check);
       try {
-        const cdg = cdgFormat ? await readCdgSong(path, check.signal).catch(() => null) : undefined;
+        const cdg = cdgFormat ? await checkCdgSong(path, check.signal).catch(() => null) : undefined;
         if (cdgFormat && !cdg) return { ok: false, error: 'Booth could not play this selection. Choose a CDG with its MP3 in the same folder, or a ZIP containing one MP3 and CDG pair.' };
         const checked = cdg ?? await fingerprintPlaybackMedia(path, check.signal).catch(() => null);
         if (!checked) return { ok: false, error: 'Booth could not read this file. Wait for cloud sync to finish or choose a readable ' + formatLabel + '.' };
