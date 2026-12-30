@@ -1,10 +1,11 @@
 import React from 'react';
 
-export type IconName = 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume' | 'direct-alerts' | 'eye' | 'eye-off';
+export type IconName = 'refresh' | 'search' | 'display' | 'singer-display' | 'queue-display' | 'satellite' | 'bumper' | 'fullscreen' | 'play' | 'pause' | 'stop' | 'skip' | 'previous' | 'cdg' | 'settings' | 'file' | 'folder' | 'import' | 'manage-files' | 'palette' | 'library' | 'playlist' | 'globe' | 'inbox' | 'singers' | 'remote' | 'remote-room' | 'close' | 'arrow-up' | 'arrow-down' | 'trash' | 'check' | 'warning' | 'info' | 'applause' | 'vocal-mix' | 'key-tempo' | 'account' | 'volume' | 'direct-alerts' | 'eye' | 'eye-off';
 
 /** Decorative icons: the containing control supplies an accessible name. */
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
+    refresh: <path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M20 15a8.5 8.5 0 0 1-14 3l-3-4" />,
     search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
     display: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>,
     'singer-display': <><rect x="2" y="3" width="20" height="15" rx="2" /><path d="M8 22h8m-4-4v4M8.5 10.5a3.5 3.5 0 0 0 7 0m-3.5 3.5v1.5" /><rect x="10.5" y="6" width="3" height="5.5" rx="1.5" /></>,

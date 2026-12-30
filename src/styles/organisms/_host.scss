@@ -297,6 +297,9 @@ button.room-share-card__button, button.room-share-card__button:hover:not(:disabl
 .song-menu button:hover:not(:disabled) { background: var(--panel-raised); }
 .section-gap { margin-top: 25px; }
 
+.collections-heading { justify-content: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
+.collections-heading button[aria-disabled='true'] { cursor: default; opacity: .65; }
+@media (prefers-reduced-motion: reduce) { .collections-heading .spinner { animation: none; } }
 .collections-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; padding: 3px 2px 5px; }
 .collections-nav > .tooltip-trigger { flex: 0 0 auto; max-inline-size: 100%; }
 .collections-nav button { min-height: 30px; white-space: normal; }

@@ -36,6 +36,7 @@ export type DiscoverPage = {
   facets: Record<DiscoverFacet, [string, number][]>;
   source: 'current' | 'cached' | 'legacy' | 'offline';
 };
+export type DiscoverRefreshStatus = 'refreshing' | 'unavailable' | 'busy' | DiscoverPage['source'];
 export type DiscoverResult = { status: 'ready'; snapshot: DiscoverSnapshot; page: DiscoverPage } | { status: 'disabled' | 'unavailable' };
 export type DiscoverFilters = { genres: readonly string[]; styles: readonly string[]; moods: readonly string[]; unclassified: boolean };
 export const DISCOVER_MAX_BYTES = 12 * 1024 * 1024;

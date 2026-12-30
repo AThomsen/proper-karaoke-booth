@@ -628,6 +628,9 @@ components:
       minimum: 0
       maximum: 1000000
     DesktopOperationName:
+      description: >-
+        library.discover opens Discover. library.refresh rematches the library in the
+        background and returns status started or in-progress. The desktop reports completion.
       type: string
       enum: [songbook.open, songbook.status, library.sources, library.files, library.add-files, library.add-folder, library.remove-file, library.remove-folder, library.discover, library.refresh, resources.mobile, resources.studio, app.quit, bumper.status, bumper.on, bumper.off, bumper.toggle, playback.status, playback.play, playback.pause, playback.stop, playback.skip, playback.restart, playback.seek, tempo.status, tempo.set, tempo.reset, tempo.save, tempo.check, singers.list, shortcuts.set, shortcuts.reset, cache.status, providers.status, reports.list, reports.tracks, update.status, update.check, update.download]
     DesktopOperation:

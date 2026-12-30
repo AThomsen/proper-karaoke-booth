@@ -399,6 +399,7 @@ test('signed host actions require a separate permission, exact parameters, non-r
   await host.publisher.configure(host.settings);
   await waitFor(()=>host.publisher.status().state==='connected','first connection');
   await send(sign('tempo','110'));
+  await send(sign('refresh_discover_metadata','press'));
   assert.deepEqual(host.hostCalls,[]);
   await host.publisher.configure({...host.settings,allowControl:false,allowHostControls:true});
   await waitFor(()=>host.publisher.status().state==='connected','host controls');
@@ -415,4 +416,10 @@ test('signed host actions require a separate permission, exact parameters, non-r
   await send(command);
   await waitFor(()=>replies().length===3,'receipt replay');
   assert.deepEqual(host.hostCalls,['tempo=110']);
+  const refresh=sign('refresh_discover_metadata','press');
+  await send(refresh);
+  await waitFor(()=>replies().length===4,'Discover refresh reply');
+  assert.equal(replies()[3].accepted,true);
+  assert.equal(replies()[3].signature,digest(host.controlKey,[host.deviceId,refresh.request_id,'host',null]));
+  assert.deepEqual(host.hostCalls,['tempo=110','refresh_discover_metadata=press']);
 });

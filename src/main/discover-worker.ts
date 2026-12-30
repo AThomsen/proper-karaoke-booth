@@ -20,7 +20,7 @@ function openCache() {
 const cache = openCache();
 let index: DiscoverIndex | undefined;
 let tail = Promise.resolve();
-port.on('message', (message: { id: number; scope?: DiscoverScope; query?: DiscoverQuery; bytes?: Uint8Array; lookup?: {ids: string[]; reply: MessagePort} }) => {
+port.on('message', (message: { id: number; scope?: DiscoverScope; query?: DiscoverQuery; refresh?: boolean; bytes?: Uint8Array; lookup?: {ids: string[]; reply: MessagePort} }) => {
   if (message.lookup) {
     const { ids, reply } = message.lookup;
     // Only use a complete edition. A pending download must not delay sign-in.
@@ -36,10 +36,15 @@ port.on('message', (message: { id: number; scope?: DiscoverScope; query?: Discov
   }
   tail = tail.then(async () => {
     try {
-      const data = await cache.sync(query?.refresh, scope.catalogAllowed);
+      const data = await cache.sync(message.refresh, scope.catalogAllowed);
       if (!index || index.data !== data) index = new DiscoverIndex(data);
-      if (!query) index.scan(scope.library);
-      port.postMessage({ id, result: query ? index.browse(scope, query) : { status: 'scanned' } });
+      if (query) {
+        port.postMessage({ id, result: index.browse(scope, query) });
+      } else {
+        index.scan(scope.library);
+        const source = scope.catalogAllowed ? data.source : 'offline';
+        port.postMessage({ id, result: { status: 'scanned', source } });
+      }
     } catch { port.postMessage({ id, result: { status: 'unavailable' } }); }
   });
 });

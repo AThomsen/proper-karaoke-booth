@@ -27,6 +27,7 @@ const generation = flag(['--generation'], []);
 const scope = choice('--scope', ['track', 'singer']);
 const settingKeys = controlSettingsDefinitions(new URLSearchParams(), true).definitions.map(item => item.key);
 const shortcutKeys = SHORTCUT_ACTIONS.map(item => item.id);
+const refreshDiscover = leaf('Check Discover metadata and rematch the library in the background.');
 const upgrade = leaf('Upgrade the desktop and bundled CLI from a signed release. Works with KaraBooth closed.', '', [0, 0],
   undefined, 'update install');
 
@@ -49,8 +50,11 @@ export const grammar: Command = {
       'remove-file': leaf('Choose a file in the desktop manager and confirm removal from the library.'),
       'remove-folder': leaf('Choose a folder on the host and confirm recursive removal from the library.'),
       discover: leaf('Browse genres, styles and moods on the host.'),
-      refresh: leaf('Refresh Discover and match library songs on the host.'),
+      refresh: refreshDiscover,
       search: { ...leaf('Search saved tracks and their recording formats, or continue with a cursor.', '[QUERY] [--cursor CURSOR] [--limit N]', [0, 2], [flag(['--cursor'], []), flag(['--limit'], [])], 'library search "Oasis Wonderwall"'), arguments: [null, null] },
+    } },
+    collections: { summary: 'Update metadata used by Collections.', commands: {
+      refresh: refreshDiscover,
     } },
     songbook: { summary: 'Open the private Account Songbook on the desktop or check its sync status.', defaultAction: 'status', commands: {
       status: leaf('Refresh the connected account and report whether the Songbook is synced.'),

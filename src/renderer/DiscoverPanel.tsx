@@ -7,8 +7,8 @@ import { HostTrackTitle, type OpenHostTrack, type OpenCatalogHostTrack } from '.
 type Facet = 'genres' | 'styles' | 'moods';
 type DiscoverSort = 'title' | 'listened' | 'sung';
 const emptyFilters: DiscoverFilters = { genres: [], styles: [], moods: [], unclassified: false };
-export type DiscoverView = { filters: DiscoverFilters; sort: DiscoverSort; offset: number; libraryOnly: boolean; refresh: number; refreshed: number; genresOpen: boolean; detailsOpen: boolean };
-export const initialDiscoverView: DiscoverView = { filters: emptyFilters, sort: 'title', offset: 0, libraryOnly: false, refresh: 0, refreshed: 0, genresOpen: true, detailsOpen: false };
+export type DiscoverView = { filters: DiscoverFilters; sort: DiscoverSort; offset: number; libraryOnly: boolean; refresh: number; genresOpen: boolean; detailsOpen: boolean };
+export const initialDiscoverView: DiscoverView = { filters: emptyFilters, sort: 'title', offset: 0, libraryOnly: false, refresh: 0, genresOpen: true, detailsOpen: false };
 const noSongs: DiscoverSong[] = [];
 const number = new Intl.NumberFormat();
 
@@ -21,8 +21,10 @@ function recordingDetails(track: DiscoverRecording) {
     .filter(Boolean).join(' · ');
 }
 
-export function DiscoverPanel({ load, allowed, openSaved, openSavedDetails, busy, openRecording, openTrackDetails, view, setView, scrollTop, backFocus }: {
+export function DiscoverPanel({ load, refreshMetadata, refreshing, allowed, openSaved, openSavedDetails, busy, openRecording, openTrackDetails, view, setView, scrollTop, backFocus }: {
   load(query: DiscoverQuery): Promise<DiscoverResult>;
+  refreshMetadata(): void;
+  refreshing: boolean;
   allowed(track: CatalogRequestTrack): boolean;
   openSaved(id: string): void;
   openSavedDetails: OpenHostTrack;
@@ -41,13 +43,9 @@ export function DiscoverPanel({ load, allowed, openSaved, openSavedDetails, busy
   useEffect(() => {
     let active = true;
     setPending(true);
-    void load({ filters, sort, offset, libraryOnly, refresh: refresh !== view.refreshed })
+    void load({ filters, sort, offset, libraryOnly })
       .then(value => { if (active) setResult(value); }, () => { if (active) setResult({ status: 'unavailable' }); })
-      .finally(() => {
-        if (!active) return;
-        setPending(false);
-        if (refresh !== view.refreshed) setView(current => ({ ...current, refreshed: refresh }));
-      });
+      .finally(() => { if (active) setPending(false); });
     return () => { active = false; };
   }, [load, refresh, filters, sort, offset, libraryOnly]);
   const ready = result?.status === 'ready';
@@ -65,7 +63,6 @@ export function DiscoverPanel({ load, allowed, openSaved, openSavedDetails, busy
     const recordings = song.recordings.filter(allowed);
     return recordings.length || song.library?.length ? [{ ...song, recordings }] : [];
   });
-  const reload = () => setView(current => ({ ...current, refresh: current.refresh + 1, offset: 0 }));
   const facets = page?.facets ?? { genres: [], styles: [], moods: [] };
   const changeFilter = (field: Facet, label: string) => {
     setView(current => {
@@ -84,7 +81,7 @@ export function DiscoverPanel({ load, allowed, openSaved, openSavedDetails, busy
   if (!result) return <p role="status">Loading Discover…</p>;
   if (result.status === 'unavailable') return <div className="discover-empty">
     <p>Discover couldn’t load the published catalog.</p>
-    <button type="button" disabled={pending} onClick={reload}>Retry</button>
+    <button type="button" disabled={pending || refreshing} onClick={refreshMetadata}>Retry</button>
   </div>;
   if (result.status === 'disabled') return <p className="empty">Enable Karaoke Nerds in Sources to use Discover.</p>;
   if (!page) return null;
@@ -93,7 +90,7 @@ export function DiscoverPanel({ load, allowed, openSaved, openSavedDetails, busy
       <details className="discover-edition">
         <summary>Catalog{page.source === 'cached' ? ' · Saved' : page.source === 'legacy' ? ' · Limited' : page.source === 'offline' ? ' · Offline' : ''}</summary>
         <div className="discover-controls">
-      <button type="button" disabled={pending} onClick={reload}>{pending ? 'Updating…' : 'Refresh'}</button>
+      <button type="button" disabled={pending || refreshing} onClick={refreshMetadata}>{pending || refreshing ? 'Updating…' : 'Refresh'}</button>
       <button type="button" aria-pressed={libraryOnly} onClick={() => setView(current => ({ ...current, libraryOnly: !libraryOnly, offset: 0 }))}>My library</button>
       {page.source !== 'current' && <small role="status">{page.source === 'cached' ? 'Using saved metadata' :
         page.source === 'legacy' ? 'Limited catalog' : 'Local library only'}</small>}

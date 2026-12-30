@@ -26,7 +26,7 @@ import { LibrarySortOptions } from './LibrarySortOptions';
 import { MediaReviewDialog } from './MediaReviewDialog';
 import { unifiedLibrary, type LibrarySearchVersion } from '../domain/unified-library';
 import { catalogRecording, type CatalogRequestInput, type CatalogRequestTrack } from '../domain/catalog-request';
-import type { DiscoverQuery, DiscoverResult } from '../domain/discover';
+import type { DiscoverQuery, DiscoverRefreshStatus, DiscoverResult } from '../domain/discover';
 import type { SongRatingsLookup } from '../main/song-ratings-client';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { builtInHostView, DEFAULT_HOST_PANEL_SIZES, fittedHostPanels, HOST_PANEL_LIMITS, saveHostWorkspaceView, type HostPanelSizes, type Layout } from '../domain/host-layout';
@@ -148,6 +148,16 @@ type BrandSearchResults = {
 type LibraryBrowseSession = { facet: LibraryBrowse | null; sources: SongResultProvider[]; brandResults: BrandSearchResults | null;
   discoverTrack?: CatalogRequestTrack };
 type Screen = 'library' | 'sources' | 'requests' | 'singers' | 'playlists' | 'remote';
+const discoverRefreshMessages: Record<DiscoverRefreshStatus, string> = {
+  refreshing: 'Refreshing Discover metadata…',
+  current: 'Discover metadata is up to date. Library scan complete.',
+  cached: 'Couldn’t get the latest metadata. Discover used the saved catalog.',
+  legacy: 'Discover matched your library using the limited catalog.',
+  offline: 'Discover checked your local library only. No online catalog is available.',
+  busy: 'Finish the pending desktop action before refreshing Discover.',
+  unavailable: 'Couldn’t refresh Discover metadata. Try again.',
+};
+
 type Result = { ok: boolean; error?: string; cancelled?: boolean; notice?: string; preparing?: true; mediaRecovery?: MediaRecovery; noticeReported?: true };
 type QueueSelection = LibrarySearchVersion & { youtubeSearchReceipt?: { searchId: string; videoId: string }; partyTymeReceipt?: { searchId: string; videoId: string }; karaFunReceipt?: { searchId: string; songId: string; catalog: 'catalog' | 'community' } };
 declare global {
@@ -221,6 +231,8 @@ declare global {
       mutateCollections: (action: CollectionsAction) => Promise<CollectionsSnapshot>;
       getSettings: () => Promise<{ settings: Settings; path: string; created: boolean; systemPrefersDark: boolean }>;
       searchCommunityCatalog: (query: string, cursor?: string, filter?: CatalogBrowseFilter) => Promise<LocalCatalogResult>;
+      refreshDiscover: () => Promise<void>;
+      onDiscoverRefresh: (callback: (status: DiscoverRefreshStatus) => void) => () => void;
       getCatalogDiscover: (query: DiscoverQuery) => Promise<DiscoverResult>;
       openKaraokeOnDemandCatalog: () => Promise<void>;
       openKaraStudio: () => Promise<void>;
@@ -378,6 +390,20 @@ function App() {
   const [collectionView, setCollectionView] = useState<CollectionView>('playlists');
   const [collectionSinger, setCollectionSinger] = useState<CollectionSingerTarget>();
   const [discoverView, setDiscoverView] = useState(initialDiscoverView);
+  const [discoverStatus, setDiscoverStatus] = useState<DiscoverRefreshStatus>();
+  useEffect(() => window.tpv.onDiscoverRefresh?.(status => {
+    setDiscoverStatus(status);
+    if (status !== 'refreshing' && status !== 'busy' && status !== 'unavailable')
+      setDiscoverView(current => ({ ...current, refresh: current.refresh + 1 }));
+  }), []);
+  useEffect(() => {
+    if (!discoverStatus || discoverStatus === 'refreshing') return;
+    const timer = window.setTimeout(() => setDiscoverStatus(undefined), 8000);
+    return () => window.clearTimeout(timer);
+  }, [discoverStatus]);
+  const refreshDiscover = () => {
+    if (discoverStatus !== 'refreshing') void window.tpv.refreshDiscover().catch(() => setDiscoverStatus('unavailable'));
+  };
   const discoverScrollTop = useRef(0);
   const discoverBackFocus = useRef<string | null>(null);
   const mainWorkspace = useRef<HTMLElement>(null);
@@ -1451,10 +1477,8 @@ function App() {
     }
     if (busy || settingsOpen || workspaceViewOpen || hostPanelsOpen || editingVersion || editingRequest || queueVersion || playlistVersion || hostTrack) return;
     switch (action) {
-      case 'refreshDiscover':
       case 'showDiscover': {
         setCollectionView('discover');
-        if (action === 'refreshDiscover') setDiscoverView(current => ({ ...current, refresh: current.refresh + 1 }));
         navigateWorkspace('playlists', true);
         break;
       }
@@ -1804,7 +1828,8 @@ function App() {
           selectVersion={selectLibraryVersion}
           accountSongbook={{ bridge: window.tpv, canQueue: track => !!queueSongbookTrack(track), onOpen: openSongbookTrack,
             onQueue: track => { const version = queueSongbookTrack(track); if (version && !busy) setQueueVersion(version); } }}
-          discover={{ load: loadDiscover, allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
+          discover={{ load: loadDiscover, refreshMetadata: refreshDiscover, refreshing: discoverStatus === 'refreshing',
+            allowed: discoverAllowed, openRecording: findDiscoverTrack, openTrackDetails: openExactCatalogTrack,
             openSaved: selectLibraryVersion, openSavedDetails: openHostTrack, view: discoverView, setView: setDiscoverView, scrollTop: discoverScrollTop, backFocus: discoverBackFocus }} />}
       </>}
     </main>
@@ -1816,6 +1841,9 @@ function App() {
         <YouTubeDownloadsPanel onOpenTrack={openHostTrack} bridge={window.tpv.youtubeDownloads} onCached={setCachedVideoIds} onStatus={setDownloadStatus}
           hiddenBulkId={hiddenBulkId} onHideBulk={setHiddenBulkId}
           onViewCacheSettings={() => openPreferences('karaoke-nerds-cache')} onViewCacheDetails={window.tpv.openEventLogs} />
+        {discoverStatus && <HostNotice message={discoverRefreshMessages[discoverStatus]}
+          tone={discoverStatus === 'current' ? 'success' : discoverStatus === 'refreshing' ? 'info' : 'warning'}
+          onDismiss={discoverStatus === 'refreshing' ? undefined : () => setDiscoverStatus(undefined)} />}
         {notice && <HostNotice title={recoveryTrack?.title} tone={noticeTone} message={notice} action={mediaNoticeAction} onDismiss={dismissNotice}>
           {recoveryFilename && <p>File: <strong>{recoveryFilename}</strong></p>}
           {recoveryBlocked && <p>Stop this performance first. Its request will stay in the queue.</p>}

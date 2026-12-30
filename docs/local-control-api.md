@@ -46,11 +46,13 @@ Install the matching [Home Assistant integration](https://github.com/thepropervo
 
 Visibility alone grants no access. Save **Allow Home Assistant to use additional host controls** and pair the existing private key before using playback, key, tempo, display, queue selection or settings controls. Room and bumper controls keep their own permissions. Live Queue recovery and the three room link buttons require room control too. **Open Live Queue URL on host**, **Copy Live Queue URL on host** and **Copy Live Queue QR image on host** use the current share link on the desktop. They cannot supply a different URL or read the clipboard. The controller buttons can copy or open the URL of an already running controller on the desktop. Neither the URL nor the controller password is returned to Home Assistant. **Seek to second** moves the active song to an absolute position. Rewind and Forward work in steps of 10 or 60 seconds. A disabled action is rejected at the desktop. Disabling a specific start or stop direction also blocks that direction on the combined room switch. Current-song controls act on the track playing at command time. Use a separate automation for each direction.
 
+**Refresh Discover Metadata** (`entities.controls.refresh_discover_metadata`) checks for new genres, styles and moods and rematches the local library in the background. Enable additional host controls and pair the device key. Room and bumper permissions are unnecessary. The separate **Refresh** diagnostic button updates device status. Existing YAML files inherit the new button by default. To hide it, set `enabled: false` on its entry and reload Home Assistant options in KaraBooth.
+
 Ordinary scalar preferences are switches, numbers or selects. Volume uses 0–100 percent. The settings shortcuts open the matching desktop panel, including the controller, audio, cache, updates and Home Assistant settings. Complete complex edits, credentials, consent and file pickers on the host. Operating-system editing, quitting the app, installing updates and reloading automation permissions stay local. End Show opens the desktop confirmation. Broker messages never contain an arbitrary CLI command, path, private incident, password or singer roster.
 
 ## File management and downloads
 
-These authenticated CLI commands open controls on the running desktop. Choose files on the host and confirm removals there. The CLI never takes an arbitrary file path for these actions. An `opened` response acknowledges the request to open a desktop control. Check import progress and final removal results in KaraBooth.
+These authenticated CLI commands use the running desktop. Choose files on the host and confirm removals there. The CLI never takes an arbitrary file path for these actions. An `opened` response acknowledges the request to open a desktop control. Check import progress and final removal results in KaraBooth.
 
 ```sh
 karabooth-cli library sources
@@ -60,10 +62,13 @@ karabooth-cli library add-folder
 karabooth-cli library remove-file
 karabooth-cli library remove-folder
 karabooth-cli library discover
+karabooth-cli collections refresh
 karabooth-cli library refresh
 karabooth-cli resources mobile
 karabooth-cli resources studio
 ```
+
+`library discover` opens Discover. Both `collections refresh` and `library refresh` send `library.refresh` without switching tabs or bringing the window forward. A `started` response acknowledges a background scan. `in-progress` means a scan is already running. KaraBooth reports the result on the desktop, including when it used saved data. Repeated checks within 15 seconds can reuse the latest catalog. Turning off Karaoke Nerds in Sources prevents online catalog checks.
 
 For a search term identical to a command, use `karabooth-cli library search "files"`.
 
@@ -85,6 +90,7 @@ On supported Linux and macOS package installs, use `man karabooth-cli` for the m
 | Command | Function |
 | --- | --- |
 | `status`, `capabilities`, `state` | Verify the running desktop profile, inspect advertised operations, or read its current show snapshot. |
+| `collections refresh` or `library refresh` | Check Discover tags and rematch the library in the background. |
 | `library [search] [QUERY] [--cursor CURSOR] [--limit N]` | Find version IDs and recording formats in saved recordings. Page size is 1–100 and defaults to 50. Repeat the same query with its `nextCursor` to continue. |
 | `singers [list] [--page N]` | Find current show singer IDs, 100 per page. The first page is zero. |
 | `queue [list]`, `queue add VERSION_ID [--singer SINGER_ID] [--with SINGER_ID,SINGER_ID] [--key SEMITONES] [--tempo PERCENT]` | Show pending and upcoming requests, or request a saved recording. Omit the singer for an unassigned request. |

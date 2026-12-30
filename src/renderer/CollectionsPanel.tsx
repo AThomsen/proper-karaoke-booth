@@ -191,7 +191,16 @@ export function CollectionsPanel({ view, singerTarget, setView, data, latest, la
     }
   };
   return <section aria-label="Library collections">
-    <h2 ref={heading} tabIndex={-1}>Collections</h2>
+    <div className="section-heading collections-heading">
+      <h2 ref={heading} tabIndex={-1}>Collections</h2>
+      <Tooltip placement="right" text="Update Discover tags and match them to your library.">
+        <button type="button" className="icon-button" aria-label="Refresh Discover Metadata"
+          aria-busy={discover.refreshing} aria-disabled={busy || discover.refreshing}
+          onClick={() => { if (!busy && !discover.refreshing) discover.refreshMetadata(); }}>
+          {discover.refreshing ? <span className="spinner" aria-hidden="true" /> : <Icon name="refresh" />}
+        </button>
+      </Tooltip>
+    </div>
     <nav className="collections-nav" aria-label="Collection views">
       {collectionViews.map(([id, label, hint]) => <Tooltip key={id} text={hint}>
         <button type="button" aria-label={label} aria-pressed={view === id} onClick={() => setView(id)}>

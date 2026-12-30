@@ -140,11 +140,15 @@ Check the path and count. Finish or remove any affected queue entries first. **R
 
 ## Discover
 
-Open **Collections → Discover** or **View → Discover**. Expand **Catalog** and choose **My library** to see only saved recordings. **Refresh** and **View → Refresh Discover Metadata** check for updated metadata. The app checks on startup and every six hours while open. It rematches your library after imports or edits. The public catalog is downloaded in verified parts. Your titles, paths and playlists stay on this computer during matching.
+Open **Collections → Discover** or **View → Discover**. Expand **Catalog** and choose **My library** to see only saved recordings. To check for new genres, styles and moods from any Collections tab, use the refresh button beside **Collections**. You can also choose **File → Refresh Discover Metadata** anywhere in the app or **Catalog → Refresh** in Discover. Your current tab, filters and sort order stay in place while the library is matched in the background.
+
+The app checks on startup and every six hours while open. It rematches your library after imports or edits. The public catalog is downloaded in verified parts. Your titles, paths and playlists stay on this computer during matching.
 
 Matches use the exact video ID or a unique artist and title. For an otherwise unclassified file, a consistent artist match can supply a genre or style. KaraBooth labels artist and release tags and keeps mood estimates specific to the original recording. A missing or ambiguous match can leave some fields blank. Expand **Catalog** to check coverage. A saved edition remains usable when the server is offline. Disabling Karaoke Nerds stops catalog downloads and hides its recordings.
 
-[Catalog and filters](qa/screenshots/desktop-discover-catalog-night.png) · [Library matches](qa/screenshots/desktop-discover-library-night.png)
+From the CLI, run `karabooth-cli collections refresh`. In Home Assistant, press **Refresh Discover Metadata** on the KaraBooth device with [additional host controls](local-control-api.md#choose-home-assistant-controls) enabled. This checks song tags. To sync personal playlists, use **Account Songbook**.
+
+[Collections refresh](qa/screenshots/collections-refresh-night.png) · [Keyboard focus](qa/screenshots/collections-refresh-compact-day.png) · [File menu](qa/screenshots/file-refresh-discover-windows.png) · [Catalog and filters](qa/screenshots/desktop-discover-catalog-night.png) · [Library matches](qa/screenshots/desktop-discover-library-night.png)
 
 Selecting several genres includes songs with any selected genre. Style and mood apply additional filters. Choose **Find in Library**, or select one of several available recordings, to open the exact video in Song Library. **Back to Discover** restores the filters, sort and scroll position.
 

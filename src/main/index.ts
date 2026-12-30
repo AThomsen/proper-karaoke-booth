@@ -159,7 +159,7 @@ import { QueuedVideoDownloads } from './queued-video-downloads';
 import { catalogRecording, catalogRequest, isCatalogRequestTrack, type CatalogRequestTrack } from '../domain/catalog-request';
 import { DiscoverClient } from './discover-client';
 import type { DiscoverScope } from './discover-index';
-import { validDiscoverQuery } from '../domain/discover';
+import { validDiscoverQuery, type DiscoverRefreshStatus } from '../domain/discover';
 import { ConfirmedCommunityRecordings, exactLocalRecording } from './exact-local-recording';
 import { songIdentity } from '../domain/song-identity';
 import { AutomaticBumper } from './automatic-bumper';
@@ -464,6 +464,7 @@ let settings: Settings;
 let discoverClient: DiscoverClient | undefined;
 let discoverScan: NodeJS.Timeout | undefined;
 let discoverUpdates: NodeJS.Timeout | undefined;
+let refreshingDiscover = false;
 
 function discoverScope(browse: boolean): DiscoverScope {
   const saved = new Set<string>();
@@ -493,13 +494,43 @@ function discoverScope(browse: boolean): DiscoverScope {
     includeNew: !state.policy.ageRestricted && state.policy.includeVersionIds === null,
     excluded: state.policy.excludeVersionIds, songBlacklist: settings.songBlacklist, artistBlacklist: settings.artistBlacklist };
 }
+
+function notifyDiscoverRefresh(status: DiscoverRefreshStatus) {
+  if (!shuttingDown && host && !host.isDestroyed()) host.webContents.send('host:discover-refresh', status);
+}
+
+// Manual refresh is shared by File, Collections, the CLI and signed Home Assistant
+// controls. Acknowledge the request promptly even if a catalog download takes time.
+function startDiscoverRefresh() {
+  if (shuttingDown || !discoverClient) throw new ControlError('unavailable', 'Discover is unavailable.');
+  if (refreshingDiscover) return { status: 'in-progress' };
+  if (restorePending || restoreRequest || endShowActive() || workspaceMenuContext.modal ||
+      removingLibraryMedia || relinking || catalogImportActive() || cdgImport?.active())
+    throw new ControlError('busy', 'Complete the pending desktop action first.');
+  const show = state.showId;
+  const work = discoverClient.scan(discoverScope(false), true);
+  refreshingDiscover = true;
+  notifyDiscoverRefresh('refreshing');
+  void work.catch(() => 'unavailable' as const).then(source => {
+    refreshingDiscover = false;
+    if (state.showId !== show || source === 'unavailable') notifyDiscoverRefresh('unavailable');
+    else notifyDiscoverRefresh(settings.sourceVisibility.karaokenerds ? source : 'offline');
+  });
+  return { status: 'started' };
+}
+
+function requestDiscoverRefresh() {
+  try { startDiscoverRefresh(); }
+  catch (error) { notifyDiscoverRefresh(error instanceof ControlError && error.code === 'busy' ? 'busy' : 'unavailable'); }
+}
+
 function scheduleDiscoverScan() {
   if (!discoverClient || shuttingDown) return;
   clearTimeout(discoverScan);
   discoverScan = setTimeout(() => {
     if (shuttingDown || !discoverClient) return;
     if (catalogImportActive() || cdgImport?.active()) { scheduleDiscoverScan(); return; }
-    try { void discoverClient.request(discoverScope(false)); }
+    try { void discoverClient.scan(discoverScope(false)); }
     catch { /* A cache refresh must never interrupt a show. */ }
   }, 2500);
   discoverScan.unref();
@@ -2082,6 +2113,7 @@ async function useControllerUrl(action: 'open' | 'copy-url') {
 }
 function dispatchApplicationMenuAction(action: ApplicationMenuAction): void {
   if (shuttingDown) return;
+  if (action === 'refreshDiscover') { requestDiscoverRefresh(); return; }
   if (action === 'viewLiveController' || action === 'copyControllerUrl') {
     void useControllerUrl(action === 'viewLiveController' ? 'open' : 'copy-url').then(() => {
       if (action === 'copyControllerUrl' && host && !host.isDestroyed())
@@ -2804,7 +2836,7 @@ async function localControlOperation(command: ImmediateControlOperation, signal:
 }
 
 // The authenticated loopback server and the separate opt-in MQTT catalog both
-// call this dispatcher. MQTT can only construct its fixed set of playback actions.
+// call this dispatcher. MQTT can only construct explicitly registered host actions.
 async function executeDesktopOperation(command: ImmediateControlOperation, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   switch (command.operation) {
@@ -2820,15 +2852,16 @@ async function executeDesktopOperation(command: ImmediateControlOperation, signa
     case 'resources.mobile': case 'resources.studio':
       await shell.openExternal(command.operation === 'resources.mobile' ? new URL('#mobile', boothReleasePage).href : studioReleasePage);
       return { opened: true };
+    case 'library.refresh': return startDiscoverRefresh();
     case 'library.sources': case 'library.files': case 'library.add-files': case 'library.add-folder':
-    case 'library.remove-folder': case 'library.remove-file': case 'library.discover': case 'library.refresh':
+    case 'library.remove-folder': case 'library.remove-file': case 'library.discover':
       if (workspaceMenuContext.modal || removingLibraryMedia || relinking || catalogImportActive() || cdgImport?.active())
         throw new ControlError('busy', 'Complete the pending desktop action first.');
       showHostWindow();
       dispatchHostAction(({
         'library.sources': 'showSources', 'library.files': 'manageFiles', 'library.add-files': 'importVideo',
         'library.add-folder': 'importDirectory', 'library.remove-folder': 'removeFolder', 'library.remove-file': 'manageFiles',
-        'library.discover': 'showDiscover', 'library.refresh': 'refreshDiscover',
+        'library.discover': 'showDiscover',
       } as const)[command.operation]);
       return { opened: true };
     case 'controller.settings':
@@ -5261,6 +5294,10 @@ else {
   scheduleDiscoverScan();
   discoverUpdates = setInterval(scheduleDiscoverScan, 6 * 3600000);
   discoverUpdates.unref();
+  ipcMain.handle('host:refresh-discover', event => {
+    guardHost(event.sender.id);
+    requestDiscoverRefresh();
+  });
   ipcMain.handle('host:catalog-discover', async (event, query: unknown) => {
     guardHost(event.sender.id);
     if (shuttingDown || !discoverClient || !validDiscoverQuery(query)) return { status: 'unavailable' };

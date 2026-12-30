@@ -153,6 +153,7 @@ async function invoke(client: LocalControlClient, parsed: ReturnType<typeof pars
     case 'status': return { ...await client.get('capabilities'), status: 'ready' };
     case 'capabilities': case 'state': return client.get(group);
     case 'resources': return client.operation({ operation: 'resources.' + action });
+    case 'collections': return client.operation({ operation: 'library.refresh' });
     case 'library':
       if (action !== 'search') return client.operation({ operation: 'library.' + action });
       if (second && flags['--cursor']) throw invalid('Choose only one cursor.');

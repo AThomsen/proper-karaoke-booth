@@ -4,6 +4,7 @@ import type { ImportSelection } from '../domain/import-job';
 import type { RoomModerationReport } from '../domain/room-moderation';
 import type { HostPhotoReviewState } from '../domain/photo';
 import type { WorkspaceMenuContext } from '../main/application-menu';
+import type { DiscoverQuery, DiscoverRefreshStatus, DiscoverResult } from '../domain/discover';
 import type { HomeAssistantMqttSettingsInput, HomeAssistantMqttStatus } from '../shared/home-assistant-settings';
 import type { TrackAdjustmentSnapshot, TrackAdjustmentsBridge } from '../shared/track-adjustments';
 
@@ -225,7 +226,13 @@ contextBridge.exposeInMainWorld('tpv', {
   cancelMediaReview: (id: string) => ipcRenderer.invoke('host:cancel-media-review', id),
   getSettings: () => ipcRenderer.invoke('host:get-settings'),
   getLatestCommunityTracks: (cursor?: string) => ipcRenderer.invoke('host:latest-community-tracks', cursor),
-  getCatalogDiscover: (query: import('../domain/discover').DiscoverQuery) => ipcRenderer.invoke('host:catalog-discover', query) as Promise<import('../domain/discover').DiscoverResult>,
+  refreshDiscover: () => ipcRenderer.invoke('host:refresh-discover'),
+  onDiscoverRefresh: (callback: (status: DiscoverRefreshStatus) => void) => {
+    const listener = (_event: unknown, status: DiscoverRefreshStatus) => callback(status);
+    ipcRenderer.on('host:discover-refresh', listener);
+    return () => ipcRenderer.removeListener('host:discover-refresh', listener);
+  },
+  getCatalogDiscover: (query: DiscoverQuery) => ipcRenderer.invoke('host:catalog-discover', query) as Promise<DiscoverResult>,
   searchCommunityCatalog: (query: string, cursor?: string, filter?: import('../domain/catalog-browse').CatalogBrowseFilter) =>
     ipcRenderer.invoke('host:karaokenerds-search', query, cursor, filter),
   getProviderCatalogStatus: () => ipcRenderer.invoke('host:provider-catalog-status'),
