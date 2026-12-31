@@ -59,7 +59,7 @@ export class CdgImport {
         progress.phase = 'importing';
         const outcome = this.commit(song.path, song.fingerprint, song.metadataPath, song.path, song.format, importDirectory, song.durationSeconds);
         progress.outcome = outcome;
-        progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Keep the original files in place: the song plays from there.';
+        progress.phase = 'completed'; progress.message = outcome === 'duplicate' ? 'Already in the library.' : 'Imported into Song Library. Keep the original ZIP or the matching MP3 and CDG together in their original folder.';
         return;
       }
       await mkdir(this.root, { recursive: true }); checkAbort(controller.signal);

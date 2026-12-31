@@ -115,7 +115,11 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   assert.ok(kit); assert.equal(kit.djCode, 'PVOL'); assert.equal(kit.trackNumber, '002'); assert.equal(kit.artist, 'QA Studio Artist'); assert.equal(kit.localFormat, 'tpvkit'); assert.equal(kit.localDurationSeconds, duration);
   assert.equal(state.versions.filter(version => version.localFormat === 'tpvkit').length, 2);
   assert.equal(state.versions.find(version => version.id === old.versions[0].id).localFormat, undefined);
-  for (const [title, , format] of pairFormats) assert.equal(state.versions.find(version => version.title === title)?.localLyricPairFormat, format);
+  for (const [title, , format] of pairFormats) {
+    const song = state.versions.find(version => version.title === title);
+    assert.equal(song?.localFormat, format === 'cdg' ? 'cdg' : undefined);
+    assert.equal(song?.localLyricPairFormat, format === 'cdg' ? undefined : format);
+  }
   await waitForHostCondition(host, async () => (await window.tpv.getLocalControlStatus()).status === 'ready');
   const { stdout } = await promisify(execFile)(process.execPath, [join(repo, 'dist/control/cli.cjs'), '--json', '--profile-dir',
     canonicalProfile, 'library', 'Artist'], { env, windowsHide: true, timeout: 20000 });
@@ -345,7 +349,11 @@ require(process.env.TPV_KIT_QA_ENTRY);`);
   app = await launch(); host = await waitForHostWindow(app); await waitForHostCondition(host, () => !!window.tpv?.imports);
   const restored = await host.evaluate(() => window.tpv.getState());
   assert.equal(restored.versions.length, 3 + pairFormats.length); assert.equal(restored.playback?.status, 'paused');
-  for (const [title, , format] of pairFormats) assert.equal(restored.versions.find(version => version.title === title)?.localLyricPairFormat, format);
+  for (const [title, , format] of pairFormats) {
+    const song = restored.versions.find(version => version.title === title);
+    assert.equal(song?.localFormat, format === 'cdg' ? 'cdg' : undefined);
+    assert.equal(song?.localLyricPairFormat, format === 'cdg' ? undefined : format);
+  }
   assert.equal(restored.versions.find(version => version.id === kit.id).localDurationSeconds, duration);
   assert.equal(sha(await readFile(original)), fingerprint);
   const replaced = restored.versions.find(version => version.title === 'MP3 Lyrics');
