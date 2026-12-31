@@ -54,7 +54,7 @@ Read-only local screen sharing binds to trusted private interfaces plus loopback
 
 ## Show points, applause and guest photos
 
-`src/domain/points.ts` owns the show-scoped ledger, performance participants, event receipts and awards. The host decides who receives credit using the admitted guest identity, performance and history. Repeated requests use scoped receipts and command fingerprints. Applause and photos use display or audio acknowledgement before an award is recorded. Reopening a show restores the ledger without replaying sounds or photos.
+`src/domain/points.ts` owns the show-scoped ledger, performance participants, event receipts and awards. The host decides who receives credit using the admitted guest identity, performance and history. Repeated requests use scoped receipts and command fingerprints. A command over 1,024 characters, such as an import batch, stores a SHA-256 digest as its fingerprint. Startup converts larger receipts saved by older versions. Applause and photos use display or audio acknowledgement before an award is recorded. Reopening a show restores the ledger without replaying sounds or photos.
 
 Applause plays through the selected singer output. A committed event drives the reduced-motion-aware badge on the singer display. Guest photo selection accepts JPEG or PNG in the browser. The transmitted JPEG is resized and limited to 256 KiB, and main checks the dimensions and re-encodes it to strip metadata before submitting a transient overlay. Image bytes stay out of show state and receipts. LAN and hosted relay paths apply separate size and concurrency limits to photo requests. See the [room media proposal](desktop-room-media.md) for proposed approval, retention and moderator capabilities.
 

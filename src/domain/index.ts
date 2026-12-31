@@ -9,6 +9,7 @@ import { sameSong } from './song-identity';
 import { isVersionSuperseded, supersededRecordingIds, SUPERSEDED_RECORDING, type RecordingSelection } from './preferred-recordings';
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
+import { compactFingerprint } from './command-fingerprint';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
 import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
   type SongOffer, type SongInvitation, type SongInvitationMode } from './song-offers';
@@ -311,9 +312,9 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     return { state: original, outcome: fail('FORBIDDEN', 'Command is not permitted') };
   if (envelope.showId !== original.showId || envelope.hostEpoch !== original.hostEpoch)
     return { state: original, outcome: fail('STALE_SHOW', 'Show or host epoch does not match') };
-  const fingerprint = canonical({ showId: envelope.showId, hostEpoch: envelope.hostEpoch, expectedRevision: envelope.expectedRevision, actor: envelope.actor, command: envelope.command });
+  const fingerprint = compactFingerprint(canonical({ showId: envelope.showId, hostEpoch: envelope.hostEpoch, expectedRevision: envelope.expectedRevision, actor: envelope.actor, command: envelope.command }));
   const prior = original.receipts.find(r => r.id === envelope.commandId);
-  if (prior) return { state: original, outcome: prior.fingerprint === fingerprint ? prior.outcome : fail('COMMAND_ID_REUSED', 'Command ID was reused with different content') };
+  if (prior) return { state: original, outcome: compactFingerprint(prior.fingerprint) === fingerprint ? prior.outcome : fail('COMMAND_ID_REUSED', 'Command ID was reused with different content') };
   // Work on a detached JSON value; failed commands can persist only their receipt.
   let state: ShowState = JSON.parse(JSON.stringify(original));
   const blacklist = blacklistMatcher(settings);

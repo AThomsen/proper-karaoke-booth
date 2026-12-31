@@ -31,6 +31,7 @@ import { applyFilenameMetadata, previewMetadata } from './metadata-preview';
 import { readEmbeddedMp4, type EmbeddedMetadataResult } from './embedded-metadata';
 import { LibraryMediaMetadata, MAX_LIBRARY_METADATA_BATCH, readImportedVideoReleaseDate } from './library-media-metadata';
 import { Store, type StoredMedia, mediaPathKey } from './store';
+import { compactReceipts } from '../domain/command-fingerprint';
 import { isVersionSuperseded, SUPERSEDED_RECORDING } from '../domain/preferred-recordings';
 import { readSettings, writeSettings } from './settings';
 import { DEFAULT_SETTINGS, nextAccentColor, type Settings } from '../domain/settings';
@@ -4486,6 +4487,8 @@ else {
   state.hostEpoch = randomUUID();
   disambiguateSingerNames(state);
   if (state.playback) state.playback.status = 'paused';
+  // Shows from older versions hold a full copy of every imported song in their receipts.
+  state.receipts = compactReceipts(state.receipts);
   store.save(state);
   startIntentFence.observe(state, settings, Date.now());
   karaFunAccount = new KaraFunAccount({
