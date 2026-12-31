@@ -740,6 +740,12 @@ try {
   await idleRoomSearch();
   const drawerMenu = singer.locator('.singer-side-drawer[data-side="menu"]:modal');
   const drawerQueue = singer.locator('.singer-side-drawer[data-side="queue"]:modal');
+  // The controls are mounted before the slide-in transition finishes.
+  const settleDrawer = (drawer: typeof drawerMenu) => drawer.evaluate(async element => {
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    await Promise.all(element.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+      .map(animation => animation.finished));
+  });
   const drawerPreview = singer.locator('.singer-side-drawer[data-preview]');
   const gestureDevice = await context.newCDPSession(singer);
   await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
@@ -800,6 +806,7 @@ try {
   await drawerMenu.getByRole('button', { name: 'My Playlists', exact: true }).waitFor();
   await drawerMenu.getByRole('button', { name: /Invite a Friend/i }).waitFor();
   await drawerMenu.getByRole('button', { name: 'Leave Room', exact: true }).waitFor();
+  await settleDrawer(drawerMenu);
   const menuRect = await drawerMenu.boundingBox();
   assert.ok(menuRect && menuRect.x > 0 && menuRect.x + menuRect.width >= 389, 'Global menu anchors to the right side.');
   await singer.screenshot({ path: resolve(evidence, 'global-right-menu-390.png') });
@@ -809,6 +816,7 @@ try {
   await drawerQueue.waitFor();
   await drawerQueue.getByRole('heading', { name: 'Coming Up', exact: true }).waitFor();
   await drawerQueue.getByRole('button', { name: 'Song details for Rehearsal Song', exact: true }).waitFor();
+  await settleDrawer(drawerQueue);
   const queueDrawerRect = await drawerQueue.boundingBox();
   assert.ok(queueDrawerRect && Math.abs(queueDrawerRect.x) < 1 && queueDrawerRect.width < 390, 'Global queue anchors to the left side.');
   await singer.screenshot({ path: resolve(evidence, 'global-left-queue-390.png') });
