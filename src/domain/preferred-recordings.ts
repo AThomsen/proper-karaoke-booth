@@ -33,10 +33,22 @@ function trackNumber(value: string | undefined): string {
   return /^\d+$/.test(normalized) ? normalized.replace(/^0+(?=\d)/, '') : '';
 }
 
-function rankedRecording(version: Version, filenames: RecordingFilenames | undefined) {
-  if (version.removedFromLibrary) return;
-  const provider = version.source?.provider ?? 'local';
-  if (!fileProviders.has(provider)) return;
+type RankedRecording = { id: string; group: string; number: string; date: string };
+// Reading a disc code normalizes several fields. Songs are replaced rather than
+// edited, so each result stays valid for its object while the filename matches.
+const rankings = new WeakMap<Version, { filename: string | undefined; ranked: RankedRecording | undefined }>();
+
+function rankedRecording(version: Version, filenames: RecordingFilenames | undefined): RankedRecording | undefined {
+  if (version.removedFromLibrary || !fileProviders.has(version.source?.provider ?? 'local')) return;
+  const filename = filenames && Object.hasOwn(filenames, version.id) ? filenames[version.id] : undefined;
+  const known = rankings.get(version);
+  if (known && known.filename === filename) return known.ranked;
+  const ranked = rankRecording(version, filename);
+  rankings.set(version, { filename, ranked });
+  return ranked;
+}
+
+function rankRecording(version: Version, filename: string | undefined): RankedRecording | undefined {
   const savedIdentity = songIdentity(version);
   const savedCode = karaokeTrackCode(version.djCode ?? capturedMetadataValue(version.metadataFields, 'dj code'));
   const savedNumber = version.trackNumber ?? capturedMetadataValue(version.metadataFields, 'track number') ?? savedCode?.trackNumber;
@@ -45,7 +57,6 @@ function rankedRecording(version: Version, filenames: RecordingFilenames | undef
     const number = trackNumber(savedNumber);
     if (number) return { id: version.id, group: JSON.stringify([savedIdentity, savedCode.code]), number, date };
   }
-  const filename = filenames && Object.hasOwn(filenames, version.id) ? filenames[version.id] : undefined;
   const parsed = filenameRecording(filename ?? capturedMetadataValue(version.metadataFields, 'filename'), version);
   const catalog = karaokeTrackCode(capturedMetadataValue(version.metadataFields, 'catalog number'));
   const code = savedCode?.code ?? catalog?.code ?? parsed?.code.code;
@@ -55,8 +66,6 @@ function rankedRecording(version: Version, filenames: RecordingFilenames | undef
     (parsed?.code.code === code ? parsed.code.trackNumber : undefined));
   return { id: version.id, group: JSON.stringify([identity, code]), number, date };
 }
-
-type RankedRecording = NonNullable<ReturnType<typeof rankedRecording>>;
 
 function compare(left: RankedRecording, right: RankedRecording): number {
   return left.number.length - right.number.length ||

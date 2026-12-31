@@ -7,12 +7,13 @@ import { isGuestSource, type SubscribedCatalogSource } from '../domain/guest-sou
 /** Transport-independent, single-authority guest boundary. It opens no listener. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { applyCommand, isVersionAllowed, orderedFuture, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
+import { applyCommand, detachShow, isVersionAllowed, orderedFuture, visibleVersions, type Command, type Outcome, type ShowState, type SongRequest, type Version } from '../domain';
 import { normalizeMissingRequest } from '../domain/missing-request';
 import { isVersionSuperseded, supersededRecordingIds, type RecordingFilenames, type RecordingSelection } from '../domain/preferred-recordings';
 import type { Settings, SourceId } from '../domain/settings';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { applyPointsEvent, newPointsLedger } from '../domain/points';
+import { SavedShow } from './saved-show';
 import { recordQueuedSongs, songSeenBefore } from './song-history';
 import { validPhotoDataUrl } from '../domain/photo';
 import { isManagedLibrarySource } from '../domain/managed-library';
@@ -107,7 +108,6 @@ export class RemoteQueue {
   private readonly photoSubmissions = new Map<string, { fingerprint: string; work: Promise<Outcome> }>();
   private readonly catalogContinuations = new Map<string, SearchContinuation>();
   private readonly selectState: StatementSync;
-  private readSnapshot?: { value: string; state: ShowState };
   private guestLibrary?: GuestLibrary;
   private readonly savedLibraryOrders = new Map<SourceId | undefined, SavedLibraryOrder>();
   private readonly recentGuests = new Map<string, { showId: string; scope: string; seenAt: number }>();
@@ -120,7 +120,8 @@ export class RemoteQueue {
     private readonly assertAuthority: (cleanup?: boolean) => void = () => {},
     private readonly onUncertainCommit: () => void = () => {},
     private readonly onApplause?: RemoteApplause, private readonly onPhoto?: RemotePhoto, private readonly remoteCatalog?: RemoteCatalog,
-    private readonly stageTelemetry?: RemoteStageTelemetry, private readonly localRecordingFor?: RemoteQueueLocalRecording) {
+    private readonly stageTelemetry?: RemoteStageTelemetry, private readonly localRecordingFor?: RemoteQueueLocalRecording,
+    private readonly saved = new SavedShow()) {
     db.exec(`CREATE TABLE IF NOT EXISTS remote_invitations (token_hash TEXT PRIMARY KEY, show_id TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS remote_guests (id TEXT PRIMARY KEY, singer_id TEXT NOT NULL, show_id TEXT NOT NULL, resume_hash TEXT NOT NULL UNIQUE, resume_expires INTEGER NOT NULL, join_id TEXT NOT NULL UNIQUE, join_name TEXT NOT NULL, join_revision INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS remote_guests_show_singer ON remote_guests (show_id, singer_id);
@@ -155,12 +156,10 @@ export class RemoteQueue {
     this.requireAuthority(cleanup);
     const row = this.selectState.get() as { value: string } | undefined;
     if (!row) throw new Error('Show is unavailable.');
-    // Read the database every time. Only immutable projections reuse the parsed
-    // content, so a rolled-back write cannot mutate an authorized snapshot.
-    if (readOnly && this.readSnapshot?.value === row.value) return this.readSnapshot.state;
-    const state = JSON.parse(row.value) as ShowState;
-    if (readOnly) this.readSnapshot = { value: row.value, state };
-    return state;
+    // Read the database every time and reuse parsed content only for identical text.
+    // Writers get a detached copy, so a rolled-back write cannot change the shared state.
+    const state = this.saved.parse(row.value);
+    return readOnly ? state : detachShow(state);
   }
   private transaction<T>(operation: () => T): T {
     if (this.authorityFault) throw new Error('Show authority needs recovery. Restart the application before making further changes.');
@@ -183,7 +182,7 @@ export class RemoteQueue {
     }
   }
   private save(state: ShowState): void {
-    this.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(JSON.stringify(state));
+    this.db.prepare('UPDATE show_state SET value = ? WHERE id = 1').run(this.saved.serialize(state));
   }
   private invitationScope(hash: string): string {
     return (this.db.prepare('SELECT scope_id AS scopeId FROM remote_invitation_scopes WHERE token_hash = ?').get(hash) as { scopeId: string } | undefined)?.scopeId ?? '';
