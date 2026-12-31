@@ -61,8 +61,16 @@ Find saved recordings, version IDs and original recording formats such as lrc-fl
 Open source management or the corresponding file picker on the host.
 Confirm library removal on the desktop. Original files remain on disk.
 .TP
-.B library discover | refresh
-Browse genres, styles and moods or request a fresh catalog sync on the host.
+.B library discover
+Open Discover on the host to browse genres, styles and moods.
+.TP
+.BR "collections refresh" " | " "library refresh"
+Check Discover metadata and rematch the library in the background without switching views.
+The desktop reports the final result. A response of
+.B started
+or
+.B in\-progress
+acknowledges the background request.
 .TP
 .B resources mobile | studio
 Open the mobile or KaraStudio download page in the desktop browser.

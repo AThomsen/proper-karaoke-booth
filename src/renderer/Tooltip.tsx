@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 /** Instant, keyboard-accessible help. Include shortcut hints in text when applicable. */
 export function Tooltip({ text, children, placement = 'below', hoverOnly = false }: {
   text: string;
-  placement?: 'above' | 'below';
+  placement?: 'above' | 'below' | 'right';
   hoverOnly?: boolean;
   children: React.ReactElement<{ 'aria-describedby'?: string; disabled?: boolean }>;
 }) {
@@ -22,10 +22,15 @@ export function Tooltip({ text, children, placement = 'below', hoverOnly = false
       const anchor = trigger.current?.getBoundingClientRect();
       const box = bubble.current?.getBoundingClientRect();
       if (!anchor || !box) return;
+      if (placement === 'right' && anchor.right + box.width + 16 <= window.innerWidth) {
+        const center = anchor.top + (anchor.height - box.height) / 2;
+        setPosition({ left: anchor.right + 8, top: Math.max(8, Math.min(window.innerHeight - box.height - 8, center)), ready: true });
+        return;
+      }
       const left = Math.max(8, Math.min(window.innerWidth - box.width - 8, anchor.left + anchor.width / 2 - box.width / 2));
       const above = anchor.top - box.height - 8;
       const below = anchor.bottom + 8;
-      const top = (placement === 'above' && above >= 8) || below + box.height > window.innerHeight - 8 ? Math.max(8, above) : below;
+      const top = (placement !== 'below' && above >= 8) || below + box.height > window.innerHeight - 8 ? Math.max(8, above) : below;
       setPosition({ left, top, ready: true });
     };
     update();

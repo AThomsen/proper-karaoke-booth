@@ -37,7 +37,7 @@ export const SHOW_MENU_SETTING_KEYS = [...liveQueueSettings, ...betweenSongsSett
 export type ShowMenuSettingKey = typeof SHOW_MENU_SETTING_KEYS[number];
 export type ShowMenuSettings = Partial<Record<ShowMenuSettingKey, boolean>>;
 
-export type ApplicationMenuAction = AppAction | 'viewLiveController' | 'copyControllerUrl' | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'getKaraStudio' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
+export type ApplicationMenuAction = AppAction | 'refreshDiscover' | 'viewLiveController' | 'copyControllerUrl' | 'editHomeAssistant' | 'reloadHomeAssistant' | 'documentation' | 'about' | 'aboutPublisher' | 'whatsNew' | 'getMobileApp' | 'getKaraStudio' | 'showHostWindow' | 'zoomIn' | 'zoomOut' | 'resetZoom' |
   'viewEventLogs' | 'toggleEventLogs' | 'endShow' | 'importConfiguration' | 'exportConfiguration' | 'resetVisiblePanels' |
   { type: 'togglePanel'; id: HostPanelId } | { type: 'liveQueue'; action: LiveQueueAction } | { type: 'queueDisplay'; action: QueueDisplayAction } |
   { type: 'toggleShowSetting'; key: ShowMenuSettingKey };
@@ -146,6 +146,7 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { type: 'separator' },
     { label: 'Manage Files and Folders…', enabled: fileEnabled, click: () => dispatch('manageFiles') },
     { label: 'Remove Folder…', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('removeFolder') },
+    { label: 'Refresh Discover Metadata', enabled: fileEnabled && !context.videoImportBlocked, click: () => dispatch('refreshDiscover') },
     { type: 'separator' },
     shortcutItem('Save Session As…', 'backupShow', fileEnabled),
     shortcutItem('Load Session…', 'restoreShow', fileEnabled),
@@ -182,7 +183,6 @@ export function applicationMenu(settings: Pick<Settings, 'appearance' | 'accentC
     { label: 'My Sources', enabled: fileEnabled, click: () => dispatch('showSources') },
     { label: 'Account Songbook', enabled: fileEnabled, click: () => dispatch('showAccountSongbook') },
     { label: 'Discover', enabled: fileEnabled, click: () => dispatch('showDiscover') },
-    { label: 'Refresh Discover Metadata', enabled: fileEnabled, click: () => dispatch('refreshDiscover') },
     { type: 'separator' },
     { label: 'Appearance', enabled: !context.busy, submenu: [
       shortcutItem('Appearance Settings…', 'appearance'),

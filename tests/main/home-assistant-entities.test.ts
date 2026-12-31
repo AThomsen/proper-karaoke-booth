@@ -32,6 +32,28 @@ test('complete YAML catalog maps all defaults to unique controls and sensors wit
     if ('operation' in command) assert.deepEqual(parseControlOperation(command.operation),command.operation);
   }
 });
+test('Discover refresh is an independent, configurable host button without room permissions', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'booth-ha-discover-'));
+  t.after(() => rm(dir,{force:true,recursive:true}));
+  const file = join(dir,'home-assistant.yaml');
+  const opts = new HomeAssistantEntities(file);
+  const id = 'refresh_discover_metadata';
+  const button = (allow: boolean) => opts.project(snapshot,allow,false).entities.find(e => e.id === id);
+  const old = defaultEntityYaml().replace(/    refresh_discover_metadata:\s+- name: "Refresh Discover Metadata"\s+enabled: true\n/, '');
+  assert.doesNotMatch(old, /refresh_discover_metadata/);
+  await writeFile(file,old);
+  await opts.load();
+  assert.equal(button(false),undefined);
+  assert.equal(button(true)?.type,'button');
+  assert.equal(button(true)?.name,'Refresh Discover Metadata');
+  assert.deepEqual(opts.command(id,'press'),{operation:{operation:'library.refresh'}});
+  assert.throws(() => opts.command(id,'true'));
+  await writeFile(file,defaultEntityYaml().replace(/(refresh_discover_metadata:\s+- name: "Refresh Discover Metadata"\s+enabled: )true/,'$1false'));
+  await opts.load();
+  assert.equal(button(true),undefined);
+  assert.throws(() => opts.command(id,'press'));
+});
+
 test('room links are fixed host actions fenced by both permissions and YAML', async t => {
   const dir = await mkdtemp(join(tmpdir(),'booth-ha-links-'));
   t.after(() => rm(dir,{force:true,recursive:true}));

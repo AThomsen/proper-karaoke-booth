@@ -32,9 +32,9 @@ test('native menus route desktop actions and mark saved View selections', () => 
     action => actions.push(action), 'linux', { ...INITIAL_WORKSPACE_MENU_CONTEXT, canPlay: true, canStop: true, performanceActive: true, canSeek: true }, true);
   assert.deepEqual(menu.map(item => item.label), ['File', 'Edit', 'Show', 'View', 'Playback', 'Window', 'Help']);
   for (const [top, labels] of [
-    ['File', ['Import Files…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Manage Files and Folders…', 'Remove Folder…', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
+    ['File', ['Import Files…', 'Import Folder…', 'Import CD+G / LRC / ZIP…', 'Manage Files and Folders…', 'Remove Folder…', 'Refresh Discover Metadata', 'Save Session As…', 'Load Session…', 'Import Configuration…', 'Export Current Configuration…']],
     ['Edit', ['Find Song', 'Preferences…']],
-    ['View', ['My Sources', 'Account Songbook', 'Discover', 'Refresh Discover Metadata', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
+    ['View', ['My Sources', 'Account Songbook', 'Discover', 'Zoom In', 'Zoom Out', 'Reset Zoom']],
     ['Playback', ['Play / Pause', 'Stop', 'Restart Current Song', 'Skip Song…', 'Toggle Mute', 'Volume Up', 'Volume Down',
       'Rewind 10 Seconds', 'Forward 10 Seconds', 'Rewind 60 Seconds', 'Forward 60 Seconds']],
     ['Window', ['Show Host Window', 'Toggle Host Full Screen', 'Open Singer Display', 'Toggle Singer Display Full Screen']],
@@ -50,13 +50,14 @@ test('native menus route desktop actions and mark saved View selections', () => 
   const resources = children(named(children(named(menu, 'Help')), 'Resources'));
   for (const label of ['Download Mobile App', 'Download KaraStudio Desktop App'])
     named(resources, label).click!(null as never, null as never, null as never);
-  assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'manageFiles', 'removeFolder', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
-    'showSources', 'showAccountSongbook', 'showDiscover', 'refreshDiscover', 'zoomIn', 'zoomOut', 'resetZoom',
+  assert.deepEqual(actions, ['importVideo', 'importDirectory', 'importCdg', 'manageFiles', 'removeFolder', 'refreshDiscover', 'backupShow', 'restoreShow', 'importConfiguration', 'exportConfiguration', 'search', 'preferences',
+    'showSources', 'showAccountSongbook', 'showDiscover', 'zoomIn', 'zoomOut', 'resetZoom',
     'playPause', 'stop', 'previous', 'skip', 'mute', 'volumeUp', 'volumeDown', 'seekBackward', 'seekForward', 'seekBackwardMinute', 'seekForwardMinute',
     'showHostWindow', 'toggleHostFullscreen',
     'singerDisplay', 'toggleFullscreen', 'documentation', 'keybindings', 'whatsNew', 'checkDesktopUpdate', 'about', 'aboutPublisher', 'getMobileApp', 'getKaraStudio']);
 
   const view = children(named(menu, 'View'));
+  assert.ok(!view.some(item => item.label === 'Refresh Discover Metadata'));
   for (const [submenu, selection, action] of [
     ['Appearance', 'Day', 'appearance:day'], ['Choose Accent Color', 'Purple', 'accent:purple'], ['Font', 'Serif', 'font:serif'],
     ['Layout', 'Wide Song Library', 'layoutLibrary'],
@@ -83,6 +84,7 @@ test('native menus respect the picker, modal, transport and singer window availa
   assert.notEqual(item('Window', 'Toggle Host Full Screen').enabled, false);
   assert.equal(item('Help', 'Check for Updates').enabled, false);
   assert.equal(item('Help', 'Resources').enabled, false);
+  assert.equal(item('File', 'Refresh Discover Metadata').enabled, false);
   assert.equal(item('Help', 'About').enabled, false);
   assert.equal(item('Help', 'About The Proper Volume').enabled, false);
 
@@ -90,6 +92,7 @@ test('native menus respect the picker, modal, transport and singer window availa
   const file = children(named(indexing, 'File'));
   assert.equal(named(file, 'Import Files…').enabled, false);
   assert.equal(named(file, 'Import Folder…').enabled, false);
+  assert.equal(named(file, 'Refresh Discover Metadata').enabled, false);
   assert.equal(named(file, 'Import CD+G / LRC / ZIP…').enabled, true);
   assert.equal(named(children(named(indexing, 'Playback')), 'Restart Current Song').enabled, false);
 });
