@@ -740,12 +740,13 @@ try {
   await idleRoomSearch();
   const drawerMenu = singer.locator('.singer-side-drawer[data-side="menu"]:modal');
   const drawerQueue = singer.locator('.singer-side-drawer[data-side="queue"]:modal');
-  // The controls are mounted before the slide-in transition finishes.
-  const settleDrawer = (drawer: typeof drawerMenu) => drawer.evaluate(async element => {
-    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-    await Promise.all(element.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
-      .map(animation => animation.finished));
-  });
+  // Controls mount before the drawer has finished sliding. Check the final
+  // geometry even when a transition is cancelled or reduced motion is on.
+  const settleDrawer = (side: 'queue' | 'menu') => singer.waitForFunction(side => {
+    const box = document.querySelector(`.singer-side-drawer[data-side="${side}"]:modal`)?.getBoundingClientRect();
+    return !!box && box.width > 0 && box.width < innerWidth &&
+      Math.abs(side === 'queue' ? box.left : box.right - innerWidth) < 1;
+  }, side, { timeout: 5000 });
   const drawerPreview = singer.locator('.singer-side-drawer[data-preview]');
   const gestureDevice = await context.newCDPSession(singer);
   await gestureDevice.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
@@ -806,9 +807,9 @@ try {
   await drawerMenu.getByRole('button', { name: 'My Playlists', exact: true }).waitFor();
   await drawerMenu.getByRole('button', { name: /Invite a Friend/i }).waitFor();
   await drawerMenu.getByRole('button', { name: 'Leave Room', exact: true }).waitFor();
-  await settleDrawer(drawerMenu);
+  await settleDrawer('menu');
   const menuRect = await drawerMenu.boundingBox();
-  assert.ok(menuRect && menuRect.x > 0 && menuRect.x + menuRect.width >= 389, 'Global menu anchors to the right side.');
+  assert.ok(menuRect && menuRect.x > 0 && Math.abs(menuRect.x + menuRect.width - 390) < 1, 'Global menu anchors to the right side.');
   await singer.screenshot({ path: resolve(evidence, 'global-right-menu-390.png') });
   await singer.keyboard.press('Escape');
   await drawerMenu.waitFor({ state: 'hidden' });
@@ -816,7 +817,7 @@ try {
   await drawerQueue.waitFor();
   await drawerQueue.getByRole('heading', { name: 'Coming Up', exact: true }).waitFor();
   await drawerQueue.getByRole('button', { name: 'Song details for Rehearsal Song', exact: true }).waitFor();
-  await settleDrawer(drawerQueue);
+  await settleDrawer('queue');
   const queueDrawerRect = await drawerQueue.boundingBox();
   assert.ok(queueDrawerRect && Math.abs(queueDrawerRect.x) < 1 && queueDrawerRect.width < 390, 'Global queue anchors to the left side.');
   await singer.screenshot({ path: resolve(evidence, 'global-left-queue-390.png') });

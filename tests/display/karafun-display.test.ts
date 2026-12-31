@@ -187,7 +187,17 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     // CDG songs keep the ordinary player and draw from its clock.
     const cdgSong = { ...common, generation: 'cdg', kind: 'cdg', src: 'tpv-media://cdg-audio/cdg', graphicsSrc: 'tpv-media://cdg-graphics/cdg', backdropSrc: 'tpv-media://lyric-backdrop/cdg' };
     const nativeSources = context.sources.length;
-    await publish(view(cdgSong)); await new Promise(resolve => setTimeout(resolve, 5));
+    const graphicsStarted = new Promise<void>(resolve => { fetchStarted = resolve; });
+    held = new Promise<void>(resolve => { releaseFetch = resolve; });
+    const opening = publish(view(cdgSong));
+    await graphicsStarted;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(video.paused, true, 'the audio clock must wait for the first CD+G cue');
+    await publish(view({ ...cdgSong, status: 'paused' }));
+    releaseFetch!();
+    await opening;
+    assert.equal(video.paused, true, 'late graphics cannot undo a host pause');
+    await publish(view(cdgSong));
     assert.equal(video.src, cdgSong.src); assert.equal(video.paused, false); assert.equal(context.sources.length, nativeSources);
     const backdropTime = backdrop.currentTime;
     video.currentTime = 4; tickFrame();

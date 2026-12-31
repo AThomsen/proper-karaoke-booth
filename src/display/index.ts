@@ -175,7 +175,7 @@ function nativeVisuals(state: NativePlayback): void {
 // CDG songs stream their MP3 through the ordinary player. The graphics only
 // follow its clock, so seeking, tempo and output routing need no second path.
 const cdgCanvas = document.querySelector<HTMLCanvasElement>('#cdg-graphics');
-let cdg: { generation: string; decoder: CdgDecoder | null; backdropReady: boolean; image: ImageData | null } | null = null;
+let cdg: { generation: string; decoder: CdgDecoder | null; ready: Promise<boolean>; backdropReady: boolean; image: ImageData | null } | null = null;
 let cdgAnimation: number | null = null;
 function stopCdg(): void {
   if (!cdg) return;
@@ -213,15 +213,21 @@ function animateCdg(): void {
   }
   cdgAnimation = window.requestAnimationFrame(animateCdg);
 }
-function updateCdg(state: CdgPlayback): void {
-  if (cdg?.generation !== state.generation) {
+function updateCdg(state: CdgPlayback, retry: boolean): void {
+  if (retry || cdg?.generation !== state.generation) {
     stopCdg();
-    const loading: NonNullable<typeof cdg> = { generation: state.generation, decoder: null, backdropReady: false, image: null };
-    cdg = loading;
-    void fetch(state.graphicsSrc).then(async response => {
+    const ready = fetch(state.graphicsSrc).then(async response => {
       if (!response.ok) throw new Error('The CDG graphics are unavailable.');
-      loading.decoder = new CdgDecoder(new Uint8Array(await response.arrayBuffer()));
-    }).catch(() => { if (cdg === loading) reportVideoFailure(video, state.generation, 'MEDIA_ERR_DECODE'); });
+      const bytes = await response.arrayBuffer();
+      if (cdg !== loading) return false;
+      loading.decoder = new CdgDecoder(new Uint8Array(bytes));
+      return true;
+    }).catch(() => {
+      if (cdg === loading) reportVideoFailure(video, state.generation, 'MEDIA_ERR_DECODE');
+      return false;
+    });
+    const loading: NonNullable<typeof cdg> = { generation: state.generation, decoder: null, ready, backdropReady: false, image: null };
+    cdg = loading;
     cdgAnimation = window.requestAnimationFrame(animateCdg);
   }
   if (!backdrop) return;
@@ -660,7 +666,7 @@ window.tpvDisplay.subscribe(async (view) => {
   }
   if (nativePlayer.snapshot()) { nativePlayer.stop(); nativeLoading = null; nativeRecovery = null; stopNativeVisuals(); }
   const player = changed || retry ? playerFor(state, !!view.adjustment?.key, firstGenerationLoad) : video;
-  if (state.kind === 'cdg') updateCdg(state);
+  if (state.kind === 'cdg') updateCdg(state, retry);
   player.volume = state.volume;
   updateVideoTempo(player, state.generation, view.adjustment);
   const keyReady = updateVideoKey(player, state, view.adjustment);
@@ -678,6 +684,9 @@ window.tpvDisplay.subscribe(async (view) => {
     let ready = false;
     try {
       if (keyReady) await keyReady;
+      // The opening cue can fall in the first few packets. Keep the audio
+      // clock stopped until this generation has its graphics decoder.
+      if (state.kind === 'cdg' && (!cdg || cdg.generation !== state.generation || !await cdg.ready)) return;
       if (sequence !== updateSequence || video !== player || current?.status !== 'playing') return;
       const route = await output.follow(videoOutput(player), state.outputId, () => sequence === updateSequence && video === player && current?.generation === state.generation && current.status === 'playing');
       ready = route !== null;
