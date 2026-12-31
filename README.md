@@ -36,39 +36,39 @@ KaraBooth 1.5.0 on Windows and mobile web with fictional show data. The native m
 
 ### Host workspace
 
-![KaraBooth 1.5.0 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-262255132272.png)
+![KaraBooth 1.5.0 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-a1f7de117cd5.png)
 
 ### Imported playlists
 
-![Imported playlists with Originals and Other on the left and their song counts aligned on the right.](docs/screenshots/screenshot-booth-desktop-imported-9b524c2c94c7.png)
+![Imported playlists with Originals and Other on the left and their song counts aligned on the right.](docs/screenshots/screenshot-booth-desktop-imported-3fddc280d2c8.png)
 
 ### Account Songbook
 
-![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-758f4fe55224.png)
+![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-9888a7e13f4e.png)
 
 ### Discover
 
-![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-47d0b839e2a7.png)
+![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-a772d9fa2830.png)
 
 ### Filesystem sources
 
-![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-fdd28013e0a2.png)
+![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-95e884ba0c85.png)
 
 ### Recording formats
 
-![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-e73a0ec0f998.png)
+![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-05306bea1bf0.png)
 
 ### Add to Queue
 
-![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-73d653de1269.png)
+![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-3dd36690e069.png)
 
 ### Singer Display
 
-![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-bd69787b9880.png)
+![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-124a4fce2583.png)
 
 ### Live Queue preferences
 
-![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-2b183919db91.png)
+![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-a03c5a5b0281.png)
 
 ### My Music on mobile
 
