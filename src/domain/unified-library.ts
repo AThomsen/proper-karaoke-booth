@@ -1,4 +1,4 @@
-import { searchableVersions, type ShowState, type Version } from './index';
+import { searchableVersions, type ShowLibrary, type Version } from './index';
 import type { CatalogRequestTrack } from './catalog-request';
 import { libraryView, type LibraryFilter, type LibrarySort } from './library-view';
 import { libraryDate, libraryDuration } from './library-result-fields';
@@ -11,7 +11,7 @@ const validText = (value: unknown, required = false): value is string => typeof 
   (!required || !!value.trim()) && !/[\x00-\x1f\x7f\ufffd]/u.test(value);
 
 /** Merge exact recording identities while preserving local metadata and show policy. */
-export function unifiedLibrary(state: ShowState, query: string, filenames: Readonly<Record<string, string>>,
+export function unifiedLibrary(state: ShowLibrary, query: string, filenames: Readonly<Record<string, string>>,
   sort: LibrarySort, filter: LibraryFilter, matches: readonly LibraryCatalogTrack[], allowedVersions: readonly Version[] = searchableVersions(state, { recordingFilenames: () => filenames })): LibrarySearchVersion[] {
   const rows: LibrarySearchVersion[] = [];
   const seenVideos = new Set<string>();

@@ -152,7 +152,9 @@ export function versionAllowedByShowPolicy(policy: Policy, version: Pick<Version
     (policy.includeVersionIds === null || policy.includeVersionIds.includes(version.id)) &&
     (!policy.ageRestricted || version.rating === 'clean');
 }
-function allowedVersion(state: ShowState, version: Version | undefined, blacklist: SongBlacklistMatcher): boolean {
+/** The show state that decides which songs a library view contains. */
+export type ShowLibrary = Pick<ShowState, 'versions' | 'policy' | 'invalidTracks'>;
+function allowedVersion(state: ShowLibrary, version: Version | undefined, blacklist: SongBlacklistMatcher): boolean {
   return !!version && !invalidRecording(state, version) && version.source?.provider !== 'singa' && !version.removedFromLibrary && versionAllowedByShowPolicy(state.policy, version) && !blacklist.isBlocked(version);
 }
 /** The same predicate must also guard catalog search and direct lookups. Host
@@ -160,13 +162,13 @@ function allowedVersion(state: ShowState, version: Version | undefined, blacklis
 export function isVersionAllowed(state: ShowState, versionId: string, settings: BlacklistSettings = {}): boolean {
   return allowedVersion(state, state.versions.find(v => v.id === versionId), blacklistMatcher(settings));
 }
-export function visibleVersions(state: ShowState, settings: BlacklistSettings = {}): Version[] {
+export function visibleVersions(state: ShowLibrary, settings: BlacklistSettings = {}): Version[] {
   const blacklist = blacklistMatcher(settings);
   return state.versions.filter(version => allowedVersion(state, version, blacklist));
 }
 
 /** Library selection excludes older recordings while queue/history keep their IDs. */
-export function searchableVersions(state: ShowState, settings: BlacklistSettings & RecordingSelection = {}): Version[] {
+export function searchableVersions(state: ShowLibrary, settings: BlacklistSettings & RecordingSelection = {}): Version[] {
   const superseded = supersededRecordingIds(state.versions, settings.recordingFilenames?.());
   return visibleVersions(state, settings).filter(version => !superseded.has(version.id));
 }

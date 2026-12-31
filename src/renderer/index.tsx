@@ -54,6 +54,7 @@ import type { KaraFunMixBridge } from '../domain/karafun-mix';
 import type { PlaybackTimelineState, PlaybackSeek, PlaybackSeekResult } from '../domain/playback-timeline';
 import { AddToPlaylistDialog } from './AddToPlaylistDialog';
 import { SongRequestDialog } from './SongRequestDialog';
+import { receiveShow, retainUnchanged } from './retain-library';
 import { QueueEditDialog } from './QueueEditDialog';
 import { WorkspaceViewDialog } from './WorkspaceViewDialog';
 import { HostPanelsDialog } from './HostPanelsDialog';
@@ -599,8 +600,8 @@ function App() {
   useEffect(() => {
     let alive = true;
     // Subscribe before the initial snapshot so an intervening update is not lost.
-    const unsubscribe = window.tpv.subscribe(value => { if (alive) setState(current => !current || value.revision >= current.revision ? value : current); });
-    window.tpv.getState().then(value => { if (alive) setState(current => !current || value.revision >= current.revision ? value : current); })
+    const unsubscribe = window.tpv.subscribe(value => { if (alive) setState(current => receiveShow(current, value)); });
+    window.tpv.getState().then(value => { if (alive) setState(current => receiveShow(current, value)); })
       .catch(error => { if (alive) setNotice(`Could not load the show: ${String(error)}`, 'error'); });
     return () => { alive = false; unsubscribe(); };
   }, []);
@@ -615,7 +616,7 @@ function App() {
 
   useEffect(() => {
     let alive = true;
-    void window.tpv.getLibraryFilenames().then(value => { if (alive) setLibraryFilenames(value); })
+    void window.tpv.getLibraryFilenames().then(value => { if (alive) setLibraryFilenames(current => retainUnchanged(current, value)); })
       .catch(() => { if (alive) setNotice('Filename search is unavailable.', 'error'); });
     return () => { alive = false; };
   }, [state?.revision, filenameRefresh]);
@@ -707,13 +708,16 @@ function App() {
 
   const blacklist = useMemo(() => compileSongBlacklist(settings), [settings.songBlacklist, settings.artistBlacklist]);
   const supersededVersions = useMemo(() => supersededRecordingIds(state?.versions ?? [], libraryFilenames), [state?.versions, libraryFilenames]);
+  // Queue and playback updates keep these references, so song lists follow only library changes.
+  const showLibrary = useMemo(() => state && { versions: state.versions, policy: state.policy, invalidTracks: state.invalidTracks },
+    [state?.versions, state?.policy, state?.invalidTracks]);
   const versions = useMemo(() => {
     const availableDropbox = new Set(dropboxStatus.availableVersionIds);
     const availableManaged = new Set(managedLibraryStatus.availableVersionIds);
-    return state ? visibleVersions(state).filter(version => !supersededVersions.has(version.id) && !blacklist.isBlocked(version) &&
+    return showLibrary ? visibleVersions(showLibrary).filter(version => !supersededVersions.has(version.id) && !blacklist.isBlocked(version) &&
       (version.source?.provider !== 'dropbox' || availableDropbox.has(version.id)) &&
       (!isManagedLibrarySource(version.source) || availableManaged.has(version.id))) : [];
-  }, [state, blacklist, dropboxStatus, managedLibraryStatus, supersededVersions]);
+  }, [showLibrary, blacklist, dropboxStatus, managedLibraryStatus, supersededVersions]);
   const libraryTags = useMemo(() => libraryTagOptions(versions), [versions]);
   const activeLibraryTag = libraryTags.some(tag => tag.key === libraryTagFilter) ? libraryTagFilter : '';
   useEffect(() => {
@@ -785,7 +789,7 @@ function App() {
     communityCatalogScope + JSON.stringify(libraryBrowse), searchCommunityLibrary, !!libraryBrowse);
   const providerCatalogScope = JSON.stringify([state?.policy, settings.songBlacklist, settings.artistBlacklist, settings.sourceVisibility, karaFunPlayable, karaFunAccount.revision, partyTymePlayable, partyTymeAccount.revision]);
   const libraryRows = useMemo(() => {
-    if (!state) return [];
+    if (!showLibrary) return [];
     if (discoverTrack) {
       if (!discoverAllowed(discoverTrack)) return [];
       const saved = discoverSaved.get(discoverTrack.youtubeId);
@@ -794,24 +798,24 @@ function App() {
       ];
     }
     if (!libraryBrowsing) return versions.filter(version => version.id === revealedLibraryId);
-    return unifiedLibrary(state, libraryBrowse ? '' : search, libraryFilenames, importSort, duetsOnly ? 'all' : libraryFilter,
+    return unifiedLibrary(showLibrary, libraryBrowse ? '' : search, libraryFilenames, importSort, duetsOnly ? 'all' : libraryFilter,
       !activeLibraryTag && catalogSearch.result?.status === 'ready' ? catalogSearch.result.tracks : [], versions).filter(version => !blacklist.isBlocked(version));
-  }, [state, versions, search, libraryFilenames, importSort, libraryFilter, duetsOnly, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag, discoverTrack, discoverAllowed, discoverSaved]);
+  }, [showLibrary, versions, search, libraryFilenames, importSort, libraryFilter, duetsOnly, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag, discoverTrack, discoverAllowed, discoverSaved]);
   const karaFunSearch = useKaraFunSearch(window.tpv.karaFun, karaFunAccount, providerQuery, settings.sourceVisibility.karafun && offersSource('karafun') && screen === 'library' && (libraryFilter === 'all' || duetsOnly), providerCatalogScope);
   const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, providerQuery, partyTymePlayable && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
   const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, providerQuery, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
     JSON.stringify([providerCatalogScope, settings.youtubeSearchMode, settings.youtubeApprovedChannels, settings.youtubeBlockedChannels, settings.ytDlpExecutable, settings.ytDlpChannel]));
   const librarySearching = catalogSearch.phase === 'searching' || karaFunSearch.loading || partyTymeSearch.loading || youtubeSearch.loading || browseMetadata.loading;
   const retained = browseSession?.brandResults?.scope === providerCatalogScope ? browseSession.brandResults : null;
-  const filtered = useMemo(() => unifiedSongResults(libraryRows, new Set(state?.versions.map(row => row.id)), {
+  const filtered = useMemo(() => unifiedSongResults(libraryRows, new Set(showLibrary?.versions.map(row => row.id)), {
     karaFun: libraryFilter === 'all' || duetsOnly ? retained?.karaFun ?? karaFunSearch.result : null,
     partyTyme: libraryFilter === 'all' ? retained?.partyTyme ?? partyTymeSearch.result : null, partyTymeConnected: partyTymePlayable,
     youtube: youtubeSearch.result,
     karaFunConnected: karaFunPlayable, sort: importSort, sourceVisibility: settings.sourceVisibility, sourceFilters, sourceOrder: settings.librarySourceOrder,
     filenames: libraryFilenames, missingMedia: missingLocalMedia,
-    matches: row => !(state && invalidRecording(state, row)) && !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
+    matches: row => !(showLibrary && invalidRecording(showLibrary, row)) && !blacklist.isBlocked(row) && (!duetsOnly || row.isDuet === true) && (!activeLibraryTag || matchesLibraryTag(row, activeLibraryTag)) &&
       (!libraryBrowse || matchesLibraryBrowse(libraryBrowse, row, browseMetadata.values.get(row.id))),
-  }), [libraryRows, state, karaFunSearch.result, partyTymeSearch.result, partyTymePlayable, youtubeSearch.result,
+  }), [libraryRows, showLibrary, karaFunSearch.result, partyTymeSearch.result, partyTymePlayable, youtubeSearch.result,
     retained, karaFunPlayable, importSort, blacklist, settings.sourceVisibility, sourceFilters, settings.librarySourceOrder, libraryBrowse, browseMetadata.values,
     activeLibraryTag, libraryFilter, duetsOnly, libraryFilenames, missingLocalMedia]);
 
