@@ -5,7 +5,7 @@ KaraBooth is a desktop app for hosting karaoke. Find songs, manage singer rotati
 ## Downloads
 
 - [KaraBooth Desktop for Windows, Linux and macOS](https://release.thepropervolume.com/booth/)
-- [KaraBooth 1.4.1 release notes and packages](https://release.thepropervolume.com/booth/v1.4.1/)
+- [KaraBooth 1.5.0 release notes and packages](https://release.thepropervolume.com/booth/v1.5.0/)
 - [KaraBooth Mobile Karaoke for iPhone and iPad](https://apps.apple.com/app/id6838505810)
 - [KaraBooth Mobile Karaoke for Android](https://play.google.com/store/apps/details?id=com.thepropervolume.karaoke)
 
@@ -32,43 +32,43 @@ Run checks with `npm run test:ci`. KaraBooth can prepare its own verified yt-dlp
 
 ## Screenshots
 
-KaraBooth 1.4.1 on Windows and mobile web with fictional show data. The native mobile screenshots below are from 0.10.39.
+KaraBooth 1.5.0 on Windows and mobile web with fictional show data. The native mobile screenshots below are from 0.10.39.
 
 ### Host workspace
 
-![KaraBooth 1.4.1 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-b281372cbf66.png)
+![KaraBooth 1.5.0 with a library search, singer preview, rotation and playback controls.](docs/screenshots/screenshot-booth-desktop-host-262255132272.png)
 
 ### Imported playlists
 
-![Imported playlists with Originals and Other on the left and their song counts aligned on the right.](docs/screenshots/screenshot-booth-desktop-imported-fbcd1d576dec.png)
+![Imported playlists with Originals and Other on the left and their song counts aligned on the right.](docs/screenshots/screenshot-booth-desktop-imported-9b524c2c94c7.png)
 
 ### Account Songbook
 
-![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-6eb66aa4621f.png)
+![A saved playlist on Windows with Add to Queue for exact matches and Find in Library for a missing recording.](docs/screenshots/screenshot-booth-desktop-account-songbook-758f4fe55224.png)
 
 ### Discover
 
-![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-1ffe1d0b8073.png)
+![The Discover tab with genre, style and mood filters and recording choices for a sample catalog.](docs/screenshots/screenshot-booth-desktop-discover-47d0b839e2a7.png)
 
 ### Filesystem sources
 
-![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-48cdb63db573.png)
+![The Sources page with file and folder import, library management and search visibility.](docs/screenshots/screenshot-booth-desktop-sources-fdd28013e0a2.png)
 
 ### Recording formats
 
-![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-0e7e6452abba.png)
+![The Format column shows CD+G, paired lyrics and a TPV Kit with a tooltip linking to KaraStudio.](docs/screenshots/screenshot-booth-desktop-format-e73a0ec0f998.png)
 
 ### Add to Queue
 
-![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-9b364f75087e.png)
+![A host choosing a singer, a key change and tempo for a single request.](docs/screenshots/screenshot-booth-desktop-queue-73d653de1269.png)
 
 ### Singer Display
 
-![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-4fa54cba780e.png)
+![Singer Display with original demo lyrics, current performer and next singer.](docs/screenshots/screenshot-booth-desktop-singer-bd69787b9880.png)
 
 ### Live Queue preferences
 
-![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-0968840506d5.png)
+![Live Queue preferences for room access, guest permissions and the on-screen QR code.](docs/screenshots/screenshot-booth-desktop-preferences-2b183919db91.png)
 
 ### My Music on mobile
 
@@ -80,7 +80,7 @@ KaraBooth 1.4.1 on Windows and mobile web with fictional show data. The native m
 
 ### Mobile song details
 
-![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-bdd395be5767.png)
+![A playlist song on mobile with key, tempo, queue, star and save actions.](docs/screenshots/screenshot-booth-mobile-web-song-details-373891b26976.png)
 
 ### Mobile companion on Android
 
