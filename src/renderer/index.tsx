@@ -4,7 +4,7 @@ import { invalidRecording } from '../domain/invalid-tracks';
 import { performerIds } from '../domain/performers';
 import { knownTracks, recentTrackDay } from '../domain/latest-tracks';
 import { recordingKeyFor } from '../domain/song-rating';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import '@fontsource/nunito-sans/400.css';
 import '@fontsource/nunito-sans/700.css';
 import '@fontsource/nunito-sans/800.css';
@@ -740,6 +740,10 @@ function App() {
   const discoverTrack = browseSession?.discoverTrack;
   const duetsOnly = libraryFilter === 'duets';
   const libraryBrowsing = Boolean(discoverTrack || libraryBrowse || activeLibraryTag || search.trim() || sourceFilters.length || duetsOnly);
+  // Typing stays responsive while results for a large library catch up. Clearing the search applies at once.
+  const deferredSearch = useDeferredValue(search);
+  const resultSearch = search.trim() ? deferredSearch : search;
+  const resultsBrowsing = Boolean(discoverTrack || libraryBrowse || activeLibraryTag || resultSearch.trim() || sourceFilters.length || duetsOnly);
   // The visible search stays empty while the selected facet drives catalog discovery.
   const artistQuery = libraryBrowse?.kind === 'artist' ? libraryBrowse.label : '';
   const providerQuery = libraryBrowse ? artistQuery : search;
@@ -797,10 +801,10 @@ function App() {
         { ...catalogRecording(discoverTrack, 'catalog:youtube:' + discoverTrack.youtubeId, 'karaokenerds'), catalogTrack: discoverTrack },
       ];
     }
-    if (!libraryBrowsing) return versions.filter(version => version.id === revealedLibraryId);
-    return unifiedLibrary(showLibrary, libraryBrowse ? '' : search, libraryFilenames, importSort, duetsOnly ? 'all' : libraryFilter,
+    if (!resultsBrowsing) return versions.filter(version => version.id === revealedLibraryId);
+    return unifiedLibrary(showLibrary, libraryBrowse ? '' : resultSearch, libraryFilenames, importSort, duetsOnly ? 'all' : libraryFilter,
       !activeLibraryTag && catalogSearch.result?.status === 'ready' ? catalogSearch.result.tracks : [], versions).filter(version => !blacklist.isBlocked(version));
-  }, [showLibrary, versions, search, libraryFilenames, importSort, libraryFilter, duetsOnly, catalogSearch.result, blacklist, libraryBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag, discoverTrack, discoverAllowed, discoverSaved]);
+  }, [showLibrary, versions, resultSearch, libraryFilenames, importSort, libraryFilter, duetsOnly, catalogSearch.result, blacklist, resultsBrowsing, revealedLibraryId, libraryBrowse, activeLibraryTag, discoverTrack, discoverAllowed, discoverSaved]);
   const karaFunSearch = useKaraFunSearch(window.tpv.karaFun, karaFunAccount, providerQuery, settings.sourceVisibility.karafun && offersSource('karafun') && screen === 'library' && (libraryFilter === 'all' || duetsOnly), providerCatalogScope);
   const partyTymeSearch = usePartyTymeSearch(window.tpv.partyTyme, partyTymeAccount, providerQuery, partyTymePlayable && offersSource('partytyme') && screen === 'library' && libraryFilter === 'all', providerCatalogScope);
   const youtubeSearch = useYouTubeSearch(window.tpv.youtubeSearch, providerQuery, settings.sourceVisibility.youtube && offersSource('youtube') && settings.youtubeSearchEnabled && screen === 'library' && libraryFilter === 'all' && !state?.policy.ageRestricted && state?.policy.includeVersionIds === null,
@@ -1721,7 +1725,7 @@ function App() {
             columns={settings.libraryResultFields} columnChoices={columnChoices} filenames={libraryFilenames} cachedVideoIds={cachedVideoIds} readMetadata={window.tpv.getLibraryMetadata} readDates={window.tpv.getLibraryDates}
             metadataRevision={metadataRevision}
             sort={librarySort} onSort={setLibrarySort} savingColumns={savingLibraryFields} onColumnsChange={fields => void saveLibraryFields(fields)}
-            emptyMessage={libraryBrowsing || revealedLibraryId ? 'No matching songs.' : 'Search for a song or choose sources to browse.'}
+            emptyMessage={resultSearch !== search ? '' : libraryBrowsing || revealedLibraryId ? 'No matching songs.' : 'Search for a song or choose sources to browse.'}
             onQueue={row => { if (!busy && !missingLocalMedia.has(row.id)) setQueueVersion(row); }}
             onBrowseArtist={label => browseLibrary({ kind: 'artist', label })}
             onBrowseBrand={browseLibrary}

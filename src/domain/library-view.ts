@@ -7,6 +7,21 @@ export type LibraryFilter = 'all' | 'duets' | 'review' | 'missing-artist' | 'cle
 const normalize = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
+// Saved songs are replaced rather than edited, so their prepared text follows the song object.
+const searchTexts = new WeakMap<Version, { filename: string; hostTags: boolean; text: string }>();
+
+/** Everything a search matches, one field per line. Search terms never contain whitespace, so none can span two fields. */
+function searchText(song: Version, filename: string, hostTags: boolean): string {
+  const known = searchTexts.get(song);
+  if (known && known.filename === filename && known.hostTags === hostTags) return known.text;
+  const text = normalize([song.title, song.artist, filename, song.djCode ?? '', song.trackNumber ?? '', song.source?.provider ?? '',
+    song.source?.provider === 'karafun' ? karaFunCatalogNumber(song.source) ?? '' : '',
+    ...(song.metadataFields ?? []).map(field => field.value),
+    ...(hostTags && !song.source ? song.hostAnnotations?.tags ?? [] : [])].join('\n'));
+  searchTexts.set(song, { filename, hostTags, text });
+  return text;
+}
+
 /** Operates only on the host's already policy-filtered versions and host-only basenames. */
 export function libraryView(versions: readonly Version[], query: string, filenames: Readonly<Record<string, string>>,
   sort: LibrarySort, filter: LibraryFilter, options?: { matchHostTags?: boolean }): Version[] {
@@ -18,11 +33,8 @@ export function libraryView(versions: readonly Version[], query: string, filenam
     if ((filter === 'clean' || filter === 'explicit' || filter === 'unrated' || filter === 'uncertain') && song.rating !== filter) return false;
     if (!terms.length) return true;
     const filename = Object.hasOwn(filenames, song.id) && typeof filenames[song.id] === 'string' ? filenames[song.id] : '';
-    const fields = [song.title, song.artist, filename, song.djCode ?? '', song.trackNumber ?? '', song.source?.provider ?? '',
-      song.source?.provider === 'karafun' ? karaFunCatalogNumber(song.source) ?? '' : '',
-      ...(song.metadataFields ?? []).map(field => field.value),
-      ...(options?.matchHostTags && !song.source ? song.hostAnnotations?.tags ?? [] : [])].map(normalize);
-    return terms.every(term => fields.some(field => field.includes(term)));
+    const text = searchText(song, filename, options?.matchHostTags === true);
+    return terms.every(term => text.includes(term));
   });
   if (sort === 'import-oldest') return filtered;
   if (sort === 'import-newest') return filtered.reverse();

@@ -37,3 +37,19 @@ test('sorting is deterministic, uses numeric title order, keeps missing artists 
   assert.deepEqual(ids(libraryView(songs, '', filenames, 'artist-desc', 'all')), ['d', 'a', 'b', 'c']);
   assert.deepEqual(ids(songs), ['a', 'b', 'c', 'd']);
 });
+
+test('repeated searches follow edited songs, renamed files and host tags, and never match across fields', () => {
+  const search = (list: Version[], query: string, names: Record<string, string> = {}, matchHostTags = false) =>
+    ids(libraryView(list, query, names, 'import-oldest', 'all', { matchHostTags }));
+  const song: Version = { id: 'a', title: 'First', artist: 'Singer', rating: 'clean', hostAnnotations: { notes: '', tags: ['Warm up'] } };
+  assert.deepEqual(search([song], 'first', { a: 'before.mp4' }), ['a']);
+  assert.deepEqual(search([song], 'before', { a: 'before.mp4' }), ['a']);
+  assert.deepEqual(search([song], 'before', { a: 'after.mp4' }), []);
+  assert.deepEqual(search([song], 'after', { a: 'after.mp4' }), ['a']);
+  assert.deepEqual(search([{ ...song, title: 'Second' }], 'first'), []);
+  assert.deepEqual(search([{ ...song, title: 'Second' }], 'second'), ['a']);
+  assert.deepEqual(search([song], 'warm', {}, true), ['a']);
+  assert.deepEqual(search([song], 'warm'), []);
+  assert.deepEqual(search([song], 'firstsinger'), []);
+  assert.deepEqual(search([song], 'singer first'), ['a']);
+});
