@@ -13,6 +13,7 @@ import { migrateShowSchema } from './schema-migrations';
 import { openHostShowDatabase } from './show-upgrade';
 import { deleteStoredSingerInbox, pruneStoredSingerInbox } from './remote-singer-inbox';
 import { createShowSnapshot } from './show-snapshots';
+import { SavedShow } from './saved-show';
 import { recordQueuedSongs, songSeenBefore } from './song-history';
 import { isLocalRecordingKey, validHeartVote, parseRecordingKeys, type LocalRecordingKey, type SongRating } from '../domain/song-rating';
 
@@ -37,6 +38,7 @@ export class Store<T> {
   private restoreFrozen = false;
   private remoteQueueOpened = false;
   private remoteQueueDisabled = false;
+  private readonly saved = new SavedShow();
   private filenames: Readonly<Record<string, string>> | undefined;
   readonly collections: Collections;
 
@@ -134,7 +136,8 @@ export class Store<T> {
   }
 
   private writeState(state: T, media: StoredMedia[] = [], history?: HistoryEntry): void {
-    const before = this.load();
+    const row = this.db.prepare('SELECT value FROM show_state WHERE id = 1').get() as { value: string } | undefined;
+    const before = row && this.saved.parse(row.value);
     if (media.length) this.filenames = undefined;
     const putMedia = this.db.prepare('INSERT OR REPLACE INTO media (id, path, fingerprint) VALUES (?, ?, ?)');
     for (const item of media) {
@@ -144,7 +147,7 @@ export class Store<T> {
         .run(item.id, item.dropbox.size, item.dropbox.mtimeMs);
     }
     recordQueuedSongs(this.db, before, state);
-    this.db.prepare('INSERT INTO show_state (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(JSON.stringify(state));
+    this.db.prepare('INSERT INTO show_state (id, value) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(this.saved.serialize(state as ShowState));
     if (history) this.collections.record(history);
   }
 
@@ -224,7 +227,7 @@ export class Store<T> {
         failAuthority();
         throw new Error('Show authority needs recovery. Restart the application before making further changes.');
       }
-    }, now, (cleanup?: boolean) => { if (cleanup) this.assertAuthority(); else this.assertRemoteAuthority(); }, failAuthority, onApplause, onPhoto, remoteCatalog, stageTelemetry, localRecordingFor);
+    }, now, (cleanup?: boolean) => { if (cleanup) this.assertAuthority(); else this.assertRemoteAuthority(); }, failAuthority, onApplause, onPhoto, remoteCatalog, stageTelemetry, localRecordingFor, this.saved);
     this.remoteQueueOpened = true;
     return queue;
   }

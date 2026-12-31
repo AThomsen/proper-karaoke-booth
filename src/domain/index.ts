@@ -9,6 +9,7 @@ import { sameSong } from './song-identity';
 import { isVersionSuperseded, supersededRecordingIds, SUPERSEDED_RECORDING, type RecordingSelection } from './preferred-recordings';
 import { SINGER_ON_HOLD } from './singer-availability';
 import { validCapturedMetadata, type CapturedMetadataField } from './metadata';
+import { compactFingerprint } from './command-fingerprint';
 import { parseHostSongAnnotations, type HostSongAnnotations } from './host-song-annotations';
 import { allSongOffers, invitationMatchesRequest, isSongInvitationMode, MAX_OFFERS_PER_REQUESTER, MAX_OPEN_SONG_OFFERS, MAX_SONG_OFFERS,
   type SongOffer, type SongInvitation, type SongInvitationMode } from './song-offers';
@@ -301,6 +302,13 @@ export function versionRejection(v: Version): { code: string; message: string } 
   return v.source?.provider === 'singa' ? { code: 'NOT_AVAILABLE', message: 'Singa browser turns have been retired.' } : null;
 }
 
+/** Copy a show for editing. Saved songs are shared, never changed in place: replace a
+ * song and the versions array instead, so an unchanged library keeps its identity. */
+export function detachShow(show: ShowState): ShowState {
+  const copy = JSON.parse(JSON.stringify({ ...show, versions: undefined })) as ShowState;
+  return Array.isArray(show.versions) ? { ...copy, versions: show.versions } : copy;
+}
+
 // This is the pure decision layer: validate the actor/revision, deduplicate the
 // command, and return a new state. The main process persists it before replying.
 export function applyCommand(original: ShowState, envelope: Envelope, settings: Pick<Settings, 'autoApprove' | 'rotationMode'> & Partial<Pick<Settings, 'pauseIntervalSeconds' | 'maxFutureRequestsPerSinger' | 'songBlacklist' | 'artistBlacklist'>> & { pointsEnabled?: boolean; applauseEnabled?: boolean } & RecordingSelection = DEFAULT_SETTINGS, nowMs = 0, history?: PointsHistoryContext, localRecordingFor?: LocalRecordingFor): CommandResult {
@@ -311,11 +319,11 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     return { state: original, outcome: fail('FORBIDDEN', 'Command is not permitted') };
   if (envelope.showId !== original.showId || envelope.hostEpoch !== original.hostEpoch)
     return { state: original, outcome: fail('STALE_SHOW', 'Show or host epoch does not match') };
-  const fingerprint = canonical({ showId: envelope.showId, hostEpoch: envelope.hostEpoch, expectedRevision: envelope.expectedRevision, actor: envelope.actor, command: envelope.command });
+  const fingerprint = compactFingerprint(canonical({ showId: envelope.showId, hostEpoch: envelope.hostEpoch, expectedRevision: envelope.expectedRevision, actor: envelope.actor, command: envelope.command }));
   const prior = original.receipts.find(r => r.id === envelope.commandId);
-  if (prior) return { state: original, outcome: prior.fingerprint === fingerprint ? prior.outcome : fail('COMMAND_ID_REUSED', 'Command ID was reused with different content') };
-  // Work on a detached JSON value; failed commands can persist only their receipt.
-  let state: ShowState = JSON.parse(JSON.stringify(original));
+  if (prior) return { state: original, outcome: compactFingerprint(prior.fingerprint) === fingerprint ? prior.outcome : fail('COMMAND_ID_REUSED', 'Command ID was reused with different content') };
+  // Work on a detached copy; failed commands can persist only their receipt.
+  let state = detachShow(original);
   const blacklist = blacklistMatcher(settings);
   const versionAllowed = (versionId: string) => allowedVersion(state, state.versions.find(version => version.id === versionId), blacklist);
   const superseded = (id: string) => isVersionSuperseded(original.versions, id, settings);
@@ -341,14 +349,18 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       const added = cmd.type === 'addVersion' ? [cmd.version] : cmd.versions;
       const ids = new Set(state.versions.map(version => version.id));
       if (!Array.isArray(added) || !added.length) reject('INVALID', 'Invalid version');
-      else for (const v of added) {
-        const problem = versionRejection(v);
-        if (problem) { reject(problem.code, problem.message); break; }
-        if (ids.has(v.id)) { reject('DUPLICATE', 'Version already exists'); break; }
-        ids.add(v.id);
-        const annotations = parseHostSongAnnotations(v.hostAnnotations);
-        state.versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}),
-          ...(annotations ? { hostAnnotations: annotations } : {}) });
+      else {
+        const versions = [...state.versions];
+        for (const v of added) {
+          const problem = versionRejection(v);
+          if (problem) { reject(problem.code, problem.message); break; }
+          if (ids.has(v.id)) { reject('DUPLICATE', 'Version already exists'); break; }
+          ids.add(v.id);
+          const annotations = parseHostSongAnnotations(v.hostAnnotations);
+          versions.push({ ...v, ...(v.metadataFields ? { metadataFields: v.metadataFields.map(field => ({ ...field })) } : {}),
+            ...(annotations ? { hostAnnotations: annotations } : {}) });
+        }
+        state.versions = versions;
       }
       break;
     }
@@ -360,11 +372,11 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       else if (cmd.hostAnnotations !== undefined && (version.source !== undefined || !annotations))
         reject('INVALID', 'Add valid host tags and notes to a Filesystem song.');
       else {
-        version.title = cmd.title.trim();
-        version.artist = cmd.artist.trim();
-        if (cmd.isDuet !== undefined) version.isDuet = cmd.isDuet;
-        if (version.metadataAmbiguous) version.metadataAmbiguous = false;
-        if (annotations && (version.hostAnnotations || annotations.tags.length || annotations.notes)) version.hostAnnotations = annotations;
+        const edited: Version = { ...version, title: cmd.title.trim(), artist: cmd.artist.trim() };
+        if (cmd.isDuet !== undefined) edited.isDuet = cmd.isDuet;
+        if (edited.metadataAmbiguous) edited.metadataAmbiguous = false;
+        if (annotations && (edited.hostAnnotations || annotations.tags.length || annotations.notes)) edited.hostAnnotations = annotations;
+        state.versions = state.versions.map(item => item === version ? edited : item);
       }
       break;
     }
@@ -374,7 +386,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
       if (!ids.size || ids.size !== cmd.ids.length || selected.length !== ids.size) reject('INVALID', 'The selected local songs changed. Select them again.');
       else if (state.requests.some(request => ids.has(request.versionId) && ['pending', 'accepted', 'staged', 'playing'].includes(request.status)))
         reject('INVALID_STATE', 'At least one selected song is queued or playing. Remove or finish those requests before removing their files from the library.');
-      else for (const version of selected) version.removedFromLibrary = true;
+      else state.versions = state.versions.map(version => ids.has(version.id) ? { ...version, removedFromLibrary: true } : version);
       break;
     }
     case 'addSinger':
@@ -853,7 +865,7 @@ export function applyCommand(original: ShowState, envelope: Envelope, settings: 
     state.manualQueueOrder = state.manualQueueOrder.filter(id => live.has(id));
   }
   let outcome: Outcome;
-  if (error.value) { state = JSON.parse(JSON.stringify(original)); outcome = fail(error.value.code, error.value.message); }
+  if (error.value) { state = detachShow(original); outcome = fail(error.value.code, error.value.message); }
   else { state.revision++; outcome = { ok: true, revision: state.revision }; }
   state.receipts.push({ id: envelope.commandId, fingerprint, outcome });
   return { state, outcome };
